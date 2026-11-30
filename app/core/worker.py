@@ -17,6 +17,7 @@ from arq import create_pool, cron
 from arq.connections import ArqRedis, RedisSettings
 
 from app.core.config import settings
+from app.services.sport_notifications import dispatch_sport_notifications
 from app.tasks import (
     charge_due_subscriptions, finalize_tkassa_verification, process_payment_webhook,
     ask_promo_consent, ask_for_review, ask_service_rating, check_pending_receipts, reconcile_refunds,
@@ -79,6 +80,7 @@ class WorkerSettings:
     # Скрытие неоплаченных салонов — в 06:30, через полчаса после автосписаний,
     # чтобы успешное продление не «наткнулось» на скрытие в ту же ночь.
     cron_jobs = [
+        cron(dispatch_sport_notifications, second=10),
         cron(send_evening_deals_blast, hour={11}, minute={0}, run_at_startup=False),
         cron(charge_due_subscriptions, hour={6}, minute={0}, run_at_startup=False),
         # Напоминания по подписке — раз в сутки, 09:00 Томск (02:00 UTC)

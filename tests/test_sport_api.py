@@ -877,3 +877,285 @@ async def test_sport_multiple_owners_support_and_moderator_assignment(client, db
     assert sport_admin_resp.status_code == 302
     assert sport_admin_resp.headers["location"] == "/admin"
 
+
+
+async def test_sport_documents_and_gallery_are_configurable_on_another_club(client, db_session):
+    base, _ = await _sport_owner_panel(client, db_session)
+    document_endpoint = f"{base}/manage/documents"
+    pdf = ("charter.pdf", b"%PDF-1.4\n%%EOF\n", "application/pdf")
+    added = await client.post(document_endpoint, data={"title": "Устав", "published": "false"}, files={"file": pdf})
+    assert added.status_code == 200, added.text
+    assert added.json()["agreements"] == {}
+    document, = added.json()["documents"]
+    assert (await client.get(f"{base}/catalog")).json()["documents"] == []
+    published = await client.put(f"{document_endpoint}/{document['id']}", data={"title": "Устав", "published": "true"})
+    assert published.status_code == 200, published.text
+    assert (await client.get(f"{base}/catalog")).json()["documents"] == published.json()["documents"]
+
+    gallery_endpoint = f"{base}/manage/gallery"
+    first = {"image_url": "/photos/first.jpg", "caption": "Подпись", "alt_text": "Описание фото", "sort_order": 2}
+    second = {"image_url": "/photos/second.jpg", "alt_text": "Только описание", "sort_order": 1}
+    for image in (first, second):
+        result = await client.post(gallery_endpoint, json=image)
+        assert result.status_code == 200, result.text
+    gallery = (await client.get(f"{base}/catalog")).json()["gallery"]
+    assert [(item["src"], item["caption"], item["alt"]) for item in gallery] == [
+        (second["image_url"], "", second["alt_text"]),
+        (first["image_url"], first["caption"], first["alt_text"]),
+    ]
+
+
+async def test_sport_booking_preserves_selected_club_tariff(client, db_session):
+    booking_date = _booking_date()
+    await _seed_organization(db_session, booking_date)
+    async with db_session() as db:
+        organization = await db.scalar(select(SportOrganization))
+        db.add(SportMembershipPlan(organization_id=organization.id, code="base", name="Абонемент", price=5000))
+        await db.commit()
+
+    endpoint = "/api/v1/sport/organizations/test-sport-club/bookings"
+    wrong = await client.post(endpoint, json=_booking_payload(booking_date, plan_code="base"))
+    assert wrong.status_code == 400, wrong.text
+    accepted = await client.post(endpoint, json=_booking_payload(booking_date, kind="Обычное", plan_code="base"))
+    assert accepted.status_code == 201, accepted.text
+    async with db_session() as db:
+        booking = await db.get(SportBooking, accepted.json()["booking_id"])
+        assert booking.selected_plan == {"id": "base", "name": "Абонемент", "price": 5000}
+        assert booking.status == "pending"
+
+
+
+async def test_sport_payment_due_date_is_opt_in_and_uses_membership_month(client, db_session):
+    base, organization_id = await _sport_owner_panel(client, db_session)
+    async with db_session() as db:
+        db.add(SportMembershipPlan(organization_id=organization_id, code="base", name="Абонемент", price=5000, unit="в месяц"))
+        await db.commit()
+
+    fields = {"member_name": "Тестовый участник", "plan_code": "base", "month": "2024-02"}
+    payment = await client.post(f"{base}/payments", data=fields)
+    assert payment.status_code == 200, payment.text
+    assert payment.json()["payment"]["dueDate"] is None
+    assert payment.json()["payment"]["validUntil"] == "2024-02-29"
+
+    settings_response = await client.put(f"{base}/manage/payment-settings",
+                                         json={"method": "club", "due_day": 5, "timezone": "Asia/Tomsk"})
+    assert settings_response.status_code == 200, settings_response.text
+    result = await client.post(f"{base}/payments", data=fields)
+    assert result.status_code == 200, result.text
+    overdue = result.json()["payment"]
+    assert overdue["dueDate"] == "2024-02-05"
+    assert overdue["validUntil"] == "2024-02-29"
+    assert overdue["overdue"]
+    paid = await client.post(f"{base}/payments/{overdue['id']}/status", data={"status": "paid", "method": "QR"})
+    assert paid.status_code == 200, paid.text
+    assert paid.json()["payment"]["method"] == "QR"
+    assert paid.json()["payment"]["paidAt"] > overdue["dueDate"]
+    assert paid.json()["payment"]["overdue"] is False
+    assert paid.json()["payment"]["validUntil"] == overdue["validUntil"]
+
+
+async def test_sport_booking_search_and_assignment_include_early_pending_requests(client, db_session):
+    base, organization_id = await _sport_owner_panel(client, db_session)
+    async with db_session() as db:
+        owner_id = await db.scalar(select(SportOrganization.creator_id).where(SportOrganization.id == organization_id))
+        early = SportBooking(
+            organization_id=organization_id, client_id=owner_id, contact_name="Ранняя заявка",
+            participant="self", kind="Обычное", requested_gym="Тестовый зал",
+            requested_discipline="Дзю-дзютцу", status="pending",
+        )
+        db.add(early)
+        await db.flush()
+        early_id = early.id
+        db.add_all([
+            SportBooking(
+                organization_id=organization_id, client_id=owner_id, contact_name=f"Участник {i}",
+                participant="self", kind="Обычное", requested_gym="Тестовый зал",
+                requested_discipline="Дзю-дзютцу", status="confirmed",
+            )
+            for i in range(501)
+        ])
+        await db.commit()
+
+    management = await client.get(f"{base}/manage")
+    assert management.status_code == 200, management.text
+    assert management.json()["bookingCounts"] == {"new": 1, "needsTime": 1}
+    assert all(item["id"] != str(early_id) for item in management.json()["bookings"])
+    result = await client.get(f"{base}/manage/bookings", params={"query": "Ранняя", "needs_time": "true"})
+    assert result.status_code == 200, result.text
+    assert result.json()["total"] == 1
+    assert result.json()["bookings"][0]["id"] == str(early_id)
+
+    scheduled = await client.put(f"{base}/bookings/{early_id}/training", data={
+        "training_id": "test-session", "booking_date": _booking_date().isoformat(),
+    })
+    assert scheduled.status_code == 200, scheduled.text
+    result = await client.get(f"{base}/manage/bookings", params={"query": "Ранняя"})
+    booking, = result.json()["bookings"]
+    assert booking["status"] == "new"
+    assert booking["sessionId"] == "test-session"
+    assert booking["time"] == "23:00"
+
+
+async def test_sport_membership_and_rename_keep_two_children_separate(client, db_session):
+    base, organization_id = await _sport_owner_panel(client, db_session)
+    owner_cookie = client.cookies.get("access_token")
+    async with db_session() as db:
+        db.add(SportMembershipPlan(organization_id=organization_id, code="base", name="Абонемент", price=5000, unit="в месяц"))
+        await db.commit()
+    for name, age in (("Аня", 10), ("Борис", 12)):
+        result = await client.post(f"{base}/bookings", json=_booking_payload(_booking_date(), participant="child", child_name=name, child_age=age))
+        assert result.status_code == 201, result.text
+    async with db_session() as db:
+        parent_id = await db.scalar(select(User.id).where(User.phone == "+79990001122"))
+
+    client.cookies.set("access_token", create_access_token(parent_id))
+    account = (await client.get(f"{base}/account")).json()
+    ids = {row["name"]: row["id"] for row in account["participants"]}
+    assert len(ids) == 2
+    renamed = await client.post(f"{base}/bookings", json=_booking_payload(
+        _booking_date(), participant="child", participant_id=ids["Аня"], child_name="Анна", child_age=10,
+    ))
+    assert renamed.status_code == 201, renamed.text
+
+    client.cookies.set("access_token", owner_cookie)
+    member = await client.post(f"{base}/payments", data={
+        "member_name": "Анна", "participant_id": ids["Аня"], "plan_code": "base", "month": "2024-02",
+    })
+    assert member.status_code == 200, member.text
+    payment = member.json()["payment"]
+    assert payment["membershipId"]
+    client.cookies.set("access_token", create_access_token(parent_id))
+    account = (await client.get(f"{base}/account")).json()
+    assert {row["name"]: row["id"] for row in account["participants"]} == {"Анна": ids["Аня"], "Борис": ids["Борис"]}
+    assert [item["participantId"] for item in account["bookings"]].count(ids["Аня"]) == 2
+    membership, = account["memberships"]
+    assert membership["participantId"] == ids["Аня"]
+    assert membership["endsOn"] == "2024-02-29"
+    assert membership["payment"]["status"] == "pending"
+
+    client.cookies.set("access_token", owner_cookie)
+    async with db_session() as db:
+        attended = await db.get(SportBooking, renamed.json()["booking_id"])
+        attended.requested_date = datetime.now(ZoneInfo(settings.DEFAULT_TIMEZONE)).date()
+        await db.commit()
+    arrived = await client.post(f"{base}/bookings/{renamed.json()['booking_id']}/status", data={"status": "came"})
+    assert arrived.status_code == 200, arrived.text
+    paid = await client.post(f"{base}/payments/{payment['id']}/status", data={"status": "paid", "method": "QR"})
+    assert paid.status_code == 200, paid.text
+    paid_at = paid.json()["payment"]["paidAt"]
+    report = await client.get(f"{base}/manage/reports/payments", params={"start": paid_at, "end": paid_at})
+    assert report.status_code == 200, report.text
+    assert report.json()["summary"]["received"] == 5000
+    assert report.json()["summary"]["paidForMonth"] == 0
+    exported = await client.get(f"{base}/manage/reports/payments", params={"start": paid_at, "end": paid_at, "format": "csv"})
+    assert exported.status_code == 200, exported.text
+    assert "Анна" in exported.text and "5000" in exported.text
+    trial = await client.get(f"{base}/manage/reports/trials", params={"start": paid_at, "end": paid_at})
+    assert trial.status_code == 200, trial.text
+    assert (trial.json()["signed"], trial.json()["visited"], trial.json()["converted"]) == (2, 1, 1)
+    attendance = await client.get(f"{base}/manage/reports/attendance", params={"start": paid_at, "end": paid_at})
+    assert attendance.status_code == 200, attendance.text
+    assert attendance.json()["summary"]["came"] == 1
+    memberships = await client.get(f"{base}/manage/reports/memberships", params={"start": "2024-02-01", "end": "2024-02-29"})
+    assert memberships.status_code == 200, memberships.text
+    assert memberships.json()["summary"]["active"] == 1
+
+
+async def test_sport_booking_replay_notifies_assigned_coach_once(client, db_session):
+    base, organization_id = await _sport_owner_panel(client, db_session)
+    async with db_session() as db:
+        trainer = User(phone="+79990004004", full_name="Тренер", hashed_password="unused", role=UserRole.CLIENT)
+        db.add(trainer)
+        await db.flush()
+        coach = SportCoach(organization_id=organization_id, user_id=trainer.id, name="Тренер")
+        db.add(coach)
+        await db.flush()
+        training = await db.scalar(select(SportTraining).where(SportTraining.organization_id == organization_id))
+        training.coach_id = coach.id
+        await db.commit()
+        trainer_id = trainer.id
+
+    payload = _booking_payload(_booking_date(), request_key="309cf88e-fa30-4258-a171-0cc5b82c1a5a")
+    first = await client.post(f"{base}/bookings", json=payload)
+    replay = await client.post(f"{base}/bookings", json=payload)
+    assert first.status_code == replay.status_code == 201, (first.text, replay.text)
+    assert first.json()["booking_id"] == replay.json()["booking_id"]
+    booking = first.json()["booking_id"]
+    for status in ("confirmed", "confirmed", "cancelled", "cancelled"):
+        changed = await client.post(f"{base}/bookings/{booking}/status", data={"status": status})
+        assert changed.status_code == 200, changed.text
+
+    client.cookies.set("access_token", create_access_token(trainer_id))
+    feed = await client.get(f"{base}/manage/coach-notifications")
+    assert feed.status_code == 200, feed.text
+    events = feed.json()
+    assert [item["text"].split(" · ")[0] for item in events] == ["Запись отменена", "Запись подтверждена", "Новая заявка"]
+    assert all("training=test-session" in item["path"] and "23:00" in item["text"] for item in events)
+    forbidden = await client.post(f"{base}/bookings/{booking}/status", data={"status": "no_show"})
+    assert forbidden.status_code == 409, forbidden.text
+
+
+@pytest.mark.parametrize(("day", "overdue"), [(1, False), (5, False), (6, True)])
+async def test_sport_payment_deadline_uses_inclusive_local_day(client, db_session, monkeypatch, day, overdue):
+    from app.api.v1.endpoints import sport
+
+    class LocalClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            fixed = datetime(2026, 12, day, 0, 1, tzinfo=ZoneInfo("Asia/Tomsk"))
+            return fixed.astimezone(tz) if tz else fixed.replace(tzinfo=None)
+
+    base, organization_id = await _sport_owner_panel(client, db_session, slug="sparta")
+    async with db_session() as db:
+        club = await db.get(SportOrganization, organization_id)
+        club.payment_settings = {"method": "club", "due_day": 5, "timezone": "Asia/Tomsk"}
+        db.add(SportMembershipPlan(organization_id=organization_id, code="base", name="Абонемент", price=5000, monthly=True))
+        await db.commit()
+    monkeypatch.setattr(sport, "datetime", LocalClock)
+    response = await client.post(f"{base}/payments", data={"member_name": "Тестовый участник", "plan_code": "base"})
+    assert response.status_code == 200, response.text
+    payment = response.json()["payment"]
+    assert payment["dueDate"] == "2026-12-05"
+    assert payment["validUntil"] == "2026-12-31"
+    assert payment["overdue"] is overdue
+
+
+async def test_sport_payroll_counts_group_once_and_keeps_the_coach_who_led_it(client, db_session):
+    base, organization_id = await _sport_owner_panel(client, db_session)
+    session_date = _booking_date() - timedelta(days=3)
+    async with db_session() as db:
+        organization = await db.get(SportOrganization, organization_id)
+        first, replacement = [SportCoach(organization_id=organization_id, name=name)
+                              for name in ("Первый тренер", "Новый тренер")]
+        db.add_all([first, replacement])
+        await db.flush()
+        training = await db.scalar(select(SportTraining).where(SportTraining.organization_id == organization_id))
+        training.coach_id = replacement.id
+        db.add_all([
+            SportBooking(
+                organization_id=organization_id, client_id=organization.creator_id,
+                training_id=training.id, attendance_coach_id=first.id, contact_name=f"Клиент {i}",
+                participant="self", kind="Обычное", requested_date=session_date,
+                requested_gym=training.gym, requested_discipline=training.discipline,
+                status=status, price=price,
+            )
+            for i, (status, price) in enumerate((("came", 100), ("came", 200), ("no_show", 600), ("cancelled", 900)))
+        ])
+        await db.commit()
+        first_id, replacement_id = first.id, replacement.id
+
+    setup = await client.post(f"{base}/coaches/{first_id}/payroll", json={
+        "commission_percent": 50, "base_rate_per_session": 500, "bonus": 0, "notes": "",
+    })
+    assert setup.status_code == 200, setup.text
+    params = {"start": session_date.isoformat(), "end": session_date.isoformat()}
+    result = await client.get(f"{base}/coaches/{first_id}/payroll/summary", params=params)
+    assert result.status_code == 200, result.text
+    payroll = result.json()
+    assert payroll["total_sessions"] == 1
+    assert payroll["total_revenue"] == 300
+    assert payroll["total_payout"] == 650
+    assert len(payroll["sessions"][0]["booking_ids"]) == 2
+    other = await client.get(f"{base}/coaches/{replacement_id}/payroll/summary", params=params)
+    assert other.status_code == 200, other.text
+    assert other.json()["total_sessions"] == 0

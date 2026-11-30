@@ -6,17 +6,19 @@ export type ClubProfile = {
   name: string; city: string; description: string;
   phone: string | null; address?: string | null; email?: string | null;
   logo_url?: string | null; cover_url?: string | null;
-  vk_url?: string | null; telegram_url?: string | null;
+  vk_url?: string | null; telegram_url?: string | null; allow_time_requests?: boolean;
 };
 
 type SiteItem = {
   id: number; name?: string; address?: string; description?: string; hours?: string;
   photo_url?: string | null; level?: string; code?: string; price?: number;
-  unit?: string; items?: string[]; featured?: boolean; alt_text?: string; image_url?: string;
+  booking_kind?: "group" | "trial" | "individual"; monthly?: boolean;
+  unit?: string; items?: string[]; featured?: boolean; caption?: string; sort_order?: number; alt_text?: string; image_url?: string;
 };
 type SiteSection = "venues" | "disciplines" | "plans" | "gallery";
 export type SiteCatalog = Record<SiteSection, SiteItem[]>;
 export const EMPTY_SITE_CATALOG: SiteCatalog = { venues: [], disciplines: [], plans: [], gallery: [] };
+const SITE_SECTION_PATHS: Record<SiteSection, string> = { venues: "gyms", disciplines: "disciplines", plans: "prices", gallery: "gallery" };
 const SECTION_LABELS: Record<SiteSection, string> = { venues: "Залы", disciplines: "Направления", plans: "Цены и абонементы", gallery: "Галерея" };
 
 async function uploadSitePhoto(slug: string, fields: FormData, name: string): Promise<string | null> {
@@ -62,8 +64,8 @@ export function ClubSettings({ slug, profile, catalog, onSaved, onCatalogSaved }
 }) {
   const [status, setStatus] = useState("");
   const [saving, setSaving] = useState(false);
-  return <section><h1 className="adm-h">Мой клуб</h1>
-    <p className="admin-hint">Сохранённые изменения видны на публичной странице клуба.</p>
+  return <section><h1 className="adm-h">Сайт клуба</h1>
+    <p><a href={`/sport/${encodeURIComponent(slug)}`} target="_blank" rel="noreferrer">Открыть главную страницу ↗</a></p>
     <form className="admin-editor" key={JSON.stringify(profile)} onSubmit={async (event) => {
       event.preventDefault();
       const fields = new FormData(event.currentTarget);
@@ -78,7 +80,7 @@ export function ClubSettings({ slug, profile, catalog, onSaved, onCatalogSaved }
           name: value("name"), description: value("description"), address: value("address"),
           phone: value("phone") || null, email: value("email") || null,
           vk_url: value("vk_url") || null, telegram_url: value("telegram_url") || null,
-          logo_url, cover_url,
+          logo_url, cover_url, allow_time_requests: fields.get("allow_time_requests") === "on",
         });
         onSaved(result.organization);
         setStatus("Настройки клуба сохранены.");
@@ -96,12 +98,75 @@ export function ClubSettings({ slug, profile, catalog, onSaved, onCatalogSaved }
         <label className="admin-editor-wide">Описание<textarea name="description" rows={5} maxLength={4000} defaultValue={profile.description} /></label>
         <label>Сообщество ВКонтакте<input name="vk_url" type="url" defaultValue={profile.vk_url ?? ""} placeholder="https://vk.com/..." maxLength={500} /></label>
         <label>Канал или группа Telegram<input name="telegram_url" type="url" defaultValue={profile.telegram_url ?? ""} placeholder="https://t.me/..." maxLength={500} /></label>
+        <label><input type="checkbox" name="allow_time_requests" defaultChecked={profile.allow_time_requests !== false} /> Принимать заявки на подбор времени</label>
         <SitePhotoField name="logo_url" label="Логотип" url={profile.logo_url} />
         <SitePhotoField name="cover_url" label="Фото на главной" url={profile.cover_url} />
       </div><div className="admin-form-actions"><button className="btn btn-black" type="submit">Сохранить</button></div></fieldset>
       {status && <p role="status">{status}</p>}
     </form>
     <SiteCatalogEditor slug={slug} catalog={catalog} onSaved={onCatalogSaved} />
+  </section>;
+}
+
+type PaymentSettings = {
+  method: "club" | "qr" | "link"; qr_url?: string | null; payment_url?: string | null;
+  due_day?: number | null; timezone: string;
+};
+
+export function ClubPaymentSettings({ slug }: { slug: string }) {
+  const [settings, setSettings] = useState<PaymentSettings>();
+  const [status, setStatus] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    sportRequest<PaymentSettings>(slug, "/manage/payment-settings", { signal: controller.signal })
+      .then(setSettings)
+      .catch((error) => { if (!controller.signal.aborted) setStatus(error.message); });
+    return () => controller.abort();
+  }, [slug]);
+  return <section>
+    <h1 className="adm-h">Настройки клуба</h1>
+    <h2 className="adm-sub">Оплата</h2>
+    {status && <p role="status">{status}</p>}
+    {settings && <form className="admin-editor" onSubmit={async (event) => {
+      event.preventDefault();
+      const fields = new FormData(event.currentTarget);
+      setBusy(true);
+      setStatus("");
+      try {
+        const result = await sportRequest<PaymentSettings>(slug, "/manage/payment-settings", {
+          method: "PUT", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            method: fields.get("method"),
+            qr_url: await uploadSitePhoto(slug, fields, "qr_url"),
+            payment_url: String(fields.get("payment_url") ?? "").trim() || null,
+            due_day: fields.get("due_day") === "" ? null : Number(fields.get("due_day")),
+            timezone: String(fields.get("timezone") ?? "").trim(),
+          }),
+        });
+        setSettings(result);
+        setStatus("Настройки оплаты сохранены.");
+      } catch (error) {
+        setStatus(error instanceof Error ? error.message : "Не удалось сохранить настройки.");
+      } finally {
+        setBusy(false);
+      }
+    }}>
+      <fieldset disabled={busy} key={JSON.stringify(settings)}>
+        <div className="admin-editor-grid">
+          <label>Основной способ оплаты<select name="method" defaultValue={settings.method}>
+            <option value="club">Оплата в клубе</option>
+            <option value="qr">QR клуба</option>
+            <option value="link">Ссылка на оплату</option>
+          </select></label>
+          <label>Ссылка на оплату<input type="url" name="payment_url" defaultValue={settings.payment_url ?? ""} /></label>
+          <SitePhotoField name="qr_url" label="QR для всего клуба" url={settings.qr_url} />
+          <label>Последний день оплаты месячных абонементов<input type="number" min={1} max={28} name="due_day" defaultValue={settings.due_day ?? ""} placeholder="Срок выключен" /></label>
+          <label>Часовой пояс клуба<input name="timezone" required maxLength={64} defaultValue={settings.timezone} /></label>
+        </div>
+        <button className="btn btn-black">Сохранить</button>
+      </fieldset>
+    </form>}
   </section>;
 }
 
@@ -142,11 +207,11 @@ function SiteCatalogEditor({ slug, catalog, onSaved }: { slug: string; catalog: 
   return <section aria-label="Контент сайта">
     {message && <p role="status">{message}</p>}
     {(Object.entries(SECTION_LABELS) as [SiteSection, string][]).map(([section, title]) => <div className="admin-editor" key={section}>
-      <div className="admin-site-item"><h2 className="adm-sub">{title}</h2><button className="admin-secondary" disabled={busy || !!editor || (section === "gallery" && catalog.gallery.length >= 16)} onClick={() => setEditor({ section })}>Добавить</button></div>
+      <div className="admin-site-item"><h2 className="adm-sub">{title}</h2><a href={`/sport/${encodeURIComponent(slug)}/${SITE_SECTION_PATHS[section]}`} target="_blank" rel="noreferrer">Открыть страницу ↗</a><button className="admin-secondary" disabled={busy || !!editor || (section === "gallery" && catalog.gallery.length >= 16)} onClick={() => setEditor({ section })}>Добавить</button></div>
       {section === "gallery" && <p className="admin-hint">{catalog.gallery.length} из 16 фото · файл до 5 МБ</p>}
       <div className="admin-site-photo-strip">{catalog[section].map((item) => <div className="admin-site-item" key={item.id}>
         {(item.image_url || item.photo_url) && <img className="admin-site-thumb" src={item.image_url || item.photo_url || ""} alt="" loading="lazy" />}
-        <span>{item.name || item.alt_text || "Фотография"}</span>
+        <span>{item.name || item.caption || item.alt_text || "Фотография"}</span>
         <div className="admin-form-actions">
           <button className="admin-secondary" disabled={busy || !!editor} onClick={() => setEditor({ section, item })}>Изменить</button>
           <button className="admin-text-button" disabled={busy || !!editor} onClick={() => {
@@ -162,9 +227,9 @@ function SiteCatalogEditor({ slug, catalog, onSaved }: { slug: string; catalog: 
         void perform(async () => {
           const item = editor.item;
           const body = section === "gallery"
-            ? { image_url: await uploadSitePhoto(slug, fields, "image_url"), alt_text: value("alt_text") }
+            ? { image_url: await uploadSitePhoto(slug, fields, "image_url"), alt_text: value("alt_text"), caption: value("caption"), sort_order: Number(value("sort_order")) }
             : section === "plans"
-              ? { name: value("name"), price: Number(value("price")), unit: value("unit"), items: value("items").split(/\r?\n/).map(line => line.trim()).filter(Boolean), code: item?.code ?? crypto.randomUUID(), featured: item?.featured ?? false }
+              ? { name: value("name"), price: Number(value("price")), unit: value("unit"), items: value("items").split(/\r?\n/).map(line => line.trim()).filter(Boolean), code: item?.code ?? crypto.randomUUID(), featured: item?.featured ?? false, booking_kind: value("booking_kind"), monthly: fields.get("monthly") === "on" }
               : { name: value("name"), description: value("description"), photo_url: await uploadSitePhoto(slug, fields, "photo_url"),
                   ...(section === "venues" ? { address: value("address"), hours: value("hours") } : { level: item?.level ?? "" }) };
           if (section === "gallery" && !("image_url" in body && body.image_url)) throw new Error("Выберите фотографию или укажите ссылку.");
@@ -182,10 +247,16 @@ function SiteCatalogEditor({ slug, catalog, onSaved }: { slug: string; catalog: 
             {section === "plans" && <>
               <label>Цена, ₽<input type="number" name="price" min={0} max={2147483647} required defaultValue={editor.item?.price} /></label>
               {field("unit", "Подпись цены", editor.item?.unit, false, 80)}
+              <label>Сценарий записи<select name="booking_kind" defaultValue={editor.item?.booking_kind ?? "group"}>
+                <option value="group">Групповая</option><option value="trial">Пробная</option><option value="individual">Индивидуальная</option>
+              </select></label>
+              <label><input type="checkbox" name="monthly" defaultChecked={editor.item?.monthly ?? false} /> Месячный абонемент</label>
               <label>Условия, по одному на строку<textarea name="items" rows={3} defaultValue={editor.item?.items?.join("\n")} /></label>
             </>}
             {section === "gallery" && <>
-              {field("alt_text", "Подпись фотографии", editor.item?.alt_text, false, 200)}
+              {field("caption", "Подпись фотографии", editor.item?.caption, false, 200)}
+              {field("alt_text", "Описание для экранного диктора", editor.item?.alt_text, false, 200)}
+              <label>Порядок показа<input type="number" name="sort_order" min={0} max={2147483647} defaultValue={editor.item?.sort_order ?? catalog.gallery.length} required /></label>
               <SitePhotoField name="image_url" label="Фото для галереи" url={editor.item?.image_url} />
             </>}
           </div>
@@ -243,6 +314,8 @@ export function ClubReviews({ slug }: { slug: string }) {
 type Payroll = {
   commission_percent: number; base_rate: number; bonus: number; notes: string;
   total_sessions: number; total_revenue: number; total_payout: number;
+  start: string; end: string;
+  sessions: { date: string; gym: string; discipline: string; base: number; revenue: number; booking_ids: number[] }[];
 };
 
 export function CoachPayroll({ slug, coaches, canEdit }: { slug: string; coaches: Coach[]; canEdit: boolean }) {
@@ -260,21 +333,36 @@ function PayrollDetails({ slug, coachId, canEdit }: { slug: string; coachId: num
   const [status, setStatus] = useState("");
   const [saving, setSaving] = useState(false);
   const path = `/coaches/${coachId}/payroll`;
+  const [period, setPeriod] = useState("");
+  const summaryPath = `${path}/summary${period}`;
   useEffect(() => {
     const controller = new AbortController();
-    sportRequest<Payroll>(slug, `${path}/summary`, { signal: controller.signal }).then(setSummary).catch((error) => {
+    sportRequest<Payroll>(slug, summaryPath, { signal: controller.signal }).then(setSummary).catch((error) => {
       if (!controller.signal.aborted) setStatus(error.message);
     });
     return () => controller.abort();
-  }, [slug, path]);
+  }, [slug, summaryPath]);
   return <>
     {status && <p role="status">{status}</p>}
     {!status && !summary && <p role="status">Загружаем расчёт…</p>}
     {summary && <div className="kpis kpis-3">
-      <div className="kpi"><span>Учтено записей</span><b>{summary.total_sessions}</b></div>
+      <div className="kpi"><span>Проведено занятий</span><b>{summary.total_sessions}</b></div>
       <div className="kpi"><span>Сумма записей</span><b>{summary.total_revenue.toLocaleString("ru-RU")} ₽</b></div>
       <div className="kpi kpi-red"><span>К выплате по расчёту</span><b>{summary.total_payout.toLocaleString("ru-RU")} ₽</b></div>
     </div>}
+    {summary && <form key={summary.start + summary.end} className="filters" onSubmit={(event) => {
+      event.preventDefault();
+      const fields = new FormData(event.currentTarget);
+      setStatus("");
+      setPeriod(`?start=${fields.get("start")}&end=${fields.get("end")}`);
+    }}>
+      <label>С <input type="date" name="start" required defaultValue={summary.start} /></label>
+      <label>По <input type="date" name="end" required defaultValue={summary.end} /></label>
+      <button className="admin-secondary">Показать</button>
+    </form>}
+    {summary?.sessions.map((session) => <p key={session.booking_ids[0]}>
+      {session.date} · {session.discipline} · {session.gym} · ставка {session.base} ₽ · сумма записей {session.revenue} ₽
+    </p>)}
     {summary && canEdit && <form className="admin-editor" onSubmit={async (event) => {
       event.preventDefault();
       const fields = new FormData(event.currentTarget);
@@ -286,7 +374,7 @@ function PayrollDetails({ slug, coachId, canEdit }: { slug: string; coachId: num
           base_rate_per_session: Number(fields.get("base_rate_per_session")),
           bonus: Number(fields.get("bonus")), notes: fields.get("notes"),
         });
-        setSummary(await sportRequest<Payroll>(slug, `${path}/summary`));
+        setSummary(await sportRequest<Payroll>(slug, summaryPath));
         setStatus("Условия вознаграждения сохранены.");
       } catch (error) {
         setStatus(error instanceof Error ? error.message : "Не удалось сохранить условия.");

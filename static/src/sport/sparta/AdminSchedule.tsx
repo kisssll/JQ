@@ -3,6 +3,8 @@ import type { Booking, Coach, Discipline, Gym, Training } from "./App";
 import { calendarDate, dateKey, WEEKDAYS } from "./admin-api";
 import { sportRequest } from "./admin-api";
 
+type CoachNotification = { id: number; text: string; path: string };
+
 type Closure = { id: number; coach_id: number | null; venue_id: number | null; date: string; reason: string };
 
 type ScheduleProps = {
@@ -17,6 +19,7 @@ type ScheduleProps = {
   exceptions: Record<string, boolean>;
   onTraining: (item: Training) => Promise<void>;
   onException: (key: string, enabled: boolean) => Promise<void>;
+  onAttendance: (id: string, status: "came" | "no_show") => Promise<void>;
 };
 
 const ALL = "all";
@@ -45,8 +48,28 @@ function moveDate(date: string, days: number) {
   return dateKey(result);
 }
 
-export default function AdminSchedule({ slug, current, role, gyms, coaches, disciplines, bookings, trainings, exceptions, onTraining, onException }: ScheduleProps) {
-  const [date, setDate] = useState(current);
+export default function AdminSchedule({ slug, current, role, gyms, coaches, disciplines, bookings, trainings, exceptions, onTraining, onException, onAttendance }: ScheduleProps) {
+  const target = new URLSearchParams(window.location.search);
+  const selectedTraining = target.get("training");
+  const selectedBooking = target.get("booking");
+  const [date, setDate] = useState(() => {
+    const requested = target.get("date");
+    return requested && /^\d{4}-\d{2}-\d{2}$/.test(requested) && Number.isFinite(calendarDate(requested).getTime()) ? requested : current;
+  });
+  const [notifications, setNotifications] = useState<CoachNotification[]>([]);
+  useEffect(() => {
+    if (role !== "trainer") return;
+    const controller = new AbortController();
+    const refresh = () => {
+      if (document.visibilityState !== "visible") return;
+      sportRequest<CoachNotification[]>(slug, "/manage/coach-notifications", { signal: controller.signal })
+        .then((rows) => { if (!controller.signal.aborted) setNotifications(rows); })
+        .catch(() => {});
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 20000);
+    return () => { clearInterval(timer); controller.abort(); };
+  }, [role, slug]);
   const [gym, setGym] = useState(ALL);
   const [coach, setCoach] = useState(ALL);
   const [editing, setEditing] = useState<{ item: Training; isNew: boolean } | null>(null);
@@ -57,6 +80,7 @@ export default function AdminSchedule({ slug, current, role, gyms, coaches, disc
   const [vacationFrom, setVacationFrom] = useState(current);
   const [vacationTo, setVacationTo] = useState(current);
   const [vacationMessage, setVacationMessage] = useState("");
+  const [toNotify, setToNotify] = useState<{ id: number; name: string; date: string; gym: string }[]>([]);
   useEffect(() => {
     sportRequest<Closure[]>(slug, "/closures").then(setClosures).catch(() => {});
   }, [slug]);
@@ -65,11 +89,12 @@ export default function AdminSchedule({ slug, current, role, gyms, coaches, disc
     if (!vacationCoach || vacationTo < vacationFrom) return;
     if (!window.confirm("Оформить отпуск? Занятия на выбранные даты отменятся, существующие записи будут отменены. Клиентов нужно уведомить.")) return;
     await persist(async () => {
-      const result = await sportRequest<{ cancelled_bookings: number }>(slug, "/closures", {
+      const result = await sportRequest<{ cancelled_bookings: number; to_notify: { id: number; name: string; date: string; gym: string }[] }>(slug, "/closures", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ coach_id: Number(vacationCoach), date: vacationFrom, date_to: vacationTo, reason: "Отпуск" }),
       });
       setClosures(await sportRequest<Closure[]>(slug, "/closures"));
+      setToNotify(result.to_notify ?? []);
       setVacationMessage(`Отпуск сохранён. Отменено записей: ${result.cancelled_bookings}. Сообщите клиентам об отмене.`);
     });
   };
@@ -106,11 +131,23 @@ export default function AdminSchedule({ slug, current, role, gyms, coaches, disc
     }
   }
 
+  const selectedIndividual = !selectedTraining
+    ? bookings.find((booking) => booking.id === selectedBooking && !booking.sessionId) : undefined;
   return <section aria-labelledby="admin-schedule-title">
-    <div className="adm-top"><h1 id="admin-schedule-title" className="adm-h">Расписание</h1>
+    <div className="adm-top"><h1 id="admin-schedule-title" className="adm-h">{role === "trainer" ? "Моё расписание" : "Расписание"}</h1>
       {role !== "trainer" && <button className="btn btn-black" disabled={saving} onClick={addTraining}>Новая тренировка</button>}
     </div>
     {!editing && error && <p className="sport-admin-alert" role="alert">{error}</p>}
+    {selectedIndividual && <section className="admin-editor">
+      <h2 className="adm-sub">Индивидуальная тренировка</h2>
+      <p>{selectedIndividual.date} · {selectedIndividual.time} · {selectedIndividual.discipline}</p>
+      <p>{selectedIndividual.name} · {selectedIndividual.status === "cancelled" ? "Отменено" : selectedIndividual.status === "new" ? "Ожидает подтверждения" : "Записан"}</p>
+    </section>}
+    {notifications.length > 0 && <details className="admin-editor">
+      <summary>Уведомления о записях</summary>
+      <ul>{notifications.map((event) => <li key={event.id}><a href={event.path}>{event.text}</a></li>)}</ul>
+    </details>}
+    {toNotify.length > 0 && <details open><summary>Кого уведомить об отмене</summary><ul>{toNotify.map((item) => <li key={item.id}>{item.name} · {item.date} · {item.gym}</li>)}</ul></details>}
     {role !== "trainer" && <form className="admin-vacation" onSubmit={(event) => void addVacation(event)}>
       <h2>Отпуск тренера</h2>
       <label>Тренер<select required value={vacationCoach} onChange={(event) => setVacationCoach(event.target.value)}><option value="">Выберите тренера</option>{coaches.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
@@ -157,11 +194,25 @@ export default function AdminSchedule({ slug, current, role, gyms, coaches, disc
           {slots.map((item) => {
             const key = `${day}:${item.id}`;
             const cancelled = exceptions[key] === false || closures.some((closed) => closed.date === day && (closed.coach_id === null || closed.coach_id === item.coachId || coaches.find((coach) => coach.id === closed.coach_id)?.name === item.coach) && closed.venue_id === null);
-            const count = bookings.filter((booking) => booking.sessionId === item.id && booking.date === day && booking.status !== "cancelled").length;
+            const participants = bookings.filter((booking) => booking.sessionId === item.id && booking.date === day);
+            const count = participants.filter((booking) => booking.status !== "cancelled").length;
             return <article className={`week-class${cancelled ? " week-class-off" : ""}`} style={{ backgroundColor: trainingFill(item.color) }} key={item.id}>
               <b>{item.time}–{item.end}</b><strong>{item.discipline}</strong><span>{item.coach}</span><span>{item.gym}</span>
               <small>{count ? `Записей: ${count}` : "Без записей"}</small>
               {cancelled && <small>Занятие отменено</small>}
+              {participants.length > 0 && <details open={day === date && item.id === selectedTraining ? true : undefined}>
+                <summary>Участники</summary>
+                {participants.map((booking) => <div key={booking.id}>
+                  <strong>{booking.childName || booking.name}</strong>
+                  <small>{booking.status === "cancelled" ? (booking.cancelledBy === "club" ? "Отменено клубом" : booking.cancelledBy === "client" ? "Отменено клиентом" : "Отменено")
+                    : booking.status === "came" ? "Пришёл" : booking.status === "no_show" ? "Не пришёл"
+                    : booking.status === "new" ? "Ожидает подтверждения · ещё не отмечено" : "Ещё не отмечено"}</small>
+                  {!cancelled && day <= current && booking.status !== "cancelled" && <>
+                    <button disabled={saving || booking.status === "came"} onClick={() => void persist(() => onAttendance(booking.id, "came"))}>Пришёл</button>
+                    <button disabled={saving || booking.status === "no_show"} onClick={() => void persist(() => onAttendance(booking.id, "no_show"))}>Не пришёл</button>
+                  </>}
+                </div>)}
+              </details>}
               <button disabled={saving} onClick={() => editTraining(item)}>Изменить расписание</button>
               {role !== "trainer" && !closures.some((closed) => closed.date === day && (closed.coach_id === null || closed.coach_id === item.coachId || coaches.find((coach) => coach.id === closed.coach_id)?.name === item.coach) && closed.venue_id === null) && day >= current && <button disabled={saving} onClick={() => {
                 const affected = count ? ` Записей: ${count}. Сообщите об отмене записанным клиентам.` : "";
@@ -243,6 +294,7 @@ function TrainingEditor({ item, isNew, gyms, coaches, disciplines, readOnlyCoach
         <fieldset className="admin-editor-wide"><legend>Дни недели</legend><div className="day-checks">{DAYS.map((day, index) => <label key={day}>
           <input type="checkbox" checked={draft.days.includes(day)} onChange={(event) => set("days", event.target.checked
             ? [...draft.days, day] : draft.days.filter((value) => value !== day))} />{WEEKDAYS[index]}</label>)}</div></fieldset>
+        <label className="admin-check"><input type="checkbox" checked={draft.acceptsTrials !== false} onChange={(event) => set("acceptsTrials", event.target.checked)} />Принимать новичков на пробную</label>
         <label className="admin-check"><input type="checkbox" checked={draft.active} onChange={(event) => set("active", event.target.checked)} />Тренировка активна</label>
       </div>
       <div className="admin-form-actions"><button type="submit" className="btn btn-black">{saving ? "Сохраняем…" : "Сохранить"}</button>

@@ -435,7 +435,6 @@ body:has(.sparta-header) {
 .sparta-document span { font-weight: 700; }
 .sparta-document small { margin-top: auto; color: #bbb; }
 .sparta-gallery .gallery-heading h2 { font-size: clamp(36px, 5vw, 68px); line-height: 1; margin-bottom: 1.5rem; }
-.sparta-gallery .gallery-tile .ph-over > span:first-child { font-size: clamp(16px, 1.8vw, 26px); overflow-wrap: anywhere; }
 .sparta-gallery .gallery-tile .ph-over { overflow: hidden; }
 
 @media (min-width: 901px) {
@@ -979,23 +978,6 @@ body:has(.sparta-header) .discipline-copy h2 {
   z-index: 3;
   color: #fff;
 }
-.sparta-gallery .gallery-album-caption {
-  display: grid;
-  gap: 5px;
-  min-width: 0;
-  color: #fff;
-  text-shadow: 0 1px 8px rgba(0,0,0,.7);
-}
-.sparta-gallery .gallery-album-caption small {
-  font: 700 11px/1.2 Inter, Arial, sans-serif;
-  letter-spacing: .12em;
-  text-transform: uppercase;
-}
-.sparta-gallery .gallery-album-caption strong {
-  font: 900 clamp(19px, 2.1vw, 30px)/1.05 var(--cond);
-  text-transform: uppercase;
-}
-
 .sparta-coach-photo-full .ph-img,
 .discipline-image-full .ph-img {
   object-fit: contain;

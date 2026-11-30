@@ -5,7 +5,7 @@ from app.web.components.escaping import e
 import html
 from datetime import datetime, timedelta
 
-from sqlalchemy import select, func
+from sqlalchemy import exists, select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.live_accounts import salon_has_live_owner
@@ -437,7 +437,7 @@ def _now_utc():
     return datetime.now(timezone.utc)
 
 
-def _sport_organizations_tab(organizations, owner_phone_by_id, sport_owners_by_org=None):
+def _sport_organizations_tab(organizations, owner_phone_by_id, sport_owners_by_org=None, onboarding=None):
     cards = ""
     for organization in organizations:
         owners_list = (sport_owners_by_org or {}).get(organization.id, [])
@@ -559,10 +559,21 @@ def _sport_organizations_tab(organizations, owner_phone_by_id, sport_owners_by_o
         </article>"""
     if not cards:
         cards = '<p class="adm-empty">Спортивных клубов пока нет</p>'
+    report = ""
+    if onboarding is not None:
+        labels = ("Заявки", "Есть опубликованный сайт", "Есть занятие в расписании", "Получили первую запись", "Активны через месяц")
+        items = "".join(f"<li>{label} <strong>{value}</strong></li>" for label, value in zip(labels, onboarding))
+        report = f"""
+        <section aria-labelledby="sport-onboarding-title">
+            <h3 id="sport-onboarding-title">Подключение клубов</h3>
+            <p>Активность через месяц означает хотя бы одну новую запись с 30-го по 59-й день после первой записи.</p>
+            <ol>{items}</ol>
+        </section>"""
     return f"""
     <div class="tab-content" id="tab-sport">
         <h2 class="adm-tab-title">Спортивные клубы ({len(organizations)})</h2>
         <p class="adm-lead">Назначьте владельца существующему клубу. Владелец сможет открыть панель клуба и добавлять администраторов и тренеров.</p>
+        {report}
         <div class="adm-list">{cards}</div>
     </div>
     """
@@ -1072,7 +1083,7 @@ async def render_admin_panel(db: AsyncSession, user, q) -> str:
     master_name_by_id = {m.id: name_by_uid.get(m.user_id, "Мастер") for m in masters}
 
     pending = [s for s in salons if s.moderation_status == SalonModerationStatus.PENDING]
-    from app.models.sport import SportGymMember, SportOrganization
+    from app.models.sport import SportBooking, SportGymMember, SportOrganization, SportTraining
     sport_pending = (await db.execute(
         select(SportOrganization)
         .where(SportOrganization.moderation_status == "pending")
@@ -1156,7 +1167,28 @@ async def render_admin_panel(db: AsyncSession, user, q) -> str:
     sport_owners_by_org = {}
     for sm in sport_members:
         sport_owners_by_org.setdefault(sm.organization_id, []).append(sm)
-    sport_organizations_tab = _sport_organizations_tab(sport_organizations, phone_by_id, sport_owners_by_org)
+    first_record = (
+        select(SportBooking.organization_id, func.min(SportBooking.created_at).label("first_at"))
+        .group_by(SportBooking.organization_id)
+        .subquery()
+    )
+    has_schedule = exists(select(SportTraining.id).where(
+        SportTraining.organization_id == SportOrganization.id,
+    ))
+    published = SportOrganization.is_published.is_(True)
+    retained = exists(select(SportBooking.id).where(
+        SportBooking.organization_id == SportOrganization.id,
+        SportBooking.created_at >= first_record.c.first_at + timedelta(days=30),
+        SportBooking.created_at < first_record.c.first_at + timedelta(days=60),
+    ).correlate(SportOrganization, first_record))
+    onboarding = (await db.execute(select(
+        func.count(SportOrganization.id),
+        func.count().filter(published),
+        func.count().filter(published, has_schedule),
+        func.count().filter(published, has_schedule, first_record.c.first_at.is_not(None)),
+        func.count().filter(published, has_schedule, retained),
+    ).select_from(SportOrganization).outerjoin(first_record, first_record.c.organization_id == SportOrganization.id))).one()
+    sport_organizations_tab = _sport_organizations_tab(sport_organizations, phone_by_id, sport_owners_by_org, onboarding)
 
     # Вкладки «Пользователи/Салоны/Отзывы/Аудит/Обзор» — только старшему
     # модератору: базовый модератор видит и решает только заявки, жалобы и спорт-клубы.

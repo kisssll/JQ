@@ -1,16 +1,58 @@
 from datetime import datetime, date, time, timedelta
 from typing import List, Optional
-from sqlalchemy import select, and_, or_
+from zoneinfo import ZoneInfo
+from sqlalchemy import select, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
 
+from app.core.config import settings
 from app.models.sport import (
     SportBooking,
     SportCoach,
     SportCoachSchedule,
+    SportOrganization,
     SportScheduleClosure,
-    SportService,
+    SportTraining,
+    SportTrainingException,
 )
+
+
+async def _coach_day(db: AsyncSession, coach_id: int, target_date: date):
+    coach_row = (await db.execute(
+        select(SportCoach, SportOrganization)
+        .join(SportOrganization, SportOrganization.id == SportCoach.organization_id)
+        .where(SportCoach.id == coach_id, SportCoach.is_active.is_(True), SportOrganization.is_published.is_(True))
+    )).one_or_none()
+    if coach_row is None:
+        return None
+    coach, organization = coach_row
+    closure = await db.scalar(select(SportScheduleClosure.id).where(
+        SportScheduleClosure.organization_id == organization.id,
+        SportScheduleClosure.date == target_date,
+        SportScheduleClosure.venue_id.is_(None),
+        or_(SportScheduleClosure.coach_id == coach_id, SportScheduleClosure.coach_id.is_(None)),
+    ).limit(1))
+    if closure is not None:
+        return None
+    zone = (organization.payment_settings or {}).get("timezone", settings.DEFAULT_TIMEZONE)
+    now = datetime.now(ZoneInfo(zone)).replace(tzinfo=None)
+    cancelled = select(SportTrainingException.training_id).where(
+        SportTrainingException.class_date == target_date, SportTrainingException.is_cancelled.is_(True),
+    )
+    groups = (await db.scalars(select(SportTraining).where(
+        SportTraining.organization_id == organization.id,
+        or_(SportTraining.coach_id == coach_id,
+            (SportTraining.coach_id.is_(None)) & (SportTraining.coach == coach.name)),
+        SportTraining.is_active.is_(True),
+        SportTraining.id.not_in(cancelled),
+        SportTraining.venue_id.is_(None) | SportTraining.venue_id.not_in(select(SportScheduleClosure.venue_id).where(
+            SportScheduleClosure.organization_id == organization.id, SportScheduleClosure.date == target_date,
+            SportScheduleClosure.venue_id.is_not(None),
+            or_(SportScheduleClosure.coach_id == coach_id, SportScheduleClosure.coach_id.is_(None)),
+        )),
+    ))).all()
+    weekday = (target_date.weekday() + 1) % 7
+    return now, [(item.start_time, item.end_time) for item in groups if weekday in item.weekdays]
 
 
 class SportSlotTakenError(Exception):
@@ -30,20 +72,10 @@ class SportBookingService:
         Вычисляет свободные слоты тренера на target_date.
         Тренер сам определяет статичные окна (SportCoachSchedule) по дням недели.
         """
-        # 1. Проверяем закрытия (отпуск/больничный тренера или закрытие клуба)
-        closure = (
-            await db.execute(
-                select(SportScheduleClosure.id).where(
-                    SportScheduleClosure.date == target_date,
-                    or_(
-                        SportScheduleClosure.coach_id == coach_id,
-                        SportScheduleClosure.coach_id.is_(None),
-                    ),
-                )
-            )
-        ).scalar_one_or_none()
-        if closure is not None:
+        day = await _coach_day(db, coach_id, target_date)
+        if day is None:
             return []
+        now, group_intervals = day
 
         weekday = target_date.weekday()  # 0=Monday ... 6=Sunday
         schedules = (
@@ -76,7 +108,6 @@ class SportBookingService:
         ).scalars().all()
 
         slots: List[str] = []
-        now = datetime.now()
 
         for sched in schedules:
             current_dt = datetime.combine(target_date, sched.start_time)
@@ -91,7 +122,7 @@ class SportBookingService:
                 # Пропускаем слоты в прошлом
                 if current_dt > now:
                     # Проверяем пересечение с существующими записями
-                    has_conflict = False
+                    has_conflict = any(current_dt.time() < end and slot_end.time() > start for start, end in group_intervals)
                     for b in existing_bookings:
                         if b.start_time and b.end_time:
                             # Пересечение интервалов: max(start1, start2) < min(end1, end2)
@@ -117,25 +148,17 @@ class SportBookingService:
         """Проверяет, свободен ли конкретный слот у тренера."""
         target_date = start_time.date()
 
-        # 0. Проверяем закрытия
-        closure = (
-            await db.execute(
-                select(SportScheduleClosure.id).where(
-                    SportScheduleClosure.date == target_date,
-                    or_(
-                        SportScheduleClosure.coach_id == coach_id,
-                        SportScheduleClosure.coach_id.is_(None),
-                    ),
-                )
-            )
-        ).scalar_one_or_none()
-        if closure is not None:
+        day = await _coach_day(db, coach_id, target_date)
+        if day is None or start_time <= day[0]:
             return False
+        _, group_intervals = day
 
         weekday = target_date.weekday()
         slot_time = start_time.time()
         end_time = start_time + timedelta(minutes=duration_minutes)
         slot_end_time = end_time.time()
+        if end_time.date() != target_date or any(slot_time < end and slot_end_time > start for start, end in group_intervals):
+            return False
 
         # 1. Проверяем, что попадает в график тренера
         schedules = (
@@ -170,7 +193,7 @@ class SportBookingService:
         if exclude_booking_id:
             query = query.where(SportBooking.id != exclude_booking_id)
 
-        conflict = (await db.execute(query)).scalar_one_or_none()
+        conflict = await db.scalar(query.limit(1))
         return conflict is None
 
 

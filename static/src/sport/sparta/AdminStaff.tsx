@@ -3,14 +3,16 @@ import { sportRequest, SportRequestError } from "./admin-api";
 
 const ROLE_LABELS = { owner: "Совладелец", manager: "Управляющий", admin: "Администратор", trainer: "Тренер" };
 const PERMISSION_LABELS = {
-  manage_gym: "Настройки клуба",
+  edit_site: "Редактирование сайта клуба",
   manage_managers: "Управляющие",
   manage_admins: "Администраторы",
   manage_coaches: "Тренеры и услуги",
   manage_schedule: "Расписание",
   manage_bookings: "Записи и клиенты",
   manage_reviews: "Отзывы",
-  view_finances: "Финансы и оплаты",
+  view_finances: "Просмотр финансов",
+  issue_memberships: "Оформление абонементов",
+  confirm_payments: "Подтверждение оплаты",
   manage_payroll: "Вознаграждение тренеров",
 };
 export type SportPermissions = Partial<Record<keyof typeof PERMISSION_LABELS | "manage_owners", boolean>>;

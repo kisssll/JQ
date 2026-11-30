@@ -1,5 +1,7 @@
 from datetime import date, datetime, time
 from typing import Literal, Optional
+from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, EmailStr, Field, HttpUrl, field_validator, model_validator
 from app.web.pages.legal import LEGAL_VERSION
@@ -15,6 +17,7 @@ class SportOrganizationResponse(BaseModel):
     phone: Optional[str] = None
     email: Optional[str] = None
     cover_url: Optional[str] = None
+    allow_time_requests: bool = True
     vk_url: Optional[str] = None
     telegram_url: Optional[str] = None
 
@@ -29,6 +32,7 @@ class SportTrainingResponse(BaseModel):
     discipline: str
     active: bool
     color: str = "red"
+    acceptsTrials: bool = True
 
 
 class SportScheduleResponse(BaseModel):
@@ -46,6 +50,7 @@ class SportTrainingUpdate(BaseModel):
     gym: str = Field(min_length=1, max_length=200)
     discipline: str = Field(min_length=1, max_length=120)
     active: bool
+    acceptsTrials: Optional[bool] = None
     color: str = Field(default="red", pattern=r"^(red|#[0-9a-fA-F]{6})$")
 
     @field_validator("days")
@@ -73,10 +78,13 @@ class SportScheduleUpdate(BaseModel):
 
 
 class SportBookingCreate(BaseModel):
+    request_key: UUID | None = None
+    participant_id: Optional[int] = Field(default=None, ge=1)
     name: str = Field(min_length=2, max_length=100)
     phone: str = Field(min_length=10, max_length=24)
     email: Optional[EmailStr] = None
     experience: Optional[str] = Field(default=None, max_length=80)
+    plan_code: Optional[str] = Field(default=None, min_length=1, max_length=64)
     kind: Literal["Пробное", "Обычное"]
     participant: Literal["self", "child"]
     child_name: Optional[str] = Field(default=None, max_length=100)
@@ -129,6 +137,7 @@ def _image_url(value: str | None) -> str | None:
 
 
 class SportProfileUpdate(BaseModel):
+    allow_time_requests: Optional[bool] = None
     name: Optional[str] = Field(default=None, min_length=2, max_length=160)
     description: Optional[str] = Field(default=None, max_length=4000)
     address: Optional[str] = Field(default=None, max_length=300)
@@ -155,6 +164,28 @@ def _site_title(value: str) -> str:
     return value.strip()
 
 
+class SportPaymentSettings(BaseModel):
+    method: Literal["club", "qr", "link"] = "club"
+    qr_url: Optional[str] = Field(default=None, max_length=500)
+    payment_url: Optional[HttpUrl] = None
+    due_day: Optional[int] = Field(default=None, ge=1, le=28)
+    timezone: str = Field(default="Asia/Tomsk", max_length=64)
+
+    _validate_qr = field_validator("qr_url")(_image_url)
+
+    @model_validator(mode="after")
+    def validate_settings(self):
+        if self.method == "qr" and not self.qr_url:
+            raise ValueError("Добавьте QR клуба")
+        if self.method == "link" and not self.payment_url:
+            raise ValueError("Добавьте ссылку на оплату")
+        try:
+            ZoneInfo(self.timezone)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError("Укажите часовой пояс клуба") from exc
+        return self
+
+
 class SportVenueCreate(BaseModel):
     name: str = Field(min_length=1, max_length=160)
     address: str = Field(min_length=1, max_length=300)
@@ -177,6 +208,8 @@ class SportDisciplineCreate(BaseModel):
 
 
 class SportPlanCreate(BaseModel):
+    booking_kind: Literal["group", "individual", "trial"] | None = None
+    monthly: Optional[bool] = None
     code: str = Field(min_length=1, max_length=64)
     name: str = Field(min_length=1, max_length=120)
     price: int = Field(ge=0)
@@ -190,6 +223,8 @@ class SportPlanCreate(BaseModel):
 class SportGalleryCreate(BaseModel):
     image_url: str = Field(min_length=1, max_length=500)
     alt_text: str = Field(default="", max_length=200)
+    caption: str = Field(default="", max_length=200)
+    sort_order: int = Field(default=0, ge=0, le=2147483647)
 
     @field_validator("image_url")
     @classmethod
@@ -206,9 +241,15 @@ class SportCoachScheduleItem(BaseModel):
     slot_duration_minutes: int = Field(default=60, ge=15, le=240)
     break_minutes: int = Field(default=15, ge=0, le=120)
 
+    @model_validator(mode="after")
+    def validate_interval(self):
+        if time.fromisoformat(self.start_time) >= time.fromisoformat(self.end_time):
+            raise ValueError("Окончание окна должно быть позже начала")
+        return self
+
 
 class SportCoachScheduleUpdate(BaseModel):
-    schedules: list[SportCoachScheduleItem]
+    schedules: list[SportCoachScheduleItem] = Field(max_length=84)
 
 
 class SportServiceCreate(BaseModel):
@@ -220,6 +261,10 @@ class SportServiceCreate(BaseModel):
 
 
 class SportCoachBookingCreate(BaseModel):
+    request_key: UUID | None = None
+    plan_code: Optional[str] = Field(default=None, min_length=1, max_length=64)
+    statement_consent: bool = False
+    statement_version: Optional[str] = Field(default=None, max_length=64)
     coach_id: int
     service_id: int
     start_time: datetime

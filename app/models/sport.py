@@ -32,6 +32,8 @@ class SportOrganization(Base):
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     logo_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     cover_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    allow_time_requests: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    payment_settings: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     site_documents: Mapped[Optional[list[dict]]] = mapped_column(JSON, nullable=True)
     training_agreements: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     vk_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
@@ -63,7 +65,7 @@ class SportOrganization(Base):
 
 
 SPORT_PERMISSION_KEYS = (
-    "manage_gym",         # настройки клуба, залов, фото, профиля
+    "edit_site",          # публичный сайт клуба
     "manage_owners",      # передача владения, назначение совладельцев
     "manage_managers",    # назначение управляющих
     "manage_admins",      # назначение администраторов
@@ -71,6 +73,8 @@ SPORT_PERMISSION_KEYS = (
     "manage_schedule",    # расписание групповых и персональных тренировок
     "manage_bookings",    # подтверждение, отмена, отметка посещения / неявки
     "manage_reviews",     # ответы на отзывы
+    "issue_memberships",  # создание абонементов и заявок на оплату
+    "confirm_payments",   # подтверждение фактических поступлений
     "view_finances",      # отчёты о выручке, аналитика
     "manage_payroll",     # ставки тренеров, расчёт зарплат
 )
@@ -79,11 +83,15 @@ SPORT_OWNER_PERMISSIONS: dict[str, bool] = {k: True for k in SPORT_PERMISSION_KE
 SPORT_MANAGER_PERMISSIONS: dict[str, bool] = {
     **SPORT_OWNER_PERMISSIONS,
     "manage_owners": False,
+    "edit_site": False,
 }
 SPORT_ADMIN_PERMISSIONS: dict[str, bool] = {
     **SPORT_OWNER_PERMISSIONS,
     "manage_owners": False,
     "manage_managers": False,
+    "edit_site": False,
+    "issue_memberships": False,
+    "confirm_payments": False,
     "view_finances": False,
     "manage_payroll": False,
 }
@@ -251,6 +259,8 @@ class SportMembershipPlan(Base):
     code: Mapped[str] = mapped_column(String(64), nullable=False)
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     price: Mapped[int] = mapped_column(Integer, nullable=False)
+    booking_kind: Mapped[Optional[str]] = mapped_column(String(16))
+    monthly: Mapped[Optional[bool]] = mapped_column(Boolean)
     unit: Mapped[str] = mapped_column(String(80), nullable=False, default="")
     items: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     featured: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
@@ -271,9 +281,37 @@ class SportGalleryImage(Base):
         ForeignKey("sport_organizations.id", ondelete="CASCADE"), nullable=False, index=True
     )
     image_url: Mapped[str] = mapped_column(String(500), nullable=False)
+    caption: Mapped[str] = mapped_column(String(200), nullable=False, default="", server_default="")
     alt_text: Mapped[str] = mapped_column(String(200), nullable=False, default="")
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+
+
+class SportParticipant(Base):
+    __tablename__ = "sport_participants"
+    __table_args__ = (UniqueConstraint(
+        "organization_id", "user_id", "identity_key", name="uq_sport_participant_identity",
+    ),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("sport_organizations.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), index=True)
+    identity_key: Mapped[str] = mapped_column(String(128))
+    name: Mapped[str] = mapped_column(String(100))
+    kind: Mapped[str] = mapped_column(String(12))
+    age: Mapped[Optional[int]] = mapped_column(Integer)
+
+
+class SportClientMembership(Base):
+    __tablename__ = "sport_client_memberships"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    participant_id: Mapped[int] = mapped_column(ForeignKey("sport_participants.id", ondelete="RESTRICT"), index=True)
+    plan_id: Mapped[Optional[int]] = mapped_column(ForeignKey("sport_membership_plans.id", ondelete="SET NULL"))
+    training_id: Mapped[Optional[int]] = mapped_column(ForeignKey("sport_trainings.id", ondelete="SET NULL"))
+    plan_name: Mapped[str] = mapped_column(String(120))
+    starts_on: Mapped[date] = mapped_column(Date)
+    ends_on: Mapped[Optional[date]] = mapped_column(Date)
 
 
 class SportPayment(Base):
@@ -293,6 +331,9 @@ class SportPayment(Base):
     plan_name: Mapped[str] = mapped_column(String(120), nullable=False)
     amount: Mapped[int] = mapped_column(Integer, nullable=False)
     payment_date: Mapped[date] = mapped_column(Date, nullable=False)
+    membership_id: Mapped[Optional[int]] = mapped_column(ForeignKey("sport_client_memberships.id", ondelete="RESTRICT"), unique=True)
+    due_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    valid_until: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     month: Mapped[str] = mapped_column(String(7), nullable=False)
     paid_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending", server_default="pending")
@@ -327,6 +368,7 @@ class SportTraining(Base):
     coach: Mapped[str] = mapped_column(String(160), nullable=False)
     gym: Mapped[str] = mapped_column(String(200), nullable=False)
     discipline: Mapped[str] = mapped_column(String(120), nullable=False)
+    accepts_trials: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     color: Mapped[str] = mapped_column(String(7), nullable=False, default="red", server_default="red")
     coach_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("sport_coaches.id", ondelete="SET NULL"), nullable=True, index=True
@@ -392,8 +434,14 @@ class SportService(Base):
 
 class SportBooking(Base):
     __tablename__ = "sport_bookings"
+    cancelled_by: Mapped[Optional[str]] = mapped_column(String(12), nullable=True)
+    cancellation_reason: Mapped[Optional[str]] = mapped_column(String(255))
+    attendance_coach_id: Mapped[Optional[int]] = mapped_column(ForeignKey("sport_coaches.id", ondelete="SET NULL"))
+    selected_plan: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     training_agreement: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    request_key: Mapped[Optional[str]] = mapped_column(String(36))
     __table_args__ = (
+        UniqueConstraint("organization_id", "request_key", name="uq_sport_booking_request_key"),
         CheckConstraint(
             "participant IN ('self', 'child')",
             name="ck_sport_booking_participant",
@@ -403,6 +451,7 @@ class SportBooking(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    participant_id: Mapped[Optional[int]] = mapped_column(ForeignKey("sport_participants.id", ondelete="RESTRICT"), index=True)
     organization_id: Mapped[int] = mapped_column(
         ForeignKey("sport_organizations.id", ondelete="RESTRICT"), nullable=False, index=True
     )
@@ -435,3 +484,18 @@ class SportBooking(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
+
+class SportCoachNotification(Base):
+    __tablename__ = "sport_coach_notifications"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("sport_organizations.id", ondelete="CASCADE"), index=True)
+    coach_id: Mapped[int] = mapped_column(ForeignKey("sport_coaches.id", ondelete="CASCADE"), index=True)
+    booking_id: Mapped[int] = mapped_column(ForeignKey("sport_bookings.id", ondelete="CASCADE"))
+    event: Mapped[str] = mapped_column(String(24))
+    class_date: Mapped[date] = mapped_column(Date)
+    text: Mapped[str] = mapped_column(Text)
+    path: Mapped[str] = mapped_column(String(500))
+    queued_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
