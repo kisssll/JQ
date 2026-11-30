@@ -1418,6 +1418,7 @@ async def test_sparta_cabinet_keeps_guest_booking_and_schedule_context_after_reg
     cabinet = await client.get(target, follow_redirects=False)
     assert cabinet.status_code == 200
     assert 'data-cabinet-return="/sport/sparta/schedule?coach=' in cabinet.text
+    assert 'data-can-open-panel="false"' in cabinet.text
     assert 'data-authenticated="true"' in (await client.get("/sport/sparta/schedule")).text
     account = (await client.get(f"{base}/account")).json()
     assert account["bookings"][0]["id"] == str(guest.json()["booking_id"])
@@ -1434,6 +1435,65 @@ async def test_sparta_cabinet_keeps_guest_booking_and_schedule_context_after_reg
         "phone": phone, "password": "Testpass1", "redirect": "/profile",
     }, follow_redirects=False)
     assert ordinary_login.headers["location"] == "/profile"
+
+
+async def test_sport_cabinet_panel_link_is_scoped_to_active_club_staff(client, db_session):
+    base, club_id = await _sport_owner_panel(client, db_session, slug="sparta")
+    owner_page = await client.get("/sport/bookings?club=sparta&from=schedule")
+    assert 'data-can-open-panel="true"' in owner_page.text
+
+    async with db_session() as db:
+        users = [
+            User(phone=f"+7999000181{index}", full_name=f"Проверка {index}",
+                 hashed_password="unused", role=UserRole.CLIENT)
+            for index in range(4)
+        ]
+        db.add_all(users)
+        await db.flush()
+        db.add(SportGymMember(organization_id=club_id, user_id=users[0].id, role="admin"))
+        db.add(SportCoach(organization_id=club_id, user_id=users[1].id, name="Тренер"))
+        db.add(SportGymMember(organization_id=club_id, user_id=users[2].id, role="admin", is_active=False))
+        db.add(SportOrganization(slug="another-panel-club", name="Другой клуб", city="Томск"))
+        await db.flush()
+        other_id = await db.scalar(select(SportOrganization.id).where(SportOrganization.slug == "another-panel-club"))
+        db.add(SportGymMember(organization_id=other_id, user_id=users[3].id, role="admin"))
+        ids = [user.id for user in users]
+        await db.commit()
+
+    for index, user_id in enumerate(ids):
+        client.cookies.set("access_token", create_access_token(user_id))
+        page = await client.get("/sport/bookings?club=sparta&from=schedule")
+        assert f'data-can-open-panel="{"true" if index < 2 else "false"}"' in page.text
+
+
+async def test_second_club_combines_months_only_when_enabled(client, db_session, monkeypatch):
+    from datetime import timezone
+    from app.api.v1.endpoints import sport
+
+    class DecemberClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2029, 12, 15, 12, tzinfo=timezone.utc).astimezone(tz)
+
+    monkeypatch.setattr(sport, "datetime", DecemberClock)
+    base, club_id = await _sport_owner_panel(client, db_session, slug="second-payment-club")
+    async with db_session() as db:
+        club = await db.get(SportOrganization, club_id)
+        club.payment_settings = {"proration_method": "daily", "proration_start_day": 11}
+        db.add(SportMembershipPlan(
+            organization_id=club_id, code="monthly-other", name="Абонемент", price=3000, monthly=True,
+        ))
+        await db.commit()
+    single = (await client.get(f"{base}/membership-quote/monthly-other")).json()
+    assert single["amount"] == "1645.16"
+    assert len(single["parts"]) == 1
+    async with db_session() as db:
+        club = await db.get(SportOrganization, club_id)
+        club.payment_settings = {**club.payment_settings, "include_next_month": True}
+        await db.commit()
+    combined = (await client.get(f"{base}/membership-quote/monthly-other")).json()
+    assert combined["amount"] == "4645.16"
+    assert [part["month"] for part in combined["parts"]] == ["2029-12", "2030-01"]
 
 
 async def test_payment_journal_keeps_old_reviews_and_matches_report_totals(client, db_session):

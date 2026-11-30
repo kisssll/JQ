@@ -1744,6 +1744,7 @@ async def _monthly_checkout_quote(db, club, plan_code, person_id=None):
                 "amount": f"{payment.amount:.2f}", "startsOn": starts.isoformat(),
                 "endsOn": (payment.valid_until or starts).isoformat(),
                 "dueDate": payment.due_date.isoformat() if payment.due_date else None,
+                "paymentId": str(payment.id),
                 "parts": _sport_checkout_parts_payload(payment.period_parts or {}),
             }, payment
     if not parts:
@@ -1788,10 +1789,10 @@ async def checkout_sport_membership(request: Request, slug: str, data: SportMemb
     if person is None:
         raise HTTPException(404, "Участник не найден")
     plan, today, quote, existing = await _monthly_checkout_quote(db, club, data.plan_code, person.id)
-    if data.expected != quote:
-        raise HTTPException(409, {"message": "Сумма или период изменились", "quote": quote})
     if existing:
         return {"payment": _sport_payment_card(existing, club)}
+    if data.expected != quote:
+        raise HTTPException(409, {"message": "Сумма или период изменились", "quote": quote})
     starts_on, ends_on = date.fromisoformat(quote["startsOn"]), date.fromisoformat(quote["endsOn"])
     due_date = date.fromisoformat(quote["dueDate"]) if quote["dueDate"] else None
     membership = SportClientMembership(participant_id=person.id, plan_id=plan.id, plan_name=plan.name,

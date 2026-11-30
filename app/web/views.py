@@ -207,6 +207,26 @@ async def sport_profile_page(request: Request, db: AsyncSession = Depends(get_db
 _SPORT_CLUB_PUBLIC_PAGES = {"gyms", "coaches", "disciplines", "schedule", "prices", "gallery", "documents"}
 
 
+async def _sport_club_panel_access(db: AsyncSession, club, user) -> bool:
+    if user is None:
+        return False
+    from app.models.sport import SportCoach, SportGymMember
+
+    member_id = await db.scalar(select(SportGymMember.id).where(
+        SportGymMember.organization_id == club.id,
+        SportGymMember.user_id == user.id,
+        SportGymMember.is_active.is_(True),
+    ))
+    if member_id is not None:
+        return True
+    coach_id = await db.scalar(select(SportCoach.id).where(
+        SportCoach.organization_id == club.id,
+        SportCoach.user_id == user.id,
+        SportCoach.is_active.is_(True),
+    ))
+    return coach_id is not None
+
+
 def _sport_club_cabinet_location(request: Request, slug: str) -> str:
     from urllib.parse import urlencode
 
@@ -254,6 +274,7 @@ async def sport_bookings_page(request: Request, db: AsyncSession = Depends(get_d
             return HTMLResponse(render_sport_gym_template(
                 slug=club.slug, name=club.name, city=club.city, logo_url=club.logo_url,
                 authenticated=True, timezone=sport_club_timezone(club).key, cabinet_return=back,
+                can_open_panel=await _sport_club_panel_access(db, club, user),
             ), headers={"Cache-Control": "private, no-store"})
     if not user:
         return RedirectResponse(url="/sport/login?redirect=/sport/bookings", status_code=302)
