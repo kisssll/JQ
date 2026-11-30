@@ -120,6 +120,8 @@ class Settings(BaseSettings):
     # Механика зеркальна Telegram: кнопка request_contact, номер отдаёт
     # платформа. Токен — из кабинета dev.max.ru, username — без @.
     MAX_VERIFY_ENABLED: bool = False
+    # Вход на сайт включается отдельно после согласования сценария с MAX.
+    MAX_LOGIN_ENABLED: bool = False
     MAX_BOT_TOKEN: str = ""
     MAX_BOT_USERNAME: str = ""
     # Уведомления о записях в Telegram (клиенту/мастеру/бизнесу через того же

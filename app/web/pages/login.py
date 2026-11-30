@@ -2,6 +2,7 @@
 import html
 from fastapi import Request
 from app.core.config import settings
+from app.services import max_login
 from app.services.auth_redirect import safe_sport_redirect
 from app.web.components.styles import get_base_styles
 from app.web.components.ui import notice
@@ -59,6 +60,7 @@ def render_login_page(request: Request) -> str:
     # Яндекс/VK, иначе он терялся на первом же переходе.
     from urllib.parse import quote as _quote
     redirect_qs = f"?redirect={_quote(redirect_target, safe='')}" if redirect_target else ""
+    login_path = "/sport/login" if sport_flow else "/login"
     register_path = "/sport/register" if sport_flow else "/register"
     forgot_path = "/sport/forgot-password" if sport_flow else "/forgot-password"
     phone = html.escape(q.get("phone") or "+7", quote=True)
@@ -67,6 +69,10 @@ def render_login_page(request: Request) -> str:
         "locked": "Слишком много попыток входа. Попробуйте через 15 минут.",
         "yandex": "Не получилось войти через Яндекс — попробуйте ещё раз или войдите по телефону",
         "vk": "Не получилось войти через VK — попробуйте ещё раз или войдите по телефону",
+        "max_expired": "Запрос входа истёк или уже использован. Начните вход через MAX заново в этом браузере.",
+        "max_no_account": "Аккаунт с этим номером не найден. Проверьте номер. Если вы впервые в Руми, зарегистрируйтесь.",
+        "max_conflict": "Этот MAX связан с другим аккаунтом или к аккаунту привязан другой MAX. Войдите по телефону и проверьте привязку в профиле.",
+        "max_inactive": "Вход в этот аккаунт недоступен. Обратитесь в поддержку Руми.",
     }
     success = ""
     if q.get("reset"):
@@ -77,7 +83,10 @@ def render_login_page(request: Request) -> str:
         oauth_buttons += YANDEX_BUTTON.replace('/api/v1/auth/yandex/start"', f'/api/v1/auth/yandex/start{html.escape(redirect_qs, quote=True)}"')
     if settings.VK_OAUTH_ENABLED:
         oauth_buttons += VK_BUTTON.replace('/api/v1/auth/vk/start"', f'/api/v1/auth/vk/start{html.escape(redirect_qs, quote=True)}"')
-    yandex_block = (OAUTH_DIVIDER + oauth_buttons) if oauth_buttons else ""
+    if max_login.bot_url():
+        max_href = f"{login_path}/max{html.escape(redirect_qs, quote=True)}"
+        oauth_buttons += f'<a href="{max_href}" class="auth-btn auth-max-button">Войти через MAX</a>'
+    provider_block = (OAUTH_DIVIDER + oauth_buttons) if oauth_buttons else ""
 
     return f"""<!DOCTYPE html>
 <html lang="ru">
@@ -109,7 +118,7 @@ def render_login_page(request: Request) -> str:
 
         <button type="button" class="auth-btn-outline" onclick="window.location.href='{register_path}{html.escape(redirect_qs, quote=True)}'">Регистрация</button>
 
-        {yandex_block}
+        {provider_block}
         <div class="auth-links">
             <a href="{forgot_path}{html.escape(redirect_qs, quote=True)}">Забыли пароль?</a> · <a href="{home_href}">На главную</a>
         </div>
