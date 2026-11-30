@@ -60,6 +60,7 @@ type ClientMembership = {
 type ClubPaymentInstructions = { method: "club" | "qr" | "link"; qr_url?: string; payment_url?: string };
 type ClientAccount = { profile?: { name: string; phone: string }; bookings: Booking[]; participants: Participant[]; memberships: ClientMembership[]; paymentSettings: ClubPaymentInstructions };
 type Plan = {
+  service_ids?: number[];
   booking_kind?: "group" | "individual" | "trial";
   monthly?: boolean;
   id: string;
@@ -79,10 +80,15 @@ type GalleryPhoto = { id?: number; src: string; alt: string; caption?: string; c
 export type Training = { id: string; days: number[]; time: string; end: string; coach: string; coachId?: number | null; gym: string; discipline: string; active: boolean; acceptsTrials?: boolean; color?: string };
 const localDate = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 const upcomingSlots = (trainings: Training[] = []) => Array.from({ length: 15 }, (_, offset) => {
-  const date = new Date(); date.setDate(date.getDate() + offset);
+  const date = new Date(`${today()}T12:00:00`); date.setDate(date.getDate() + offset);
   return trainings.filter((item) => item.active && item.days.includes(date.getDay())).map((item) => ({ ...item, date: localDate(date) }));
 }).flat();
-const today = () => localDate(new Date());
+const today = () => clubDateTime().slice(0, 10);
+function clubDateTime() {
+  const pieces = CLUB_CLOCK.formatToParts(new Date());
+  const value = (key: string) => pieces.find((part) => part.type === key)?.value;
+  return `${value("year")}-${value("month")}-${value("day")}T${value("hour")}:${value("minute")}`;
+}
 const rub = (n: number) => `${n.toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ₽`;
 const fmtDate = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString("ru-RU");
 const fmtDueDate = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString("ru-RU", { day: "numeric", month: "long", year: "numeric" });
@@ -213,6 +219,10 @@ const NAV: [string, Page][] = [
 ];
 const PAGES: Page[] = ["/", "/gyms", "/coaches", "/disciplines", "/schedule", "/prices", "/gallery", "/documents", "/account", "/admin"];
 const APP_ROOT = document.getElementById("root");
+const CLUB_CLOCK = new Intl.DateTimeFormat("en", {
+    timeZone: APP_ROOT?.dataset.clubTimezone || "UTC", year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  });
 const GYM_SLUG = APP_ROOT?.dataset.gymSlug ?? "sparta";
 const IS_SPARTA = GYM_SLUG === "sparta";
 const SPARTA_HOME_PHOTOS = "/photos/home";
@@ -223,8 +233,8 @@ const APP_BASE_PATH = `/sport/${GYM_SLUG}`;
 const CABINET_RETURN = APP_ROOT?.dataset.cabinetReturn;
 const HAS_RUMI_SESSION = APP_ROOT?.dataset.authenticated === "true";
 
-function spartaCabinet(page: Page, tariff?: string) {
-  const params = new URLSearchParams({ club: "sparta" });
+function clubCabinet(page: Page, tariff?: string) {
+  const params = new URLSearchParams({ club: GYM_SLUG });
   if (page !== "/" && page !== "/account" && page !== "/admin") params.set("from", page.slice(1));
   const coach = new URLSearchParams(location.search).get("coach");
   if (page === "/schedule" && coach) params.set("coach", coach);
@@ -264,7 +274,6 @@ export default function App() {
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [bookingCounts, setBookingCounts] = useState({ new: 0, needsTime: 0 });
   const [attention, setAttention] = useState({ unmarked: 0, unconverted: 0, renewals: 0 });
-  const [payments, setPayments] = useState<Payment[]>([]);
   const [trainings, setTrainings] = useState<Training[]>([]);
   const [gyms, setGyms] = useState<Gym[]>([]);
   const [coaches, setCoaches] = useState<Coach[]>([]);
@@ -359,7 +368,7 @@ export default function App() {
       }
       try {
         const response = await fetch(
-          `/api/v1/sport/organizations/${encodeURIComponent(GYM_SLUG)}/manage`,
+          `/api/v1/sport/organizations/${encodeURIComponent(GYM_SLUG)}/manage?include_payments=false`,
           { signal: controller.signal },
         );
         if (response.status === 401) {
@@ -386,7 +395,6 @@ export default function App() {
         setBookings(data.bookings);
         if (data.bookingCounts) setBookingCounts(data.bookingCounts);
         if (data.attention) setAttention(data.attention);
-        setPayments(data.payments);
         setTrainings(data.trainings);
         setExceptions(data.exceptions);
         if (refresh) return;
@@ -447,12 +455,7 @@ export default function App() {
   const book = (b: Partial<Booking> = {}) => setBookingFor({ kind: "Обычное", ...b });
   const choosePlan = (plan: Plan) => {
     if (planKind(plan) === "group" && plan.monthly) {
-      if (IS_SPARTA) {
-        location.assign(spartaCabinet("/prices", plan.id));
-        return;
-      }
-      go("/account");
-      history.replaceState({}, "", `${APP_BASE_PATH}/account?tariff=${encodeURIComponent(plan.id)}`);
+      location.assign(clubCabinet("/prices", plan.id));
     } else if (planKind(plan) === "individual") setIndividual({ plan });
     else book({ kind: planKind(plan) === "trial" ? "Пробное" : "Обычное", plan });
   };
@@ -492,7 +495,6 @@ export default function App() {
     }
     return <Admin
       bookings={bookings} setBookings={setBookings} bookingCounts={bookingCounts} attention={attention}
-      payments={payments} setPayments={setPayments}
       trainings={trainings} setTrainings={setTrainings}
       exceptions={exceptions} setExceptions={setExceptions}
       gyms={gyms} coaches={coaches} disciplines={disciplines} plans={plans}
@@ -512,7 +514,7 @@ export default function App() {
     />;
   }
 
-  const cabinetTarget = spartaCabinet(page);
+  const cabinetTarget = clubCabinet(page);
   const accountHref = HAS_RUMI_SESSION ? cabinetTarget : `/sport/login?redirect=${encodeURIComponent(cabinetTarget)}`;
   const accountLabel = HAS_RUMI_SESSION ? "Личный кабинет" : "Войти";
 
@@ -541,14 +543,10 @@ export default function App() {
               {t}
             </button>
           ))}
-          {IS_SPARTA ? <a className="hdr-staff-m sparta-account-menu" href={accountHref}>{accountLabel}</a> :
-            <button className="hdr-staff-m" onClick={() => go("/account")}>Мой кабинет</button>}
+          <a className="hdr-staff-m sport-club-account-menu" href={accountHref}>{accountLabel}</a>
         </nav>
         <div className="hdr-right">
-          {IS_SPARTA ? <a className="btn btn-red hdr-cta sparta-account-link" href={accountHref}>{accountLabel}</a> : <>
-            <button className="hdr-staff" onClick={() => go("/account")}>Мой кабинет</button>
-            <button className="btn btn-red hdr-cta" onClick={() => book()}>Записаться</button>
-          </>}
+          <a className="btn btn-red hdr-cta sport-club-account-link" href={accountHref}>{accountLabel}</a>
           <button className="hdr-burger" onClick={() => setMenu(!menu)} aria-label={menu ? "Закрыть меню" : "Открыть меню"} aria-expanded={menu} aria-controls="site-navigation">
             {menu ? <Close /> : <span />}
           </button>
@@ -607,7 +605,6 @@ export default function App() {
         {IS_SPARTA && <p className="sparta-platform-credit">Сайт создан на платформе <a href="https://rrumi.ru/sport/" target="_blank" rel="noopener noreferrer">Руми Спорт</a></p>}
       </footer>
 
-      {!IS_SPARTA && !bookingFor && !individual && !menu && page !== "/account" && <div className="mobile-book">{trialPlan && <button type="button" className="link" onClick={() => choosePlan(trialPlan)}>Пробная тренировка · {trialPlan.price === 0 ? "бесплатно" : rub(trialPlan.price)}</button>}<button className="btn btn-red" onClick={() => book()}>Записаться <Arrow /></button></div>}
 
       {individual && <IndividualBooking plan={individual.plan} coaches={coaches} agreements={agreements} onClose={() => setIndividual(null)} />}
       {bookingFor && (
@@ -801,7 +798,7 @@ function Home({ go, book, trial, onTrial, onIndividual, organization, gyms, gall
           {trial && <button className="btn btn-black" onClick={() => onTrial(trial)}>
             Попробовать пробную тренировку · {trial.price === 0 ? "бесплатно" : rub(trial.price)}
           </button>}
-          <a className="btn btn-black" href={`/sport/register?redirect=${encodeURIComponent(IS_SPARTA ? spartaCabinet("/") : `${APP_BASE_PATH}/account`)}`}>Зарегистрироваться</a>
+          <a className="btn btn-black" href={`/sport/register?redirect=${encodeURIComponent(clubCabinet("/"))}`}>Зарегистрироваться</a>
         </div>
       </section>
     </main>
@@ -1127,7 +1124,7 @@ function Prices({ choose, individual, plans }: { choose: (p: Plan) => void; indi
 }
 
 function weekDates(offset: number) {
-  const start = new Date();
+  const start = new Date(`${today()}T12:00:00`);
   start.setDate(start.getDate() - ((start.getDay() + 6) % 7) + offset * 7);
   return Array.from({ length: 7 }, (_, i) => { const date = new Date(start); date.setDate(start.getDate() + i); return date; });
 }
@@ -1135,7 +1132,7 @@ function weekDates(offset: number) {
 function Schedule({ book, gyms, coaches, trainings, exceptions, scheduleLoading, scheduleError }: { book: Book; gyms: Gym[]; coaches: Coach[]; trainings: Training[]; exceptions: Record<string, boolean>; scheduleLoading: boolean; scheduleError: string }) {
   const [week, setWeek] = useState(0);
   const [gym, setGym] = useState("all");
-  const [coach, setCoach] = useState(() => IS_SPARTA ? new URLSearchParams(location.search).get("coach") || "all" : "all");
+  const [coach, setCoach] = useState(() => new URLSearchParams(location.search).get("coach") || "all");
   const activeCoach = coaches.some((item) => item.name === coach) ? coach : "all";
   const dates = weekDates(week);
   const visibleGyms = gyms.filter((item) => gym === "all" || item.address === gym);
@@ -1158,7 +1155,7 @@ function Schedule({ book, gyms, coaches, trainings, exceptions, scheduleLoading,
             const dayEmpty = visibleGyms.every((g) => slotsFor(date, g.address).length === 0);
             return <tr className={`${key === today() ? "is-today" : ""} ${dayEmpty ? "is-empty-day" : ""}`} key={key}><th scope="row"><b>{date.toLocaleDateString("ru-RU", { weekday: "long" })}</b><span>{date.toLocaleDateString("ru-RU", { day: "numeric", month: "short" })}{key === today() && <em>Сегодня</em>}</span></th>{visibleGyms.map((g) => { const slots = slotsFor(date, g.address); return <td key={g.id} className={!slots.length ? "is-empty-cell" : ""}><span className="timetable-mobile-gym">{g.address}</span>{slots.length ? slots.map((slot) => {
               const held = exceptions[`${key}:${slot.id}`] !== false;
-              const past = key < today();
+              const past = `${key}T${slot.time}` <= clubDateTime();
               return <article className={`timetable-session ${!held ? "is-cancelled" : ""} ${past ? "is-past" : ""}`} key={slot.id}><div><b>{slot.time}<span>–{slot.end}</span></b><p>{shortCoach(slot.coach)}</p>{slot.discipline !== "Направление уточняется" && <small>{slot.discipline}</small>}</div>{!held ? <span className="session-status">Отменена</span> : past ? <span className="session-status">Завершена</span> : <button aria-label={`Записаться: ${fmtDate(key)}, ${slot.time}, ${shortCoach(slot.coach)}, ${g.address}`} onClick={() => book({ sessionId: slot.id, coach: slot.coach, discipline: slot.discipline, gym: slot.gym, date: key, time: slot.time })}>Записаться <Arrow /></button>}</article>;
             }) : <span className="timetable-dash" aria-label="Нет занятий">—</span>}</td>; })}</tr>;
           })}
@@ -1445,7 +1442,7 @@ function IndividualBooking({ plan, coaches, agreements, onClose }: {
       .then(async (response) => {
         if (!response.ok) throw new Error("Не удалось загрузить услуги тренера.");
         const items: IndividualService[] = await response.json();
-        if (!controller.signal.aborted) setServices(plan ? items.filter((item) => item.price === plan.price) : items);
+        if (!controller.signal.aborted) setServices(plan ? items.filter((item) => plan.service_ids?.includes(item.id)) : items);
       })
       .catch((reason: Error) => { if (!controller.signal.aborted) setError(reason.message); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
@@ -1506,7 +1503,7 @@ function IndividualBooking({ plan, coaches, agreements, onClose }: {
         }}><option value="">Выберите тренера</option>{coaches.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
         <label>Услуга<select required value={serviceId} disabled={!services.length} onChange={(event) => {
           setServiceId(event.target.value); setSlots([]); setSlot(""); setError("");
-        }}><option value="">Выберите услугу</option>{services.map((item) => <option key={item.id} value={item.id}>{item.name} · {rub(item.price)}</option>)}</select></label>
+        }}><option value="">Выберите услугу</option>{services.map((item) => <option key={item.id} value={item.id}>{item.name} · {rub(plan?.price ?? item.price)}</option>)}</select></label>
         {coach && !loading && !services.length && !error && <p className="full">Для этого тренера нет подходящих услуг.</p>}
         <label>Дата<input type="date" required value={date} min={today()} disabled={!service} onChange={(event) => {
           setDate(event.target.value); setSlots([]); setSlot(""); setError("");
@@ -1551,10 +1548,10 @@ function BookingModal({
   onSubmit: (b: Omit<Booking, "id" | "status"> & { pdConsent: boolean; statementConsent: boolean; statementVersion?: string; requestKey?: string }) => void | Promise<void>;
   centered?: boolean;
 }) {
-  const now = new Date();
+  const now = new Date(`${today()}T12:00:00`);
   const lastDate = new Date(now);
   lastDate.setDate(now.getDate() + 14);
-  const options = upcomingSlots(trainings).filter((slot) => exceptions[`${slot.date}:${slot.id}`] !== false);
+  const options = upcomingSlots(trainings).filter((slot) => exceptions[`${slot.date}:${slot.id}`] !== false && `${slot.date}T${slot.time}` > clubDateTime());
   const initialSlot = options.find((slot) => slot.id === initial.sessionId && slot.date === initial.date);
   const [f, setF] = useState({
     name: initial.name ?? "",
@@ -1729,8 +1726,6 @@ function Admin({
   setBookings,
   bookingCounts,
   attention,
-  payments,
-  setPayments,
   trainings,
   setTrainings: setTrainingsState,
   exceptions,
@@ -1760,8 +1755,6 @@ function Admin({
   setBookings: React.Dispatch<React.SetStateAction<Booking[]>>;
   bookingCounts: { new: number; needsTime: number };
   attention: { unmarked: number; unconverted: number; renewals: number };
-  payments: Payment[];
-  setPayments: React.Dispatch<React.SetStateAction<Payment[]>>;
   trainings: Training[];
   setTrainings: React.Dispatch<React.SetStateAction<Training[]>>;
   exceptions: Record<string, boolean>;
@@ -1879,10 +1872,28 @@ function Admin({
     return () => { clearTimeout(debounce); clearInterval(timer); controller.abort(); };
   }, [bookingPage, bookingRevision, gym, needsTime, search, slug, status, tab]);
   const newCount = bookingCounts.new;
-  const monthPayments = payments.filter((payment) => (payment.month ?? payment.date.slice(0, 7)) === payMonth);
-  const paidSum = monthPayments.filter((payment) => payment.status === "paid").reduce((sum, payment) => sum + payment.amount, 0);
-  const pending = monthPayments.filter((payment) => payment.status === "pending");
-  const pendingSum = pending.reduce((sum, payment) => sum + payment.amount, 0);
+  const [paymentPage, setPaymentPage] = useState(1);
+  const [paymentRevision, refreshPayments] = useState(0);
+  const [journal, setJournal] = useState<{ payments: Payment[]; total: number; summary: {
+    received: number; paidForMonth: number; pending: number; reviewCount: number; monthCount: number;
+  } }>();
+  const [journalError, setJournalError] = useState("");
+  useEffect(() => {
+    if (!canManagePayments || !payMonth) return;
+    const controller = new AbortController();
+    const params = new URLSearchParams({ month: `${payMonth}-01`, status: payFilter, page: String(paymentPage) });
+    function load() {
+      if (document.visibilityState !== "visible") return;
+      sportRequest<NonNullable<typeof journal>>(slug, `/manage/payment-journal?${params}`, { signal: controller.signal })
+        .then((data) => { if (!controller.signal.aborted) { setJournal(data); setJournalError(""); } })
+        .catch((error) => { if (!controller.signal.aborted) setJournalError(error.message); });
+    }
+    load();
+    const timer = window.setInterval(load, 20000);
+    return () => { clearInterval(timer); controller.abort(); };
+  }, [canManagePayments, payMonth, payFilter, paymentPage, paymentRevision, slug]);
+  const paidSum = journal?.summary.received ?? 0;
+  const pendingSum = journal?.summary.pending ?? 0;
   const [assigning, setAssigning] = useState<Booking>();
   const [assignmentSlot, setAssignmentSlot] = useState("");
   const [assignmentBusy, setAssignmentBusy] = useState(false);
@@ -1910,8 +1921,8 @@ function Admin({
   };
   const markPaid = async (id: string, method: string) => {
     try {
-      const { payment } = await send<{ payment: Payment }>(`/payments/${encodeURIComponent(id)}/status`, "POST", new URLSearchParams({ status: "paid", method, ...(receivedOn[id] ? { paid_on: receivedOn[id] } : {}) }));
-      setPayments((list) => list.map((item) => item.id === id ? payment : item));
+      await send<{ payment: Payment }>(`/payments/${encodeURIComponent(id)}/status`, "POST", new URLSearchParams({ status: "paid", method, ...(receivedOn[id] ? { paid_on: receivedOn[id] } : {}) }));
+      refreshPayments((value) => value + 1);
       setActionError("");
     } catch (error) {
       setActionError(error instanceof Error ? error.message : "Не удалось отметить оплату");
@@ -1920,8 +1931,8 @@ function Admin({
   const undoPaid = async (id: string) => {
     if (!window.confirm("Вы точно хотите отменить отметку об оплате?")) return;
     try {
-      const { payment } = await send<{ payment: Payment }>(`/payments/${encodeURIComponent(id)}/status`, "POST", new URLSearchParams({ status: "pending" }));
-      setPayments((list) => list.map((item) => item.id === id ? payment : item));
+      await send<{ payment: Payment }>(`/payments/${encodeURIComponent(id)}/status`, "POST", new URLSearchParams({ status: "pending" }));
+      refreshPayments((value) => value + 1);
       setActionError("");
     } catch (error) {
       setActionError(error instanceof Error ? error.message : "Не удалось отменить отметку оплаты");
@@ -1939,10 +1950,10 @@ function Admin({
     setPaymentBusy(true);
     try {
       if (linkPayment && !paymentParticipant) return;
-      const { payment } = linkPayment
+      linkPayment
         ? await send<{ payment: Payment }>(`/payments/${linkPayment.id}/participant`, "PUT", params)
         : await send<{ payment: Payment }>("/payments", "POST", params);
-      setPayments((previous) => linkPayment ? previous.map((item) => item.id === payment.id ? payment : item) : [payment, ...previous]);
+      refreshPayments((value) => value + 1);
       setLinkPayment(undefined);
       setNewMember("");
       setPaymentParticipant(undefined);
@@ -1998,7 +2009,7 @@ function Admin({
           {canManageBookings && <button className={tab === "clients" ? "on" : ""} onClick={() => openTab("clients")}>Клиенты</button>}
           {(canManageSchedule || trainer) && <button className={tab === "individual" ? "on" : ""} onClick={() => openTab("individual")}>Индивидуальные</button>}
           {canManagePayments && <button className={tab === "payments" ? "on" : ""} onClick={() => openTab("payments")}>
-            Оплаты {pending.length > 0 && <i>{pending.length}</i>}
+            Оплаты {!!journal?.summary.reviewCount && <i aria-label="Ожидают проверки">{journal.summary.reviewCount}</i>}
           </button>}
           {canManageTeam && <button className={tab === "team" ? "on" : ""} onClick={() => openTab("team")}>Сотрудники</button>}
           {permissions.edit_site && <button className={tab === "settings" ? "on" : ""} onClick={() => openTab("settings")}>Сайт клуба</button>}
@@ -2029,10 +2040,11 @@ function Admin({
                 <div className="kpi"><span>Записей сегодня</span><b>{todayBookings.length}</b></div>
               </>}
               {canManagePayments && <>
-                <div className="kpi"><span>Получено за месяц</span><b>{rub(paidSum)}</b></div>
+                <div className="kpi"><span>Поступило за месяц</span><b>{rub(paidSum)}</b></div>
+                <div className="kpi"><span>Оплачено за абонементы месяца</span><b>{rub(journal?.summary.paidForMonth ?? 0)}</b></div>
                 <button className="kpi" onClick={() => { setReportKind("memberships"); openTab("reports"); }}><span>Продления в ближайшие 7 дней</span><b>{attention.renewals}</b></button>
                 <button className="kpi kpi-red" onClick={() => {
-                  setPayFilter("pending");
+                  setPaymentPage(1); setPayFilter("pending");
                   openTab("payments");
                 }}>
                   <span>Ждут оплаты за месяц</span>
@@ -2171,7 +2183,7 @@ function Admin({
 
         {tab === "payments" && canManagePayments && (
           <>
-            <div className="adm-top"><div><h1 className="adm-h">Оплаты</h1><p className="admin-hint">Учёт месячных абонементов и оплат</p></div><label className="month-picker">Месяц <input type="month" value={payMonth} onChange={(e) => setPayMonth(e.target.value)} /></label></div>
+            <div className="adm-top"><div><h1 className="adm-h">Оплаты</h1><p className="admin-hint">Учёт месячных абонементов и оплат</p></div><label className="month-picker">Месяц <input type="month" value={payMonth} onChange={(e) => { setPaymentPage(1); setPayMonth(e.target.value); }} /></label></div>
             {(canIssueMemberships || linkPayment) && <form className="admin-editor" onSubmit={addPayment}>
               <fieldset disabled={paymentBusy}>
                 {linkPayment && <p>Привязка записи об оплате: {linkPayment.name} · {linkPayment.plan} · {linkPayment.month}</p>}
@@ -2203,7 +2215,7 @@ function Admin({
             </form>}
             <div className="kpis kpis-3">
               <div className="kpi">
-                <span>Получено</span>
+                <span>Поступило за период</span>
                 <b>{rub(paidSum)}</b>
               </div>
               <div className="kpi kpi-red">
@@ -2212,7 +2224,7 @@ function Admin({
               </div>
               <div className="kpi">
                 <span>Платежей</span>
-                <b>{monthPayments.length}</b>
+                <b>{journal?.summary.monthCount ?? 0}</b>
               </div>
             </div>
             <div className="filters">
@@ -2221,13 +2233,15 @@ function Admin({
                   <button
                     key={s}
                     className={payFilter === s ? "on" : ""}
-                    onClick={() => setPayFilter(s)}
+                    onClick={() => { setPaymentPage(1); setPayFilter(s); }}
                   >
                     {s === "all" ? "Все" : s === "paid" ? "Оплачено" : s === "review" ? "Проверить оплату" : "Ждут оплаты"}
                   </button>
                 ))}
               </div>
             </div>
+            {journalError && <p role="alert">{journalError}</p>}
+            <p>Оплачено за абонементы месяца · {rub(journal?.summary.paidForMonth ?? 0)}</p>
             <div className="tbl">
               <div className="tr th">
                 <span>Клиент</span>
@@ -2236,14 +2250,12 @@ function Admin({
                 <span>Статус</span>
                 <span />
               </div>
-              {(payFilter === "review" ? payments : monthPayments)
-                .filter((p) => payFilter === "all" || (payFilter === "review" ? !!p.reviewRequestedAt && p.status === "pending" : p.status === payFilter))
-                .map((p) => (
+              {journal?.payments.map((p) => (
                   <div className="tr" key={p.id}>
                     <span>
                       <b>{p.name}</b>
                       {p.representative && <small>Представитель: {p.representative}</small>}
-                      {p.reviewRequestedAt && <small>На проверке с {new Date(p.reviewRequestedAt).toLocaleString("ru-RU")}</small>}
+                      {p.reviewRequestedAt && <small>На проверке с {new Date(p.reviewRequestedAt).toLocaleString("ru-RU", { timeZone: CLUB_CLOCK.resolvedOptions().timeZone })}</small>}
                       <small>Добавлен: {fmtDate(p.date)}</small>
                     </span>
                     <span>{new Date(`${p.month ?? p.date.slice(0, 7)}-01`).toLocaleDateString("ru-RU", { month: "long", year: "numeric" })}<small>{p.plan}</small></span>
@@ -2280,6 +2292,11 @@ function Admin({
                   </div>
                 ))}
             </div>
+            {journal && <div className="calendar-controls">
+              <button disabled={paymentPage <= 1} onClick={() => setPaymentPage((value) => value - 1)}>Назад</button>
+              <span>Страница {paymentPage}</span>
+              <button disabled={paymentPage * 30 >= journal.total} onClick={() => setPaymentPage((value) => value + 1)}>Далее</button>
+            </div>}
           </>
         )}
       </main>

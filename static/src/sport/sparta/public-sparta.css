@@ -1082,11 +1082,13 @@ body:has(.sparta-header) .modal-box:has(.sport-booking-form) > .m-title {
   .sparta-gallery .gallery-open .ph-over { padding: 16px; }
 }
 
-.sparta-header .sparta-account-menu { color: #fff; }
+.sparta-header .sport-club-account-menu { color: #fff; }
 .sparta-cabinet-header { padding: 16px var(--px); background: #000; color: #fff; }
 .sparta-cabinet-header nav { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; }
 .sparta-cabinet-header a { color: inherit; }
 @media (max-width: 859px) {
-  .sparta-header .sparta-account-link { display: inline-flex; }
-  .sparta-header .hdr-nav.open .sparta-account-menu { display: block; }
+  .sparta-header .sport-club-account-link { display: inline-flex; }
+  .sparta-header .hdr-nav.open .sport-club-account-menu { display: block; }
 }
+
+@media (max-width: 860px) { .hdr .sport-club-account-link { display: inline-flex; } .hdr-nav.open .sport-club-account-menu { display: block; } }

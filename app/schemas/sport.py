@@ -4,6 +4,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, EmailStr, Field, HttpUrl, field_validator, model_validator
+from app.core.config import settings
 from app.web.pages.legal import LEGAL_VERSION
 
 
@@ -188,7 +189,7 @@ class SportPaymentSettings(BaseModel):
     qr_url: Optional[str] = Field(default=None, max_length=500)
     payment_url: Optional[HttpUrl] = None
     due_day: Optional[int] = Field(default=None, ge=1, le=28)
-    timezone: str = Field(default="Asia/Tomsk", max_length=64)
+    timezone: str = Field(default_factory=lambda: settings.DEFAULT_TIMEZONE, max_length=64)
 
     proration_method: Literal["daily", "weekly"] | None = None
     proration_start_day: int = Field(default=11, ge=2, le=31)
@@ -239,6 +240,7 @@ class SportDisciplineCreate(BaseModel):
 
 
 class SportPlanCreate(BaseModel):
+    service_ids: list[int] = Field(default_factory=list, max_length=200)
     booking_kind: Literal["group", "individual", "trial"] | None = None
     monthly: Optional[bool] = None
     code: str = Field(min_length=1, max_length=64)

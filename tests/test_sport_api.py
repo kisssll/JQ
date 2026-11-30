@@ -1249,11 +1249,16 @@ async def test_coach_dated_window_is_scoped_to_service_and_becomes_unavailable(c
         db.add(coach)
         await db.flush()
         service = SportService(organization_id=club_id, coach_id=coach.id, name="Индивидуально", price=1500, duration_minutes=60)
-        plan = SportMembershipPlan(organization_id=club_id, code="personal-window", booking_kind="individual", name="Персональный тариф", price=1500)
-        db.add_all([service, plan])
+        other = SportService(organization_id=club_id, coach_id=coach.id, name="Другая услуга", price=1500, duration_minutes=60)
+        db.add_all([service, other])
         await db.flush()
-        coach_id, service_id = coach.id, service.id
+        coach_id, service_id, other_id = coach.id, service.id, other.id
         await db.commit()
+    created = await client.post(f"{base}/manage/plans", json={
+        "code": "personal-window", "booking_kind": "individual", "name": "Персональный тариф",
+        "price": 1700, "service_ids": [service_id],
+    })
+    assert created.status_code == 200, created.text
     day = _booking_date().isoformat()
     data = {"day": day, "start_time": "10:00", "end_time": "11:00", "service_id": service_id}
     added = await client.post(f"{base}/manage/individual-windows", json=data)
@@ -1266,8 +1271,11 @@ async def test_coach_dated_window_is_scoped_to_service_and_becomes_unavailable(c
     assert (await client.get(slots, params=params)).json()["slots"] == ["10:00"]
     payload = {"coach_id": coach_id, "service_id": service_id, "plan_code": "personal-window",
                "start_time": f"{day}T10:00:00", "name": "Первый клиент", "phone": "+79990007711"}
+    wrong = await client.post(f"{base}/book-coach", json={**payload, "service_id": other_id})
+    assert wrong.status_code == 400, wrong.text
     booked = await client.post(f"{base}/book-coach", json=payload)
     assert booked.status_code == 201, booked.text
+    assert booked.json()["price"] == 1700
     assert (await client.get(slots, params=params)).json()["slots"] == []
     busy = await client.post(f"{base}/book-coach", json={**payload, "phone": "+79990007712"})
     assert busy.status_code == 409, busy.text
@@ -1321,3 +1329,77 @@ async def test_sparta_cabinet_keeps_guest_booking_and_schedule_context_after_reg
         "phone": phone, "password": "Testpass1", "redirect": "/profile",
     }, follow_redirects=False)
     assert ordinary_login.headers["location"] == "/profile"
+
+
+async def test_payment_journal_keeps_old_reviews_and_matches_report_totals(client, db_session):
+    from datetime import date, timezone
+    from app.models.sport import SportPayment
+
+    base, club_id = await _sport_owner_panel(client, db_session)
+    async with db_session() as db:
+        early = SportPayment(organization_id=club_id, member_name="Ранняя сверка", plan_name="Абонемент",
+                             amount=900, payment_date=date(2029, 11, 1), month="2029-11",
+                             review_requested_at=datetime(2029, 11, 2, tzinfo=timezone.utc))
+        confirmed = SportPayment(organization_id=club_id, member_name="Декабрьский абонемент", plan_name="Абонемент",
+                                 amount=3500, payment_date=date(2029, 12, 1), month="2029-12",
+                                 status="paid", paid_at=datetime(2030, 1, 2, tzinfo=timezone.utc))
+        db.add_all([early, confirmed])
+        await db.flush()
+        early_id = str(early.id)
+        db.add_all([SportPayment(organization_id=club_id, member_name=f"Участник {i}", plan_name="Абонемент",
+                                 amount=10, payment_date=date(2029, 12, 2), month="2029-12")
+                    for i in range(501)])
+        await db.commit()
+
+    reviews = await client.get(f"{base}/manage/payment-journal", params={"month": "2029-12-01", "status": "review"})
+    assert reviews.status_code == 200, reviews.text
+    result = reviews.json()
+    assert result["summary"]["reviewCount"] == result["total"] == 1
+    assert result["payments"][0]["id"] == early_id
+    assert result["summary"]["paidForMonth"] == 3500
+    assert result["summary"]["received"] == 0
+    january = (await client.get(f"{base}/manage/payment-journal", params={"month": "2030-01-01"})).json()
+    assert january["summary"]["received"] == 3500 and january["summary"]["paidForMonth"] == 0
+    report = (await client.get(f"{base}/manage/reports/payments",
+                              params={"start": "2029-12-01", "end": "2029-12-31"})).json()
+    for key in ("received", "paidForMonth", "pending"):
+        assert report["summary"][key] == result["summary"][key]
+    unpaid = (await client.get(f"{base}/manage/payment-journal",
+                               params={"month": "2029-12-01", "status": "pending", "page": 2})).json()
+    assert unpaid["total"] == 501 and len(unpaid["payments"]) == 30
+    csv_dec = await client.get(f"{base}/manage/reports/payments",
+                               params={"start": "2029-12-01", "end": "2029-12-31", "format": "csv"})
+    assert len(csv_dec.text.splitlines()) == 1
+
+
+async def test_sport_group_booking_uses_club_clock_near_midnight_and_start(client, db_session, monkeypatch):
+    from datetime import date, timezone
+    from app.api.v1.endpoints import sport
+
+    day = date(2029, 12, 1)
+    await _seed_organization(db_session, day, slug="western-club")
+    await _seed_organization(db_session, day, slug="eastern-club")
+    async with db_session() as db:
+        clubs = (await db.scalars(select(SportOrganization))).all()
+        for club in clubs:
+            club.payment_settings = {"method": "club", "timezone": "America/Los_Angeles" if club.slug == "western-club" else "Asia/Tomsk"}
+        for training in (await db.scalars(select(SportTraining))).all():
+            training.start_time, training.end_time = time(16), time(17)
+        await db.commit()
+
+    class Clock(datetime):
+        instant = datetime(2029, 12, 1, 23, 59, tzinfo=timezone.utc)
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.instant.astimezone(tz) if tz else cls.instant.replace(tzinfo=None)
+
+    monkeypatch.setattr(sport, "datetime", Clock)
+    east = await client.post("/api/v1/sport/organizations/eastern-club/bookings", json=_booking_payload(day))
+    assert east.status_code == 400, east.text
+    west = await client.post("/api/v1/sport/organizations/western-club/bookings", json=_booking_payload(day))
+    assert west.status_code == 201, west.text
+    Clock.instant = datetime(2029, 12, 2, 0, 0, tzinfo=timezone.utc)
+    started = await client.post("/api/v1/sport/organizations/western-club/bookings", json=_booking_payload(day))
+    assert started.status_code == 400, started.text
+    assert 'data-club-timezone="America/Los_Angeles"' in (await client.get("/sport/western-club/schedule")).text

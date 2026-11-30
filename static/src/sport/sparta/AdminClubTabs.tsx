@@ -12,6 +12,7 @@ export type ClubProfile = {
 type SiteItem = {
   id: number; name?: string; address?: string; description?: string; hours?: string;
   photo_url?: string | null; level?: string; code?: string; price?: number;
+  service_ids?: number[];
   booking_kind?: "group" | "trial" | "individual"; monthly?: boolean;
   unit?: string; items?: string[]; featured?: boolean; caption?: string; sort_order?: number; alt_text?: string; image_url?: string;
 };
@@ -117,6 +118,8 @@ type PaymentSettings = {
 
 export function ClubPaymentSettings({ slug }: { slug: string }) {
   const [settings, setSettings] = useState<PaymentSettings>();
+  const [method, setMethod] = useState<PaymentSettings["method"]>("club");
+  const [proration, setProration] = useState<PaymentSettings["proration_method"]>(null);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<string[]>([]);
@@ -132,7 +135,7 @@ export function ClubPaymentSettings({ slug }: { slug: string }) {
   useEffect(() => {
     const controller = new AbortController();
     sportRequest<PaymentSettings>(slug, "/manage/payment-settings", { signal: controller.signal })
-      .then(setSettings)
+      .then((data) => { setSettings(data); setMethod(data.method); setProration(data.proration_method); })
       .catch((error) => { if (!controller.signal.aborted) setStatus(error.message); });
     return () => controller.abort();
   }, [slug]);
@@ -150,12 +153,12 @@ export function ClubPaymentSettings({ slug }: { slug: string }) {
           method: "PUT", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             method: fields.get("method"),
-            qr_url: await uploadSitePhoto(slug, fields, "qr_url"),
+            qr_url: method === "qr" ? await uploadSitePhoto(slug, fields, "qr_url") : settings.qr_url,
             payment_url: String(fields.get("payment_url") ?? "").trim() || null,
             due_day: fields.get("due_day") === "" ? null : Number(fields.get("due_day")),
             timezone: String(fields.get("timezone") ?? "").trim(),
             proration_method: fields.get("proration_method") || null,
-            proration_start_day: Number(fields.get("proration_start_day")),
+            proration_start_day: Number(fields.get("proration_start_day") ?? settings.proration_start_day ?? 11),
             proration_bands: fields.get("proration_method") === "weekly" ? bands(fields.get("proration_bands")) : [],
           }),
         });
@@ -169,19 +172,19 @@ export function ClubPaymentSettings({ slug }: { slug: string }) {
     }}>
       <fieldset disabled={busy} key={JSON.stringify(settings)}>
         <div className="admin-editor-grid">
-          <label>Основной способ оплаты<select name="method" defaultValue={settings.method}>
+          <label>Основной способ оплаты<select name="method" value={method} onChange={(event) => setMethod(event.target.value as PaymentSettings["method"])}>
             <option value="club">Оплата в клубе</option>
             <option value="qr">QR клуба</option>
             <option value="link">Ссылка на оплату</option>
           </select></label>
           <label>Ссылка на оплату<input type="url" name="payment_url" defaultValue={settings.payment_url ?? ""} /></label>
-          <SitePhotoField name="qr_url" label="QR для всего клуба" url={settings.qr_url} />
+          {method === "qr" && <SitePhotoField name="qr_url" label="QR для всего клуба" url={settings.qr_url} />}
           <label>Последний день оплаты месячных абонементов<input type="number" min={1} max={28} name="due_day" defaultValue={settings.due_day ?? ""} placeholder="Срок выключен" /></label>
-          <label>Перерасчёт<select name="proration_method" defaultValue={settings.proration_method ?? ""}>
+          <label>Перерасчёт<select name="proration_method" value={proration ?? ""} onChange={(event) => setProration((event.target.value || null) as PaymentSettings["proration_method"])}>
             <option value="">Выключен</option><option value="daily">По дням</option><option value="weekly">По неделям</option>
           </select></label>
-          <label>Первый день перерасчёта<input name="proration_start_day" type="number" min={2} max={31} required defaultValue={settings.proration_start_day ?? 11} /></label>
-          <label>Диапазоны и доли<textarea name="proration_bands" placeholder="11-17=2/3" defaultValue={settings.proration_bands?.map((band) => `${band.start}-${band.end}=${band.numerator}/${band.denominator}`).join("\n")} /></label>
+          {proration && <label>Первый день перерасчёта<input name="proration_start_day" type="number" min={2} max={31} required defaultValue={settings.proration_start_day ?? 11} /></label>}
+          {proration === "weekly" && <label>Диапазоны и доли<textarea name="proration_bands" placeholder="11-17=2/3" defaultValue={settings.proration_bands?.map((band) => `${band.start}-${band.end}=${band.numerator}/${band.denominator}`).join("\n")} /></label>}
           <label>Месяц для примера<input type="month" name="preview_month" defaultValue={new Date().toISOString().slice(0, 7)} /></label>
           <label>Цена для примера, ₽<input type="number" min={0} value={previewPrice} onChange={(event) => setPreviewPrice(Number(event.target.value))}/></label>
           <button type="button" className="admin-secondary" onClick={(event) => {
@@ -216,6 +219,18 @@ function SiteCatalogEditor({ slug, catalog, onSaved }: { slug: string; catalog: 
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
 
+  const [services, setServices] = useState<{ id: number; name: string; coach: string | null }[]>();
+  const [kindOverride, setKindOverride] = useState<string>();
+  const planKind = kindOverride ?? editor?.item?.booking_kind ?? "group";
+  useEffect(() => {
+    if (editor?.section !== "plans" || planKind !== "individual") return;
+    const controller = new AbortController();
+    setServices(undefined);
+    sportRequest<NonNullable<typeof services>>(slug, "/manage/services", { signal: controller.signal })
+      .then(setServices).catch((error) => { if (!controller.signal.aborted) setMessage(error.message); });
+    return () => controller.abort();
+  }, [editor, planKind, slug]);
+
   async function mutate(path: string, method: string, body?: object) {
     await sportRequest(slug, `/manage/${path}`, {
       method,
@@ -248,13 +263,13 @@ function SiteCatalogEditor({ slug, catalog, onSaved }: { slug: string; catalog: 
   return <section aria-label="Контент сайта">
     {message && <p role="status">{message}</p>}
     {(Object.entries(SECTION_LABELS) as [SiteSection, string][]).map(([section, title]) => <div className="admin-editor" key={section}>
-      <div className="admin-site-item"><h2 className="adm-sub">{title}</h2><a href={`/sport/${encodeURIComponent(slug)}/${SITE_SECTION_PATHS[section]}`} target="_blank" rel="noreferrer">Открыть страницу ↗</a><button className="admin-secondary" disabled={busy || !!editor || (section === "gallery" && catalog.gallery.length >= 16)} onClick={() => setEditor({ section })}>Добавить</button></div>
+      <div className="admin-site-item"><h2 className="adm-sub">{title}</h2><a href={`/sport/${encodeURIComponent(slug)}/${SITE_SECTION_PATHS[section]}`} target="_blank" rel="noreferrer">Открыть страницу ↗</a><button className="admin-secondary" disabled={busy || !!editor || (section === "gallery" && catalog.gallery.length >= 16)} onClick={() => { setKindOverride(undefined); setEditor({ section }); }}>Добавить</button></div>
       {section === "gallery" && <p className="admin-hint">{catalog.gallery.length} из 16 фото · файл до 5 МБ</p>}
       <div className="admin-site-photo-strip">{catalog[section].map((item) => <div className="admin-site-item" key={item.id}>
         {(item.image_url || item.photo_url) && <img className="admin-site-thumb" src={item.image_url || item.photo_url || ""} alt="" loading="lazy" />}
         <span>{item.name || item.caption || item.alt_text || "Фотография"}</span>
         <div className="admin-form-actions">
-          <button className="admin-secondary" disabled={busy || !!editor} onClick={() => setEditor({ section, item })}>Изменить</button>
+          <button className="admin-secondary" disabled={busy || !!editor} onClick={() => { setKindOverride(undefined); setEditor({ section, item }); }}>Изменить</button>
           <button className="admin-text-button" disabled={busy || !!editor} onClick={() => {
             if (window.confirm("Убрать эту карточку с сайта?")) void perform(() => mutate(`${section}/${item.id}`, "DELETE"));
           }}>Убрать с сайта</button>
@@ -270,7 +285,7 @@ function SiteCatalogEditor({ slug, catalog, onSaved }: { slug: string; catalog: 
           const body = section === "gallery"
             ? { image_url: await uploadSitePhoto(slug, fields, "image_url"), alt_text: value("alt_text"), caption: value("caption"), sort_order: Number(value("sort_order")) }
             : section === "plans"
-              ? { name: value("name"), price: Number(value("price")), unit: value("unit"), items: value("items").split(/\r?\n/).map(line => line.trim()).filter(Boolean), code: item?.code ?? crypto.randomUUID(), featured: item?.featured ?? false, booking_kind: value("booking_kind"), monthly: fields.get("monthly") === "on" }
+              ? { name: value("name"), price: Number(value("price")), unit: value("unit"), items: value("items").split(/\r?\n/).map(line => line.trim()).filter(Boolean), code: item?.code ?? crypto.randomUUID(), featured: item?.featured ?? false, booking_kind: value("booking_kind"), service_ids: fields.getAll("service_ids").map(Number), monthly: fields.get("monthly") === "on" }
               : { name: value("name"), description: value("description"), photo_url: await uploadSitePhoto(slug, fields, "photo_url"),
                   ...(section === "venues" ? { address: value("address"), hours: value("hours") } : { level: item?.level ?? "" }) };
           if (section === "gallery" && !("image_url" in body && body.image_url)) throw new Error("Выберите фотографию или укажите ссылку.");
@@ -288,9 +303,16 @@ function SiteCatalogEditor({ slug, catalog, onSaved }: { slug: string; catalog: 
             {section === "plans" && <>
               <label>Цена, ₽<input type="number" name="price" min={0} max={2147483647} required defaultValue={editor.item?.price} /></label>
               {field("unit", "Подпись цены", editor.item?.unit, false, 80)}
-              <label>Сценарий записи<select name="booking_kind" defaultValue={editor.item?.booking_kind ?? "group"}>
+              <label>Сценарий записи<select name="booking_kind" value={planKind} onChange={(event) => setKindOverride(event.target.value)}>
                 <option value="group">Групповая</option><option value="trial">Пробная</option><option value="individual">Индивидуальная</option>
               </select></label>
+              {planKind === "individual" && <fieldset>
+                <legend>Доступные услуги</legend>
+                {!services && <p>Загружаем услуги…</p>}
+                {services?.length === 0 && <p>Добавьте услуги в разделе «Индивидуальные».</p>}
+                {services?.map((item) => <label key={item.id}><input type="checkbox" name="service_ids" value={item.id}
+                  defaultChecked={editor.item?.service_ids?.includes(item.id)} />{item.name}{item.coach ? ` · ${item.coach}` : ""}</label>)}
+              </fieldset>}
               <label><input type="checkbox" name="monthly" defaultChecked={editor.item?.monthly ?? false} /> Месячный абонемент</label>
               <label>Условия, по одному на строку<textarea name="items" rows={3} defaultValue={editor.item?.items?.join("\n")} /></label>
             </>}
@@ -301,7 +323,7 @@ function SiteCatalogEditor({ slug, catalog, onSaved }: { slug: string; catalog: 
               <SitePhotoField name="image_url" label="Фото для галереи" url={editor.item?.image_url} />
             </>}
           </div>
-          <div className="admin-form-actions"><button className="btn btn-black" type="submit">Сохранить</button><button className="admin-secondary" type="button" onClick={() => setEditor(null)}>Отмена</button></div>
+          <div className="admin-form-actions"><button className="btn btn-black" type="submit" disabled={section === "plans" && planKind === "individual" && !services}>Сохранить</button><button className="admin-secondary" type="button" onClick={() => setEditor(null)}>Отмена</button></div>
         </fieldset>
       </form>}
     </div>)}

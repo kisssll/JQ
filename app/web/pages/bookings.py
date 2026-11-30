@@ -438,9 +438,18 @@ async def _render_sport_bookings_page(db: AsyncSession, user, notice: str = "") 
         .order_by(SportBooking.start_time.desc().nulls_last(), SportBooking.created_at.desc())
     )).scalars().all()
 
-    now = datetime.now()
+    org_ids = {b.organization_id for b in bookings}
+    orgs = {}
+    if org_ids:
+        orgs = {o.id: o for o in (await db.execute(
+            select(SportOrganization).where(SportOrganization.id.in_(org_ids))
+        )).scalars().all()}
+
+    from app.services.sport_clock import sport_club_timezone
     upcoming, past = [], []
     for b in bookings:
+        club = orgs.get(b.organization_id)
+        now = datetime.now(sport_club_timezone(club)).replace(tzinfo=None)
         is_upcoming = (
             b.status in ("pending", "confirmed") and
             (b.start_time > now if b.start_time else b.requested_date is None or b.requested_date >= now.date())
@@ -450,13 +459,6 @@ async def _render_sport_bookings_page(db: AsyncSession, user, notice: str = "") 
         else:
             past.append(b)
     upcoming.reverse()
-
-    org_ids = {b.organization_id for b in bookings}
-    orgs = {}
-    if org_ids:
-        orgs = {o.id: o for o in (await db.execute(
-            select(SportOrganization).where(SportOrganization.id.in_(org_ids))
-        )).scalars().all()}
 
     training_ids = {b.training_id for b in bookings if b.training_id}
     trainings = {}

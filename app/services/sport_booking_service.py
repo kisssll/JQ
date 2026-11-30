@@ -1,11 +1,10 @@
 from datetime import datetime, date, time, timedelta
 from typing import List, Optional
-from zoneinfo import ZoneInfo
 from sqlalchemy import select, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
 
-from app.core.config import settings
+from app.services.sport_clock import sport_club_timezone
 from app.models.sport import (
     SportBooking,
     SportCoach,
@@ -34,8 +33,7 @@ async def _coach_day(db: AsyncSession, coach_id: int, target_date: date):
     ).limit(1))
     if closure is not None:
         return None
-    zone = (organization.payment_settings or {}).get("timezone", settings.DEFAULT_TIMEZONE)
-    now = datetime.now(ZoneInfo(zone)).replace(tzinfo=None)
+    now = datetime.now(sport_club_timezone(organization)).replace(tzinfo=None)
     cancelled = select(SportTrainingException.training_id).where(
         SportTrainingException.class_date == target_date, SportTrainingException.is_cancelled.is_(True),
     )

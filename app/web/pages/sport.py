@@ -97,6 +97,7 @@ def render_sport_gym_template(
     plans: list | None = None,
     gallery: list | None = None,
     authenticated: bool = False,
+    timezone: str = "UTC",
     cabinet_return: str | None = None,
 ) -> str:
     if slug == "sparta" and name.casefold() == "спарта плюс":
@@ -173,7 +174,7 @@ def render_sport_gym_template(
     <link rel="stylesheet" href="/static/dist/sport-sparta.css?v={_SPARTA_CSS}">
 </head>
 <body>
-    <div id="root" data-gym-slug="{safe_slug}" data-gym-name="{safe_name_attr}" data-gym-city="{safe_city_attr}" data-gym-logo="{safe_logo_attr}" data-authenticated="{authenticated_attr}"{cabinet_attrs}>{ssr_markup}</div>
+    <div id="root" data-gym-slug="{safe_slug}" data-gym-name="{safe_name_attr}" data-gym-city="{safe_city_attr}" data-gym-logo="{safe_logo_attr}" data-authenticated="{authenticated_attr}" data-club-timezone="{html.escape(timezone, quote=True)}"{cabinet_attrs}>{ssr_markup}</div>
     <script type="module" src="/static/dist/sport-sparta.js?v={_SPARTA_JS}"></script>
 </body>
 </html>"""
