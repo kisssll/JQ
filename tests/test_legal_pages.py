@@ -28,12 +28,12 @@ def test_all_documents_have_a_file():
         assert (legal_dir / doc["file"]).exists(), slug
 
 
-def test_revision_date_is_the_eighteenth():
+def test_revision_date_matches_the_address_update():
     """Дата уходит в журнал согласий вместе с отметкой пользователя, поэтому
     расхождение с текстом документов не косметическое: потом не докажешь, с
     какой редакцией человек согласился."""
-    assert LEGAL_VERSION == "2026-08-18"
-    assert LEGAL_VERSION_HUMAN == "18 августа 2026"
+    assert LEGAL_VERSION == "2026-12-01"
+    assert LEGAL_VERSION_HUMAN == "1 декабря 2026"
 
 
 @pytest.mark.parametrize("slug", ["offer", "license", "cookies"])
