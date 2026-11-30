@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import AdminPagination from "./AdminPagination";
 import type { Coach, Discipline, Gym } from "./App";
 import { sportRequest } from "./admin-api";
 
@@ -58,15 +59,15 @@ export default function AdminReports({ slug, gyms, coaches, disciplines, current
     return () => controller.abort();
   }, [page, path, slug]);
 
-  return <section>
+  return <section className="admin-reports">
     <h1 className="adm-h">Отчёты</h1>
-    <label>Отчёт<select value={kind} onChange={(event) => { setPage(1); setKind(event.target.value as typeof kind); }}>
+    <label className="admin-field">Отчёт<select value={kind} onChange={(event) => { setPage(1); setKind(event.target.value as typeof kind); }}>
       {finances && <option value="payments">Оплаты</option>}
       {attendance && <option value="attendance">Посещаемость</option>}
       {attendance && finances && <option value="trials">Пробные тренировки</option>}
       {finances && <option value="memberships">Абонементы</option>}
     </select></label>
-    <form className="filters" onSubmit={(event) => {
+    <form className="admin-editor admin-editor-grid admin-report-filters" onSubmit={(event) => {
       event.preventDefault();
       const fields = new FormData(event.currentTarget);
       setPage(1);
@@ -93,8 +94,9 @@ export default function AdminReports({ slug, gyms, coaches, disciplines, current
     {error && <p role="alert">{error}</p>}
     {!data && !error && <p role="status">Загружаем отчёт…</p>}
     {data && "payments" in data && <>
-      <a href={`/api/v1/sport/organizations/${encodeURIComponent(slug)}${path}&format=csv`}>Скачать CSV</a>
-      {[{ name: period.gym || "Оплаты по залам", amounts: data.assigned }, { name: "Оплаты без привязки к залу", amounts: data.unassigned }].map(({ name, amounts }) => <div key={name}>
+      <a className="admin-secondary" href={`/api/v1/sport/organizations/${encodeURIComponent(slug)}${path}&format=csv`}>Скачать CSV</a>
+      <div className="admin-report-panels">
+      {[{ name: period.gym || "Оплаты по залам", amounts: data.assigned }, { name: "Оплаты без привязки к залу", amounts: data.unassigned }].map(({ name, amounts }) => <div className="admin-editor" key={name}>
         <h2 className="adm-sub">{name}</h2>
         <dl>
           <div><dt>Поступило за период</dt><dd>{money(amounts.received)}</dd></div>
@@ -103,9 +105,13 @@ export default function AdminReports({ slug, gyms, coaches, disciplines, current
           <div><dt>Оплачено за абонементы месяцев периода</dt><dd>{money(amounts.paidForMonth)}</dd></div>
         </dl>
       </div>)}
-      {data.payments.map((payment) => <p key={payment.id}>
-        {payment.name} · {payment.plan} · {payment.month} · {money(payment.amount)} · {payment.paidAt || "Ожидается"} · {payment.gym || "Зал не привязан"}
-      </p>)}
+      </div>
+      {data.payments.length > 0 && <ul className="admin-report-list">
+        {data.payments.map((payment) => <li key={payment.id}>
+          <span><strong>{payment.name}</strong><small>{payment.plan} · {payment.month}</small></span>
+          <span><strong>{money(payment.amount)}</strong><small>{payment.paidAt || "Ожидается"} · {payment.gym || "Зал не привязан"}</small></span>
+        </li>)}
+      </ul>}
     </>}
     {data && "visits" in data && <>
       <dl>
@@ -115,11 +121,13 @@ export default function AdminReports({ slug, gyms, coaches, disciplines, current
         <div><dt>Отмены</dt><dd>{data.summary.cancelled}</dd></div>
         <div><dt>Ещё не отмечено</dt><dd>{data.summary.unmarked}</dd></div>
       </dl>
-      {data.visits.map((visit) => <p key={visit.id}>
-        {[visit.date, visit.time, visit.name, visit.gym, visit.coach, visit.discipline].filter(Boolean).join(" · ")} · {
+      {data.visits.length > 0 && <ul className="admin-report-list">{data.visits.map((visit) => <li key={visit.id}>
+        <span><strong>{visit.name}</strong><small>{[visit.date, visit.time, visit.gym, visit.coach, visit.discipline].filter(Boolean).join(" · ")}</small></span>
+        <span>{
           visit.status === "came" ? "Пришёл" : visit.status === "no_show" ? "Не пришёл" : visit.status === "cancelled" ?
             (visit.cancelledBy === "club" ? "Отменено клубом" : visit.cancelledBy === "client" ? "Отменено клиентом" : "Отменено") : "Ещё не отмечено"}
-      </p>)}
+        </span>
+      </li>)}</ul>}
     </>}
     {data && "signed" in data && <>
       <p>Заявки с {data.start} по {data.end}. Покупка учитывается в течение {data.conversionDays} дней после визита.</p>
@@ -141,16 +149,14 @@ export default function AdminReports({ slug, gyms, coaches, disciplines, current
         <button type="button" key={status} aria-pressed={membershipStatus === status} onClick={() => {
           setMembershipStatus(status); setPage(1);
         }}>{label} · {data.summary[status]}</button>)}</div>
-      {data.memberships.map((item) => <p key={item.id}>
-        {item.name} · {item.plan} · {item.startsOn} — {item.endsOn || "Не указана"} · {item.paymentStatus === "paid" ? "Оплачено" : "Ожидается оплата"}
-        {item.gym && ` · ${item.gym}`}
-      </p>)}
+      {data.memberships.length > 0 && <ul className="admin-report-list">
+        {data.memberships.map((item) => <li key={item.id}>
+          <span><strong>{item.name}</strong><small>{item.plan}{item.gym && ` · ${item.gym}`}</small></span>
+          <span>{item.startsOn} — {item.endsOn || "Не указана"}<small>{item.paymentStatus === "paid" ? "Оплачено" : "Ожидается оплата"}</small></span>
+        </li>)}
+      </ul>}
     </>}
     {data && "total" in data && data.total === 0 && <p>За этот период записей нет.</p>}
-    {data && "total" in data && data.total > 30 && <div className="calendar-controls">
-      <button type="button" disabled={page === 1} onClick={() => setPage((value) => value - 1)}>Назад</button>
-      <span>Страница {page} из {Math.ceil(data.total / 30)}</span>
-      <button type="button" disabled={page * 30 >= data.total} onClick={() => setPage((value) => value + 1)}>Далее</button>
-    </div>}
+    {data && "total" in data && <AdminPagination page={page} total={data.total} onChange={setPage} />}
   </section>;
 }

@@ -421,7 +421,7 @@ function PayrollDetails({ slug, coachId, canEdit }: { slug: string; coachId: num
       <div className="kpi"><span>Сумма записей</span><b>{summary.total_revenue.toLocaleString("ru-RU")} ₽</b></div>
       <div className="kpi kpi-red"><span>К выплате по расчёту</span><b>{summary.total_payout.toLocaleString("ru-RU")} ₽</b></div>
     </div>}
-    {summary && <form key={summary.start + summary.end} className="filters" onSubmit={(event) => {
+    {summary && <form key={summary.start + summary.end} className="admin-editor admin-editor-grid admin-report-filters" onSubmit={(event) => {
       event.preventDefault();
       const fields = new FormData(event.currentTarget);
       setStatus("");

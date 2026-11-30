@@ -248,7 +248,7 @@ export default function AdminSchedule({ slug, current, role, gyms, coaches, disc
       <ul>{notifications.map((event) => <li key={event.id}><a href={event.path}>{event.text}</a></li>)}</ul>
     </details>}
     {toNotify.length > 0 && <details open><summary>Кого уведомить об отмене</summary><ul>{toNotify.map((item) => <li key={item.id}>{item.name} · {item.date} · {item.gym}</li>)}</ul></details>}
-    {role !== "trainer" && <form className="admin-vacation" onSubmit={(event) => void addVacation(event)}>
+    {role !== "trainer" && <form className="admin-vacation admin-editor-grid" onSubmit={(event) => void addVacation(event)}>
       <h2>Отпуск тренера</h2>
       <label>Тренер<select required value={vacationCoach} onChange={(event) => setVacationCoach(event.target.value)}><option value="">Выберите тренера</option>{coaches.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
       <label>С<input required type="date" min={current} value={vacationFrom} onChange={(event) => setVacationFrom(event.target.value)} /></label>

@@ -1,4 +1,5 @@
 import AdminIndividual from "./AdminIndividual";
+import AdminPagination from "./AdminPagination";
 import AdminReports from "./AdminReports";
 import { useEffect, useRef, useState } from "react";
 import AdminClients from "./AdminClients";
@@ -2157,7 +2158,7 @@ function Admin({
                 ))}
               </div>
             </div>
-            <div className="tbl">
+            <div className="tbl admin-records">
               <div className="tr th">
                 <span>Клиент</span>
                 <span>Направление · зал</span>
@@ -2215,11 +2216,7 @@ function Admin({
                 </div>
               ))}
             </div>
-            {bookingResults && bookingResults.total > 0 && <div className="calendar-controls">
-              <button disabled={bookingPage <= 1} onClick={() => setBookingPage((value) => value - 1)}>Назад</button>
-              <span>Страница {bookingPage} из {Math.ceil(bookingResults.total / 30)}</span>
-              <button disabled={bookingPage * 30 >= bookingResults.total} onClick={() => setBookingPage((value) => value + 1)}>Далее</button>
-            </div>}
+            {bookingResults && <AdminPagination page={bookingPage} total={bookingResults.total} onChange={setBookingPage} />}
           </>
         )}
 
@@ -2284,7 +2281,7 @@ function Admin({
             </div>
             {journalError && <p role="alert">{journalError}</p>}
             <p>Оплачено за абонементы месяца · {rub(journal?.summary.paidForMonth ?? 0)}</p>
-            <div className="tbl">
+            <div className="tbl admin-records">
               <div className="tr th">
                 <span>Клиент</span>
                 <span>Месяц · абонемент</span>
@@ -2335,11 +2332,7 @@ function Admin({
                   </div>
                 ))}
             </div>
-            {journal && <div className="calendar-controls">
-              <button disabled={paymentPage <= 1} onClick={() => setPaymentPage((value) => value - 1)}>Назад</button>
-              <span>Страница {paymentPage}</span>
-              <button disabled={paymentPage * 30 >= journal.total} onClick={() => setPaymentPage((value) => value + 1)}>Далее</button>
-            </div>}
+            {journal && <AdminPagination page={paymentPage} total={journal.total} onChange={setPaymentPage} />}
           </>
         )}
       </main>

@@ -8,13 +8,14 @@ type Setup = { schedules: Window[]; services: Service[] };
 
 export default function AdminIndividual({ slug, coaches, canCreate }: { slug: string; coaches: Coach[]; canCreate: boolean }) {
   const [coach, setCoach] = useState(coaches[0]?.id ?? 0);
-  if (!coach) return <p>Добавьте тренера клуба.</p>;
-  return <section>
+  return <section className="admin-individual">
     <h1 className="adm-h">Индивидуальные тренировки</h1>
-    <label>Тренер<select value={coach} onChange={(event) => setCoach(Number(event.target.value))}>
-      {coaches.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-    </select></label>
-    <CoachSetup key={coach} slug={slug} coach={coach} canCreate={canCreate} />
+    {!coach ? <p className="admin-hint">Добавьте тренера клуба.</p> : <>
+      <label className="admin-field">Тренер<select value={coach} onChange={(event) => setCoach(Number(event.target.value))}>
+        {coaches.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+      </select></label>
+      <CoachSetup key={coach} slug={slug} coach={coach} canCreate={canCreate} />
+    </>}
   </section>;
 }
 
@@ -41,6 +42,7 @@ function CoachSetup({ slug, coach, canCreate }: { slug: string; coach: number; c
 
   return <>
     {message && <p role="status">{message}</p>}
+    {!data && !message && <p className="admin-hint" role="status">Загружаем расписание тренера…</p>}
     {data && <>
       <form className="admin-editor" onSubmit={async (event) => {
         event.preventDefault();
@@ -57,7 +59,7 @@ function CoachSetup({ slug, coach, canCreate }: { slug: string; coach: number; c
       }}>
         <h2 className="adm-sub">Окна для записи</h2>
         <fieldset disabled={busy}>
-          {data.schedules.map((item, index) => <div key={index} className="admin-editor-grid">
+          {data.schedules.map((item, index) => <div key={index} className="admin-editor-grid admin-individual-window">
             <label>День<select value={item.day_of_week} onChange={(event) => change(index, "day_of_week", Number(event.target.value))}>
               {WEEKDAYS.map((day, value) => <option key={day} value={value}>{day}</option>)}
             </select></label>
@@ -104,7 +106,7 @@ function CoachSetup({ slug, coach, canCreate }: { slug: string; coach: number; c
             <label>Название<input name="name" required maxLength={160} /></label>
             <label>Цена, ₽<input name="price" type="number" min={0} max={2147483647} required /></label>
             <label>Длительность, мин<input name="duration" type="number" min={15} max={240} defaultValue={60} required /></label>
-          </div><button className="btn btn-black">Добавить услугу</button></fieldset>
+          </div><div className="admin-form-actions"><button className="btn btn-black">Добавить услугу</button></div></fieldset>
         </form>}
       </section>
     </>}
