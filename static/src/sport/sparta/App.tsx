@@ -220,10 +220,23 @@ const GYM_NAME = IS_SPARTA ? "СПАРТА" : APP_ROOT?.dataset.gymName ?? "Сп
 const GYM_CITY = APP_ROOT?.dataset.gymCity ?? "";
 const GYM_LOGO = IS_SPARTA ? `${SPARTA_HOME_PHOTOS}/logo.webp` : APP_ROOT?.dataset.gymLogo || "";
 const APP_BASE_PATH = `/sport/${GYM_SLUG}`;
-const currentPage = (): Page =>
-  PAGES.includes((location.pathname.slice(APP_BASE_PATH.length) || "/") as Page)
-    ? ((location.pathname.slice(APP_BASE_PATH.length) || "/") as Page)
-    : "/";
+const CABINET_RETURN = APP_ROOT?.dataset.cabinetReturn;
+const HAS_RUMI_SESSION = APP_ROOT?.dataset.authenticated === "true";
+
+function spartaCabinet(page: Page, tariff?: string) {
+  const params = new URLSearchParams({ club: "sparta" });
+  if (page !== "/" && page !== "/account" && page !== "/admin") params.set("from", page.slice(1));
+  const coach = new URLSearchParams(location.search).get("coach");
+  if (page === "/schedule" && coach) params.set("coach", coach);
+  if (tariff) params.set("tariff", tariff);
+  return `/sport/bookings?${params}`;
+}
+
+function currentPage(): Page {
+  if (CABINET_RETURN) return "/account";
+  const path = (location.pathname.slice(APP_BASE_PATH.length).replace(/\/+$/, "") || "/") as Page;
+  return PAGES.includes(path) ? path : "/";
+}
 
 /* ---------------- app ---------------- */
 
@@ -416,6 +429,10 @@ export default function App() {
   const [managementTeam, setManagementTeam] = useState<StaffMember[]>([]);
 
   const go = (p: Page) => {
+    if (CABINET_RETURN) {
+      location.assign(`${APP_BASE_PATH}${p === "/" ? "" : p}`);
+      return;
+    }
     history.pushState({}, "", `${APP_BASE_PATH}${p === "/" ? "" : p}`);
     setPage(p);
     setMenu(false);
@@ -430,6 +447,10 @@ export default function App() {
   const book = (b: Partial<Booking> = {}) => setBookingFor({ kind: "Обычное", ...b });
   const choosePlan = (plan: Plan) => {
     if (planKind(plan) === "group" && plan.monthly) {
+      if (IS_SPARTA) {
+        location.assign(spartaCabinet("/prices", plan.id));
+        return;
+      }
       go("/account");
       history.replaceState({}, "", `${APP_BASE_PATH}/account?tariff=${encodeURIComponent(plan.id)}`);
     } else if (planKind(plan) === "individual") setIndividual({ plan });
@@ -491,9 +512,19 @@ export default function App() {
     />;
   }
 
+  const cabinetTarget = spartaCabinet(page);
+  const accountHref = HAS_RUMI_SESSION ? cabinetTarget : `/sport/login?redirect=${encodeURIComponent(cabinetTarget)}`;
+  const accountLabel = HAS_RUMI_SESSION ? "Личный кабинет" : "Войти";
+
   return (
     <>
-      <header className={`hdr${solid || menu || page !== "/" ? " solid" : ""}${IS_SPARTA ? " sparta-header" : ""}`}>
+      {CABINET_RETURN ? <header className="sparta-cabinet-header">
+        <nav aria-label="Кабинет Руми Спорт">
+          <a href="/sport/">Руми Спорт</a>
+          <a href="/sport/bookings">Все спортивные записи</a>
+          <a href={CABINET_RETURN} className="btn btn-red">Вернуться на сайт клуба</a>
+        </nav>
+      </header> : <header className={`hdr${solid || menu || page !== "/" ? " solid" : ""}${IS_SPARTA ? " sparta-header" : ""}`}>
         <div className="hdr-brand">
           <button className="hdr-logo" onClick={() => go("/")}>
             {clubLogo && <img src={clubLogo} alt="" />}
@@ -510,22 +541,19 @@ export default function App() {
               {t}
             </button>
           ))}
-          <button className="hdr-staff-m" onClick={() => go("/account")}>
-            Мой кабинет
-          </button>
+          {IS_SPARTA ? <a className="hdr-staff-m sparta-account-menu" href={accountHref}>{accountLabel}</a> :
+            <button className="hdr-staff-m" onClick={() => go("/account")}>Мой кабинет</button>}
         </nav>
         <div className="hdr-right">
-          <button className="hdr-staff" onClick={() => go("/account")}>
-            Мой кабинет
-          </button>
-          <button className="btn btn-red hdr-cta" onClick={() => book()}>
-            Записаться
-          </button>
+          {IS_SPARTA ? <a className="btn btn-red hdr-cta sparta-account-link" href={accountHref}>{accountLabel}</a> : <>
+            <button className="hdr-staff" onClick={() => go("/account")}>Мой кабинет</button>
+            <button className="btn btn-red hdr-cta" onClick={() => book()}>Записаться</button>
+          </>}
           <button className="hdr-burger" onClick={() => setMenu(!menu)} aria-label={menu ? "Закрыть меню" : "Открыть меню"} aria-expanded={menu} aria-controls="site-navigation">
             {menu ? <Close /> : <span />}
           </button>
         </div>
-      </header>
+      </header>}
 
       {page === "/" && <Home go={go} book={book} trial={trialPlan} onTrial={choosePlan} onIndividual={() => setIndividual({})} organization={publicOrganization} gyms={gyms} gallery={gallery} />}
       {page === "/gyms" && (IS_SPARTA ? <SpartaGyms book={book} gyms={gyms} city={organization.city || GYM_CITY} /> : <Gyms book={book} go={go} gyms={gyms} city={organization.city} />)}
@@ -579,7 +607,7 @@ export default function App() {
         {IS_SPARTA && <p className="sparta-platform-credit">Сайт создан на платформе <a href="https://rrumi.ru/sport/" target="_blank" rel="noopener noreferrer">Руми Спорт</a></p>}
       </footer>
 
-      {!bookingFor && !individual && !menu && page !== "/account" && <div className="mobile-book">{trialPlan && <button type="button" className="link" onClick={() => choosePlan(trialPlan)}>Пробная тренировка · {trialPlan.price === 0 ? "бесплатно" : rub(trialPlan.price)}</button>}<button className="btn btn-red" onClick={() => book()}>Записаться <Arrow /></button></div>}
+      {!IS_SPARTA && !bookingFor && !individual && !menu && page !== "/account" && <div className="mobile-book">{trialPlan && <button type="button" className="link" onClick={() => choosePlan(trialPlan)}>Пробная тренировка · {trialPlan.price === 0 ? "бесплатно" : rub(trialPlan.price)}</button>}<button className="btn btn-red" onClick={() => book()}>Записаться <Arrow /></button></div>}
 
       {individual && <IndividualBooking plan={individual.plan} coaches={coaches} agreements={agreements} onClose={() => setIndividual(null)} />}
       {bookingFor && (
@@ -687,9 +715,9 @@ function Home({ go, book, trial, onTrial, onIndividual, organization, gyms, gall
         <div className="cover-foot">
           <p>{organization.description || (IS_SPARTA ? "Клуб единоборств в Томске для детей, подростков и взрослых." : "")}</p>
           <div className="row">
-            <button className="btn btn-red" onClick={() => book()}>
+            {(!IS_SPARTA || trial) && <button className="btn btn-red" onClick={() => trial ? onTrial(trial) : book({ kind: "Пробное" })}>
               Пробная тренировка <Arrow />
-            </button>
+            </button>}
             <button className="btn btn-white-line" onClick={() => go("/schedule")}>
               Расписание
             </button>
@@ -740,7 +768,8 @@ function Home({ go, book, trial, onTrial, onIndividual, organization, gyms, gall
         </div>
       </section>
 
-      <section className="tiles" aria-label="О клубе">
+      {IS_SPARTA && <h2 className="sparta-home-strip" id="sparta-info-title">Информация</h2>}
+      <section className="tiles" aria-labelledby={IS_SPARTA ? "sparta-info-title" : undefined} aria-label={IS_SPARTA ? undefined : "О клубе"}>
         {(
           [
             [IS_SPARTA ? "Наши залы" : "Залы", `${gyms.length} ${gyms.length === 1 ? "площадка" : "площадок"}`, "/gyms", "gym_irk", "gyms"],
@@ -772,7 +801,7 @@ function Home({ go, book, trial, onTrial, onIndividual, organization, gyms, gall
           {trial && <button className="btn btn-black" onClick={() => onTrial(trial)}>
             Попробовать пробную тренировку · {trial.price === 0 ? "бесплатно" : rub(trial.price)}
           </button>}
-          <a className="btn btn-black" href={`/sport/register?redirect=${encodeURIComponent(`${APP_BASE_PATH}/account`)}`}>Зарегистрироваться</a>
+          <a className="btn btn-black" href={`/sport/register?redirect=${encodeURIComponent(IS_SPARTA ? spartaCabinet("/") : `${APP_BASE_PATH}/account`)}`}>Зарегистрироваться</a>
         </div>
       </section>
     </main>
@@ -1181,7 +1210,7 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
 }) {
   const [selected, setSelected] = useState<number>();
   const requestedTariff = new URLSearchParams(location.search).get("tariff");
-  const [section, setSection] = useState(requestedTariff ? "payment" : "profile");
+  const [section, setSection] = useState(requestedTariff ? "payment" : CABINET_RETURN ? "training" : "profile");
   const [editProfile, setEditProfile] = useState<"self" | "child" | "edit">();
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -1229,8 +1258,8 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
       <div className="account-card">
         {error && <p className="sport-app-alert" role="alert">{error}</p>}
         {loginRequired && <><p>Войдите с номером телефона, который указали при записи.</p>
-          <a className="btn btn-black" href={`/sport/login?redirect=${encodeURIComponent(`${APP_BASE_PATH}/account${location.search}`)}`}>Войти</a>
-          <a className="btn btn-black" href={`/sport/register?redirect=${encodeURIComponent(`${APP_BASE_PATH}/account${location.search}`)}`}>Зарегистрироваться</a></>}
+          <a className="btn btn-black" href={`/sport/login?redirect=${encodeURIComponent(CABINET_RETURN ? `/sport/bookings${location.search}` : `${APP_BASE_PATH}/account${location.search}`)}`}>Войти</a>
+          <a className="btn btn-black" href={`/sport/register?redirect=${encodeURIComponent(CABINET_RETURN ? `/sport/bookings${location.search}` : `${APP_BASE_PATH}/account${location.search}`)}`}>Зарегистрироваться</a></>}
         {!!account?.participants?.length && <label>Участник<select aria-label="Участник" value={participant?.id} onChange={(event) => setSelected(Number(event.target.value))}>
           {account.participants.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select></label>}

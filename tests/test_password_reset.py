@@ -1,5 +1,7 @@
 # tests/test_password_reset.py
 """Сброс пароля (блок 08): токены, каналы, анти-перебор."""
+from urllib.parse import quote
+
 import httpx
 import pytest
 from sqlalchemy import select
@@ -144,7 +146,11 @@ async def test_pages_render(client: httpx.AsyncClient):
     assert "Ссылка не подходит" in r.text
 
 
-async def test_sport_reset_link_and_return_to_training(client, db_session, sent_jobs, monkeypatch):
+@pytest.mark.parametrize("redirect", [
+    "/sport/sparta/schedule?day=2",
+    "/sport/bookings?club=sparta&from=schedule&coach=%D0%A2%D1%80%D0%B5%D0%BD%D0%B5%D1%80",
+])
+async def test_sport_reset_link_and_return_to_training(client, db_session, sent_jobs, monkeypatch, redirect):
     host = "sport-staging.rrumi.ru"
     monkeypatch.setattr(pwreset.settings, "SPORT_HOST", host)
     user_data = await register_user(client, PHONE)
@@ -152,12 +158,13 @@ async def test_sport_reset_link_and_return_to_training(client, db_session, sent_
         user = await db.get(User, user_data["user"]["id"])
         user.tg_chat_id = 777001
         await db.commit()
-    form = {"auth_variant": "sport", "redirect": "/sport/sparta/schedule?day=2"}
+    form = {"auth_variant": "sport", "redirect": redirect}
+    encoded = quote(redirect, safe="")
     await client.post("/api/v1/auth/forgot-password", data={**form, "phone": PHONE})
     token = await _issued_token(user_data["user"]["id"])
-    assert f"https://{host}/sport/reset-password?token={token}&redirect=%2Fsport%2Fsparta" in sent_jobs[0][1][1]
+    assert f"https://{host}/sport/reset-password?token={token}&redirect={encoded}" in sent_jobs[0][1][1]
     response = await client.post("/api/v1/auth/reset-password",
                                  data={**form, "token": token, "password": NEW_PASSWORD})
-    assert response.headers["location"] == "/sport/login?reset=1&redirect=%2Fsport%2Fsparta%2Fschedule%3Fday%3D2"
+    assert response.headers["location"] == f"/sport/login?reset=1&redirect={encoded}"
     login = await client.post("/api/v1/auth/login-web", data={**form, "phone": PHONE, "password": NEW_PASSWORD})
     assert login.headers["location"] == form["redirect"]

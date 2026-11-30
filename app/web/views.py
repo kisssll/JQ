@@ -204,11 +204,55 @@ async def sport_profile_page(request: Request, db: AsyncSession = Depends(get_db
     ))
 
 
+_SPARTA_PUBLIC_PAGES = {"gyms", "coaches", "disciplines", "schedule", "prices", "gallery", "documents"}
+
+
+def _sparta_cabinet_location(request: Request) -> str:
+    from urllib.parse import urlencode
+
+    inputs = request.query_params
+    params = {"club": "sparta"}
+    source = inputs.get("from")
+    if source in _SPARTA_PUBLIC_PAGES:
+        params["from"] = source
+    if source == "schedule" and 0 < len(inputs.get("coach", "")) <= 160:
+        params["coach"] = inputs["coach"]
+    if 0 < len(inputs.get("tariff", "")) <= 64:
+        params["tariff"] = inputs["tariff"]
+    return "/sport/bookings?" + urlencode(params)
+
+
 @router.get("/sport/bookings", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/sport/bookings/", response_class=HTMLResponse, include_in_schema=False)
 async def sport_bookings_page(request: Request, db: AsyncSession = Depends(get_db)):
     """Мои записи в контексте Руми Спорт."""
     user = await get_current_user_from_cookie(request, db)
+    if request.query_params.get("club") == "sparta":
+        from urllib.parse import quote
+
+        from app.models.sport import SportOrganization
+        from app.web.pages.sport import render_sport_gym_template
+
+        location = _sparta_cabinet_location(request)
+        if not user:
+            return RedirectResponse("/sport/login?redirect=" + quote(location, safe=""), status_code=302)
+        club = await db.scalar(select(SportOrganization).where(
+            SportOrganization.slug == "sparta", SportOrganization.is_published.is_(True),
+        ))
+        if club:
+            from urllib.parse import urlencode
+
+            source = request.query_params.get("from")
+            if source == "documents" and not any(doc.get("published", True) for doc in club.site_documents or []):
+                source = None
+            back = "/sport/sparta" + (f"/{source}" if source in _SPARTA_PUBLIC_PAGES else "")
+            coach = request.query_params.get("coach", "")
+            if source == "schedule" and 0 < len(coach) <= 160:
+                back += "?" + urlencode({"coach": coach})
+            return HTMLResponse(render_sport_gym_template(
+                slug=club.slug, name=club.name, city=club.city, logo_url=club.logo_url,
+                authenticated=True, cabinet_return=back,
+            ), headers={"Cache-Control": "private, no-store"})
     if not user:
         return RedirectResponse(url="/sport/login?redirect=/sport/bookings", status_code=302)
     from app.web.pages.bookings import render_bookings_page
@@ -289,7 +333,7 @@ async def sport_business_dashboard_page(
 
 @router.get("/sport/sparta", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/sport/sparta/", response_class=HTMLResponse, include_in_schema=False)
-async def sparta_sport_page(db: AsyncSession = Depends(get_db)):
+async def sparta_sport_page(request: Request, db: AsyncSession = Depends(get_db)):
     from app.models.sport import (
         SportCoach,
         SportDiscipline,
@@ -361,12 +405,15 @@ async def sparta_sport_page(db: AsyncSession = Depends(get_db)):
         disciplines=disciplines,
         plans=plans,
         gallery=gallery,
-    ))
+        authenticated=bool(await get_current_user_from_cookie(request, db)),
+    ), headers={"Cache-Control": "private, no-store"})
 
 
 @router.get("/sport/sparta/{path:path}", response_class=HTMLResponse, include_in_schema=False)
-async def sparta_sport_subpage(path: str, db: AsyncSession = Depends(get_db)):
-    return await sparta_sport_page(db)
+async def sparta_sport_subpage(path: str, request: Request, db: AsyncSession = Depends(get_db)):
+    if path.rstrip("/") == "account":
+        return RedirectResponse(_sparta_cabinet_location(request), status_code=302)
+    return await sparta_sport_page(request, db)
 
 
 @router.get("/sport/{slug}", response_class=HTMLResponse, include_in_schema=False)

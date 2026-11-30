@@ -1272,3 +1272,52 @@ async def test_coach_dated_window_is_scoped_to_service_and_becomes_unavailable(c
     busy = await client.post(f"{base}/book-coach", json={**payload, "phone": "+79990007712"})
     assert busy.status_code == 409, busy.text
     assert (await client.delete(f"{base}/manage/individual-windows/{window}")).status_code == 409
+
+
+async def test_sparta_cabinet_keeps_guest_booking_and_schedule_context_after_registration(client, db_session):
+    from urllib.parse import parse_qs, urlsplit
+
+    booking_date = _booking_date()
+    await _seed_organization(db_session, booking_date, slug="sparta")
+    base = "/api/v1/sport/organizations/sparta"
+    agreement = (await client.get(f"{base}/catalog")).json()["agreements"]["minor"]
+    guest = await client.post(f"{base}/bookings", json=_booking_payload(
+        booking_date, participant="child", child_name="Анна", child_age=10, statement_version=agreement["version"],
+    ))
+    assert guest.status_code == 201, guest.text
+    old = await client.get("/sport/sparta/account?from=schedule&coach=Тренер", follow_redirects=False)
+    target = old.headers["location"]
+    assert target.startswith("/sport/bookings?")
+    assert parse_qs(urlsplit(target).query) == {"club": ["sparta"], "from": ["schedule"], "coach": ["Тренер"]}
+    gate = await client.get(target, follow_redirects=False)
+    login = gate.headers["location"]
+    assert parse_qs(urlsplit(login).query)["redirect"] == [target]
+    assert "/sport/forgot-password?redirect=" in (await client.get(login)).text
+
+    phone = "+79990001122"
+    otp = (await client.post("/api/v1/auth/register/send-code", json={"phone": phone})).json()
+    registered = await client.post("/api/v1/auth/register-web", data={
+        "phone": phone, "password": "Testpass1", "full_name": "Родитель", "request_id": otp["request_id"],
+        "code": otp["dev_code"], "pd_consent": "1", "consent_version": LEGAL_VERSION,
+        "redirect": target, "auth_variant": "sport",
+    }, follow_redirects=False)
+    assert registered.headers["location"] == target
+    cabinet = await client.get(target, follow_redirects=False)
+    assert cabinet.status_code == 200
+    assert 'data-cabinet-return="/sport/sparta/schedule?coach=' in cabinet.text
+    assert 'data-authenticated="true"' in (await client.get("/sport/sparta/schedule")).text
+    account = (await client.get(f"{base}/account")).json()
+    assert account["bookings"][0]["id"] == str(guest.json()["booking_id"])
+    assert account["bookings"][0]["participantId"] == account["participants"][0]["id"]
+
+    fallback = await client.get("/sport/bookings?club=sparta&from=documents")
+    assert 'data-cabinet-return="/sport/sparta"' in fallback.text
+    unsafe = await client.get("/sport/bookings?club=sparta&from=//example.com/")
+    assert 'data-cabinet-return="/sport/sparta"' in unsafe.text
+    assert "Перейти в Руми Спорт" in (await client.get("/sport/bookings")).text
+
+    client.cookies.clear()
+    ordinary_login = await client.post("/api/v1/auth/login-web", data={
+        "phone": phone, "password": "Testpass1", "redirect": "/profile",
+    }, follow_redirects=False)
+    assert ordinary_login.headers["location"] == "/profile"
