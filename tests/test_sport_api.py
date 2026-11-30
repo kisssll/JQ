@@ -1159,3 +1159,116 @@ async def test_sport_payroll_counts_group_once_and_keeps_the_coach_who_led_it(cl
     other = await client.get(f"{base}/coaches/{replacement_id}/payroll/summary", params=params)
     assert other.status_code == 200, other.text
     assert other.json()["total_sessions"] == 0
+
+
+@pytest.mark.parametrize(("day", "amount", "due"), [
+    (1, "3000.00", "2026-12-05"),
+    (5, "3000.00", "2026-12-05"),
+    (10, "3000.00", None),
+    (11, "2032.26", None),
+])
+def test_sport_membership_quote_uses_independent_deadline_and_daily_proration(day, amount, due):
+    from datetime import date
+    from app.services.sport_membership_pricing import membership_quote
+
+    quote = membership_quote(3000, date(2026, 12, 1), date(2026, 12, day), {
+        "due_day": 5, "proration_start_day": 11, "proration_method": "daily",
+    })
+    assert quote.payload()["amount"] == amount
+    assert quote.payload()["dueDate"] == due
+    assert quote.payload()["endsOn"] == "2026-12-31"
+
+
+def test_sport_membership_weekly_bands_end_at_short_month_boundary():
+    from datetime import date
+    from pydantic import ValidationError
+    from app.schemas.sport import SportPaymentSettings
+    from app.services.sport_membership_pricing import membership_quote
+
+    config = SportPaymentSettings(proration_method="weekly", proration_bands=[
+        {"start": 11, "end": 20, "numerator": 2, "denominator": 3},
+        {"start": 21, "end": 31, "numerator": 1, "denominator": 3},
+    ]).model_dump()
+    for year, day in ((2024, 29), (2026, 28)):
+        quote = membership_quote(3000, date(year, 2, 1), date(year, 2, day), config)
+        assert quote.ends_on.day == day
+        assert quote.payload()["amount"] == "1000.00"
+    assert membership_quote(3000, date(2027, 1, 1), date(2027, 1, 1), config).payload()["amount"] == "3000.00"
+    with pytest.raises(ValidationError):
+        SportPaymentSettings(proration_method="weekly", proration_bands=config["proration_bands"][:1])
+
+
+async def test_customer_checkout_freezes_payment_and_review_is_idempotent(client, db_session):
+    base, club_id = await _sport_owner_panel(client, db_session)
+    async with db_session() as db:
+        plan = SportMembershipPlan(organization_id=club_id, code="monthly-checkout", name="Абонемент", price=3000, monthly=True)
+        db.add(plan)
+        await db.commit()
+        plan_id = plan.id
+    first = await client.post(f"{base}/account/participants", json={"kind": "child", "name": "Анна", "age": 10})
+    second = await client.post(f"{base}/account/participants", json={"kind": "child", "name": "Иван", "age": 12})
+    assert first.status_code == second.status_code == 200, (first.text, second.text)
+    quote = (await client.get(f"{base}/membership-quote/monthly-checkout")).json()
+    assert quote["amount"] == "3000.00"
+    participant_id = first.json()["id"]
+    body = {"participant_id": participant_id, "plan_code": "monthly-checkout", "expected": quote}
+    rejected = await client.post(f"{base}/account/memberships", json={**body, "expected": {**quote, "amount": "1.00"}})
+    assert rejected.status_code == 409
+    created = await client.post(f"{base}/account/memberships", json=body)
+    assert created.status_code == 200, created.text
+    payment = created.json()["payment"]
+    async with db_session() as db:
+        plan = await db.get(SportMembershipPlan, plan_id)
+        plan.price = 4500
+        await db.commit()
+    replay = await client.post(f"{base}/account/memberships", json=body)
+    assert replay.json()["payment"]["amount"] == payment["amount"] == 3000
+    reviewed = await client.post(f"{base}/account/payments/{payment['id']}/review")
+    assert reviewed.status_code == 200, reviewed.text
+    assert reviewed.json()["payment"]["reviewRequestedAt"]
+    again = await client.post(f"{base}/account/payments/{payment['id']}/review")
+    assert again.json() == reviewed.json()
+    paid = await client.post(f"{base}/payments/{payment['id']}/status", data={"status": "paid", "method": "QR"})
+    assert paid.status_code == 200, paid.text
+    account = (await client.get(f"{base}/account")).json()
+    membership, = account["memberships"]
+    assert membership["participantId"] == participant_id
+    assert membership["payment"]["status"] == "paid"
+    active = await client.get(f"{base}/manage/active-members")
+    assert active.status_code == 200, active.text
+    assert [item["id"] for item in active.json()["members"]] == [participant_id]
+
+
+async def test_coach_dated_window_is_scoped_to_service_and_becomes_unavailable(client, db_session):
+    from app.models.sport import SportService
+
+    base, club_id = await _sport_owner_panel(client, db_session)
+    async with db_session() as db:
+        club = await db.get(SportOrganization, club_id)
+        coach = SportCoach(organization_id=club_id, user_id=club.creator_id, name="Тренер")
+        db.add(coach)
+        await db.flush()
+        service = SportService(organization_id=club_id, coach_id=coach.id, name="Индивидуально", price=1500, duration_minutes=60)
+        plan = SportMembershipPlan(organization_id=club_id, code="personal-window", booking_kind="individual", name="Персональный тариф", price=1500)
+        db.add_all([service, plan])
+        await db.flush()
+        coach_id, service_id = coach.id, service.id
+        await db.commit()
+    day = _booking_date().isoformat()
+    data = {"day": day, "start_time": "10:00", "end_time": "11:00", "service_id": service_id}
+    added = await client.post(f"{base}/manage/individual-windows", json=data)
+    assert added.status_code == 201, added.text
+    window = added.json()["id"]
+    overlap = await client.post(f"{base}/manage/individual-windows", json=data)
+    assert overlap.status_code == 409, overlap.text
+    slots = f"/api/v1/sport/coaches/{coach_id}/available-slots"
+    params = {"date": day, "service_id": service_id}
+    assert (await client.get(slots, params=params)).json()["slots"] == ["10:00"]
+    payload = {"coach_id": coach_id, "service_id": service_id, "plan_code": "personal-window",
+               "start_time": f"{day}T10:00:00", "name": "Первый клиент", "phone": "+79990007711"}
+    booked = await client.post(f"{base}/book-coach", json=payload)
+    assert booked.status_code == 201, booked.text
+    assert (await client.get(slots, params=params)).json()["slots"] == []
+    busy = await client.post(f"{base}/book-coach", json={**payload, "phone": "+79990007712"})
+    assert busy.status_code == 409, busy.text
+    assert (await client.delete(f"{base}/manage/individual-windows/{window}")).status_code == 409

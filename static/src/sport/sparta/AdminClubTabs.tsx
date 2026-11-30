@@ -111,12 +111,24 @@ export function ClubSettings({ slug, profile, catalog, onSaved, onCatalogSaved }
 type PaymentSettings = {
   method: "club" | "qr" | "link"; qr_url?: string | null; payment_url?: string | null;
   due_day?: number | null; timezone: string;
+  proration_method?: "daily" | "weekly" | null; proration_start_day?: number;
+  proration_bands?: { start: number; end: number; numerator: number; denominator: number }[];
 };
 
 export function ClubPaymentSettings({ slug }: { slug: string }) {
   const [settings, setSettings] = useState<PaymentSettings>();
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState<string[]>([]);
+  const [previewPrice, setPreviewPrice] = useState(3000);
+  function bands(value: FormDataEntryValue | null) {
+    return String(value || "").trim().split(/\r?\n/).filter(Boolean).map((line) => {
+      const match = /^\s*(\d+)\s*-\s*(\d+)\s*=\s*(\d+)\s*\/\s*(\d+)\s*$/.exec(line);
+      if (!match) throw new Error("Введите доли в формате 11-17=2/3, по одной на строку.");
+      const [, start, end, numerator, denominator] = match.map(Number);
+      return { start, end, numerator, denominator };
+    });
+  }
   useEffect(() => {
     const controller = new AbortController();
     sportRequest<PaymentSettings>(slug, "/manage/payment-settings", { signal: controller.signal })
@@ -142,6 +154,9 @@ export function ClubPaymentSettings({ slug }: { slug: string }) {
             payment_url: String(fields.get("payment_url") ?? "").trim() || null,
             due_day: fields.get("due_day") === "" ? null : Number(fields.get("due_day")),
             timezone: String(fields.get("timezone") ?? "").trim(),
+            proration_method: fields.get("proration_method") || null,
+            proration_start_day: Number(fields.get("proration_start_day")),
+            proration_bands: fields.get("proration_method") === "weekly" ? bands(fields.get("proration_bands")) : [],
           }),
         });
         setSettings(result);
@@ -162,8 +177,34 @@ export function ClubPaymentSettings({ slug }: { slug: string }) {
           <label>Ссылка на оплату<input type="url" name="payment_url" defaultValue={settings.payment_url ?? ""} /></label>
           <SitePhotoField name="qr_url" label="QR для всего клуба" url={settings.qr_url} />
           <label>Последний день оплаты месячных абонементов<input type="number" min={1} max={28} name="due_day" defaultValue={settings.due_day ?? ""} placeholder="Срок выключен" /></label>
+          <label>Перерасчёт<select name="proration_method" defaultValue={settings.proration_method ?? ""}>
+            <option value="">Выключен</option><option value="daily">По дням</option><option value="weekly">По неделям</option>
+          </select></label>
+          <label>Первый день перерасчёта<input name="proration_start_day" type="number" min={2} max={31} required defaultValue={settings.proration_start_day ?? 11} /></label>
+          <label>Диапазоны и доли<textarea name="proration_bands" placeholder="11-17=2/3" defaultValue={settings.proration_bands?.map((band) => `${band.start}-${band.end}=${band.numerator}/${band.denominator}`).join("\n")} /></label>
+          <label>Месяц для примера<input type="month" name="preview_month" defaultValue={new Date().toISOString().slice(0, 7)} /></label>
+          <label>Цена для примера, ₽<input type="number" min={0} value={previewPrice} onChange={(event) => setPreviewPrice(Number(event.target.value))}/></label>
+          <button type="button" className="admin-secondary" onClick={(event) => {
+            const fields = new FormData(event.currentTarget.form!);
+            try {
+              setStatus("");
+              const start = Number(fields.get("proration_start_day"));
+              const method = fields.get("proration_method");
+              const rows = method === "weekly" ? bands(fields.get("proration_bands")) : [];
+              const [year, month] = String(fields.get("preview_month")).split("-").map(Number);
+              const lastDay = new Date(year, month, 0).getDate();
+              if (!lastDay) throw new Error("Выберите месяц для примера.");
+              setPreview(Array.from({ length: lastDay }, (_, index) => {
+                const day = index + 1;
+                const row = rows.find((item) => item.start <= day && day <= item.end);
+                const ratio = day < start || !method ? 1 : method === "daily" ? (lastDay - day + 1) / lastDay : row?.denominator ? row.numerator / row.denominator : NaN;
+                return `${day}-е число · ${Number.isFinite(ratio) ? (previewPrice * ratio).toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " ₽" : "Укажите долю"}`;
+              }));
+            } catch (reason) { setStatus(reason instanceof Error ? reason.message : "Проверьте диапазоны"); }
+          }}>Показать расчёт по датам</button>
           <label>Часовой пояс клуба<input name="timezone" required maxLength={64} defaultValue={settings.timezone} /></label>
         </div>
+        {preview.length > 0 && <details open><summary>Предварительный расчёт</summary><ul>{preview.map((row) => <li key={row}>{row}</li>)}</ul></details>}
         <button className="btn btn-black">Сохранить</button>
       </fieldset>
     </form>}

@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 from urllib.parse import quote, urlencode
 
-from sqlalchemy import select
+from sqlalchemy import case, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -22,6 +22,7 @@ EVENTS = {
 async def stage_sport_notification(
     db: AsyncSession, organization: SportOrganization, booking: SportBooking, event: str,
     training: SportTraining | None = None,
+    *, client_only: bool = False,
 ) -> None:
     if booking.requested_date is None:
         return
@@ -38,8 +39,8 @@ async def stage_sport_notification(
     ) if part)
     db.add(SportCoachNotification(
         organization_id=organization.id, coach_id=coach_id, booking_id=booking.id,
-        event=event, class_date=booking.requested_date, text=text,
-        path=f"/sport/{quote(organization.slug)}/admin?{query}",
+        event=event, class_date=booking.requested_date, text=text, client_only=client_only,
+        path=f"/sport/{quote(organization.slug)}/account" if client_only else f"/sport/{quote(organization.slug)}/admin?{query}",
     ))
 
 
@@ -51,18 +52,20 @@ async def dispatch_sport_notifications(ctx: dict) -> None:
         rows = (await db.execute(
             select(SportCoachNotification, User)
             .join(SportCoach, SportCoach.id == SportCoachNotification.coach_id)
-            .outerjoin(User, User.id == SportCoach.user_id)
+            .join(SportBooking, SportBooking.id == SportCoachNotification.booking_id)
+            .outerjoin(User, User.id == case((SportCoachNotification.client_only, SportBooking.client_id), else_=SportCoach.user_id))
             .where(SportCoachNotification.queued_at.is_(None))
             .order_by(SportCoachNotification.id).limit(100)
             .with_for_update(of=SportCoachNotification, skip_locked=True)
         )).all()
         for event, user in rows:
-            channel, address = resolve_channel(user, Audience.BUSINESS)
+            audience = Audience.CLIENT if event.client_only else Audience.BUSINESS
+            channel, address = resolve_channel(user, audience)
             if address is not None:
                 await enqueue_message(
                     ctx["redis"], channel, address,
                     f"{event.text}\n{settings.PUBLIC_BASE_URL.rstrip('/')}{event.path}",
-                    audience=Audience.BUSINESS, subject="Руми Спорт", _job_id=f"sport-coach-event:{event.id}",
+                    audience=audience, subject="Руми Спорт", _job_id=f"sport-coach-event:{event.id}",
                 )
             event.queued_at = datetime.now(timezone.utc)
         await db.commit()

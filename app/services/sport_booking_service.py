@@ -67,6 +67,7 @@ class SportBookingService:
         coach_id: int,
         target_date: date,
         duration_minutes: int = 60,
+        service_id: int | None = None,
     ) -> List[str]:
         """
         Вычисляет свободные слоты тренера на target_date.
@@ -83,13 +84,22 @@ class SportBookingService:
                 select(SportCoachSchedule).where(
                     SportCoachSchedule.coach_id == coach_id,
                     SportCoachSchedule.day_of_week == weekday,
+                    SportCoachSchedule.window_date.is_(None),
                     SportCoachSchedule.is_active.is_(True),
                 )
             )
         ).scalars().all()
 
-        if not schedules:
-            return []
+        dated = (await db.scalars(select(SportCoachSchedule).where(
+            SportCoachSchedule.coach_id == coach_id, SportCoachSchedule.window_date == target_date,
+            SportCoachSchedule.is_active.is_(True),
+        ))).all()
+        dated_slots = []
+        for entry in dated:
+            if service_id == entry.service_id and await SportBookingService.is_slot_available(
+                db, coach_id, datetime.combine(target_date, entry.start_time), duration_minutes, service_id=service_id,
+            ):
+                dated_slots.append(entry.start_time.strftime("%H:%M"))
 
         # Загружаем существующие активные брони на этот день у тренера
         day_start = datetime.combine(target_date, time.min)
@@ -107,7 +117,7 @@ class SportBookingService:
             )
         ).scalars().all()
 
-        slots: List[str] = []
+        slots: List[str] = list(dated_slots)
 
         for sched in schedules:
             current_dt = datetime.combine(target_date, sched.start_time)
@@ -129,7 +139,7 @@ class SportBookingService:
                             if max(current_dt, b.start_time) < min(slot_end, b.end_time):
                                 has_conflict = True
                                 break
-                    if not has_conflict:
+                    if not has_conflict and not any(current_dt.time() < row.end_time and slot_end.time() > row.start_time for row in dated):
                         slots.append(current_dt.strftime("%H:%M"))
 
                 # Шаг следующего слота = длительность + перерыв тренера
@@ -144,6 +154,7 @@ class SportBookingService:
         start_time: datetime,
         duration_minutes: int,
         exclude_booking_id: Optional[int] = None,
+        service_id: int | None = None,
     ) -> bool:
         """Проверяет, свободен ли конкретный слот у тренера."""
         target_date = start_time.date()
@@ -166,6 +177,7 @@ class SportBookingService:
                 select(SportCoachSchedule).where(
                     SportCoachSchedule.coach_id == coach_id,
                     SportCoachSchedule.day_of_week == weekday,
+                    SportCoachSchedule.window_date.is_(None),
                     SportCoachSchedule.is_active.is_(True),
                 )
             )
@@ -177,6 +189,20 @@ class SportBookingService:
                 within_schedule = True
                 break
 
+        reserved = (await db.scalars(select(SportCoachSchedule).where(
+            SportCoachSchedule.coach_id == coach_id, SportCoachSchedule.window_date == target_date,
+            SportCoachSchedule.is_active.is_(True), SportCoachSchedule.start_time < slot_end_time,
+            SportCoachSchedule.end_time > slot_time,
+        ))).all()
+        if reserved:
+            within_schedule = len(reserved) == 1 and reserved[0].service_id == service_id and reserved[0].start_time == slot_time
+            within_schedule = within_schedule and slot_end_time <= reserved[0].end_time
+            if within_schedule and reserved[0].venue_id is not None:
+                closed = await db.scalar(select(SportScheduleClosure.id).where(
+                    SportScheduleClosure.date == target_date, SportScheduleClosure.venue_id == reserved[0].venue_id,
+                    or_(SportScheduleClosure.coach_id == coach_id, SportScheduleClosure.coach_id.is_(None)),
+                ).limit(1))
+                within_schedule = closed is None
         if not within_schedule:
             return False
 

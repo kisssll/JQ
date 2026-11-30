@@ -2451,3 +2451,5 @@ main:has(> .public-page-heading), .membership-page, .timetable-page { padding-to
 .sparta-booking-modal .sport-booking-form input,
 .sparta-booking-modal .sport-booking-form select,
 .sparta-booking-modal .sport-booking-form button { font-family: "Manrope", Arial, sans-serif; }
+
+.membership-value > button { font: inherit; color: inherit; text-align: inherit; }

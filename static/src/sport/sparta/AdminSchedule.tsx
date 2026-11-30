@@ -22,6 +22,105 @@ type ScheduleProps = {
   onAttendance: (id: string, status: "came" | "no_show") => Promise<void>;
 };
 
+type DatedWindow = { id: number; day: string; start: string; end: string; service: string; gym: string | null };
+type DatedSetup = { windows: DatedWindow[]; services: { id: number; name: string }[] };
+
+function IndividualWindows({ slug, current, gyms }: { slug: string; current: string; gyms: Gym[] }) {
+  const [setup, setSetup] = useState<DatedSetup>();
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const path = "/manage/individual-windows";
+  useEffect(() => {
+    const controller = new AbortController();
+    sportRequest<DatedSetup>(slug, path, { signal: controller.signal }).then(setSetup).catch((error) => {
+      if (!controller.signal.aborted) setMessage(error.message);
+    });
+    return () => controller.abort();
+  }, [slug]);
+  async function change(request: () => Promise<unknown>) {
+    setBusy(true); setMessage("");
+    try {
+      await request();
+      setSetup(await sportRequest<DatedSetup>(slug, path));
+      setEditing(false);
+    } catch (reason) {
+      setMessage(reason instanceof Error ? reason.message : "Не удалось обновить окна");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <section className="admin-editor">
+    <h2>Индивидуальные окна</h2>
+    <button type="button" className="admin-secondary" disabled={!setup} onClick={() => setEditing(!editing)}>Добавить окно для индивидуальной тренировки</button>
+    {message && <p role="status">{message}</p>}
+    {editing && <form onSubmit={(event) => {
+      event.preventDefault();
+      const fields = new FormData(event.currentTarget);
+      void change(() => sportRequest(slug, path, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ day: fields.get("day"), start_time: fields.get("start"), end_time: fields.get("end"),
+          service_id: Number(fields.get("service")), venue_id: Number(fields.get("gym")) || null }),
+      }));
+    }}>
+      <fieldset disabled={busy} className="admin-editor-grid">
+        <label>Дата<input name="day" type="date" min={current} required /></label>
+        <label>Начало<input name="start" type="time" required /></label>
+        <label>Окончание<input name="end" type="time" required /></label>
+        <label>Услуга<select name="service" required><option value="">Выберите услугу</option>{setup?.services.map((service) =>
+          <option key={service.id} value={service.id}>{service.name}</option>)}</select></label>
+        <label>Зал<select name="gym"><option value="">Без зала</option>{gyms.map((gym) =>
+          <option key={gym.id} value={gym.id}>{gym.name}</option>)}</select></label>
+        <button className="btn btn-black" disabled={!setup?.services.length}>Сохранить окно</button>
+      </fieldset>
+      {setup?.services.length === 0 && <p>Попросите администратора добавить индивидуальную услугу.</p>}
+    </form>}
+    {setup?.windows.map((window) => <div className="admin-site-item" key={window.id}>
+      <span>{calendarDate(window.day).toLocaleDateString("ru-RU")} · {window.start}–{window.end} · {window.service}{window.gym ? ` · ${window.gym}` : ""}</span>
+      <button className="admin-secondary" disabled={busy} onClick={() => void change(() => sportRequest(slug, `${path}/${window.id}`, { method: "DELETE" }))}>Убрать окно</button>
+    </div>)}
+  </section>;
+}
+
+function IndividualBookingActions({ slug, booking, current }: { slug: string; booking: Booking; current: string }) {
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [changed, setChanged] = useState(false);
+  const [moving, setMoving] = useState(false);
+  async function update(path: string, options: RequestInit, success: string) {
+    setBusy(true); setMessage("");
+    try {
+      await sportRequest(slug, `/bookings/${booking.id}/${path}`, options);
+      setMessage(success);
+      setChanged(true);
+    } catch (reason) {
+      setMessage(reason instanceof Error ? reason.message : "Не удалось изменить запись");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <>
+    {!changed && <>
+      <button type="button" disabled={busy} onClick={() => setMoving(!moving)}>Перенести запись</button>
+      <button type="button" disabled={busy} onClick={() => {
+        if (window.confirm("Отменить запись? Клиент получит уведомление.")) {
+          void update("cancel", { method: "POST" }, "Запись отменена");
+        }
+      }}>Отменить запись</button>
+      {moving && <form onSubmit={(event) => {
+        event.preventDefault();
+        const fields = new FormData(event.currentTarget);
+        void update("reschedule", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ new_start_time: fields.get("starts") }) }, "Запись перенесена");
+      }}>
+        <label>Новое время<input name="starts" type="datetime-local" min={`${current}T00:00`} required /></label>
+        <button disabled={busy}>Сохранить перенос</button>
+      </form>}
+    </>}
+    {message && <small role="status">{message}</small>}
+  </>;
+}
+
 const ALL = "all";
 const DAYS = [1, 2, 3, 4, 5, 6, 0];
 const TRAINING_COLORS = [
@@ -138,6 +237,7 @@ export default function AdminSchedule({ slug, current, role, gyms, coaches, disc
       {role !== "trainer" && <button className="btn btn-black" disabled={saving} onClick={addTraining}>Новая тренировка</button>}
     </div>
     {!editing && error && <p className="sport-admin-alert" role="alert">{error}</p>}
+    {role === "trainer" && <IndividualWindows slug={slug} current={current} gyms={gyms} />}
     {selectedIndividual && <section className="admin-editor">
       <h2 className="adm-sub">Индивидуальная тренировка</h2>
       <p>{selectedIndividual.date} · {selectedIndividual.time} · {selectedIndividual.discipline}</p>
@@ -190,7 +290,14 @@ export default function AdminSchedule({ slug, current, role, gyms, coaches, disc
         const slots = shown.filter((item) => item.active && item.days.includes(DAYS[index])).sort((a, b) => a.time.localeCompare(b.time));
         return <section className={`week-day${day === date ? " admin-schedule-selected" : ""}`} key={day} aria-label={`${WEEKDAYS[index]}, ${dateLabel(day)}`}>
           <div className="week-day-head"><b>{WEEKDAYS[index]}</b><strong>{dateLabel(day)}</strong>{day === current && <span>Сегодня</span>}</div>
-          {slots.length === 0 && <p className="week-empty">Нет занятий</p>}
+          {bookings.filter((booking) => booking.kind === "individual" && booking.date === day && (gym === ALL || booking.gym === gym)).map((booking) =>
+            <article className="week-class" key={booking.id}>
+              <b>{booking.time} · Индивидуальная</b><strong>{booking.discipline}</strong><span>{booking.name} · {booking.gym}</span>
+              <small>{booking.status === "new" ? "Ожидает подтверждения" : booking.status === "cancelled" ? "Отменена" : booking.status === "came" ? "Пришёл" : booking.status === "no_show" ? "Не пришёл" : "Подтверждена"}</small>
+              {role === "trainer" && day >= current && (booking.status === "new" || booking.status === "confirmed") &&
+                <IndividualBookingActions slug={slug} booking={booking} current={current} />}
+            </article>)}
+          {slots.length === 0 && !bookings.some((booking) => booking.kind === "individual" && booking.date === day) && <p className="week-empty">Нет занятий</p>}
           {slots.map((item) => {
             const key = `${day}:${item.id}`;
             const cancelled = exceptions[key] === false || closures.some((closed) => closed.date === day && (closed.coach_id === null || closed.coach_id === item.coachId || coaches.find((coach) => coach.id === closed.coach_id)?.name === item.coach) && closed.venue_id === null);

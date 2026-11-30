@@ -105,8 +105,20 @@ export default function AdminClients({ slug, current }: { slug: string; current:
   const openClient = (id: number, name: string) => { setClient({ id, name }); setOffset(0); };
   const selectDay = (date: string) => { setDay(date); setClient(null); setOffset(0); };
 
+  const [activePage, setActivePage] = useState(1);
+  const active = useSportPage<{ members: { id: number; name: string; representative: string | null; phone: string }[]; has_more: boolean }>(
+    slug, `/manage/active-members?page=${activePage}`,
+  );
   return <section aria-labelledby="admin-clients-title">
     <h1 id="admin-clients-title" className="adm-h">Клиенты</h1>
+    <details className="admin-editor">
+      <summary>Клиенты с действующим абонементом</summary>
+      {active.error && <p role="alert">{active.error}</p>}
+      {active.data?.members.map((member) => <p key={member.id}>{member.name} · {member.phone}{member.representative && member.representative !== member.name ? ` · ${member.representative}` : ""}</p>)}
+      {active.data?.members.length === 0 && <p>Действующих абонементов пока нет.</p>}
+      <button className="admin-secondary" disabled={activePage === 1} onClick={() => setActivePage(activePage - 1)}>Назад</button>
+      <button className="admin-secondary" disabled={!active.data?.has_more} onClick={() => setActivePage(activePage + 1)}>Далее</button>
+    </details>
     <div className="admin-clients-layout">
       <div className="admin-calendar-pane">
         <Calendar current={current} month={month} day={day} counts={calendar.data?.counts ?? {}}

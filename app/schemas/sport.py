@@ -164,6 +164,25 @@ def _site_title(value: str) -> str:
     return value.strip()
 
 
+class SportProrationBand(BaseModel):
+    start: int = Field(ge=1, le=31)
+    end: int = Field(ge=1, le=31)
+    numerator: int = Field(ge=0, le=10000)
+    denominator: int = Field(ge=1, le=10000)
+
+
+class SportMembershipCheckout(BaseModel):
+    participant_id: int = Field(ge=1)
+    plan_code: str = Field(min_length=1, max_length=64)
+    expected: dict[str, str | None]
+
+
+class SportParticipantInput(BaseModel):
+    kind: Literal["self", "child"] = "child"
+    name: str = Field(min_length=2, max_length=100)
+    age: int | None = Field(default=None, ge=5, le=17)
+
+
 class SportPaymentSettings(BaseModel):
     method: Literal["club", "qr", "link"] = "club"
     qr_url: Optional[str] = Field(default=None, max_length=500)
@@ -171,10 +190,22 @@ class SportPaymentSettings(BaseModel):
     due_day: Optional[int] = Field(default=None, ge=1, le=28)
     timezone: str = Field(default="Asia/Tomsk", max_length=64)
 
+    proration_method: Literal["daily", "weekly"] | None = None
+    proration_start_day: int = Field(default=11, ge=2, le=31)
+    proration_bands: list[SportProrationBand] = Field(default_factory=list, max_length=30)
+
     _validate_qr = field_validator("qr_url")(_image_url)
 
     @model_validator(mode="after")
     def validate_settings(self):
+        if self.proration_method == "weekly":
+            expected = self.proration_start_day
+            for band in sorted(self.proration_bands, key=lambda item: item.start):
+                if band.start != expected or band.end < band.start or band.numerator > band.denominator:
+                    raise ValueError("Диапазоны должны идти подряд, а доли должны быть от 0 до 1")
+                expected = band.end + 1
+            if expected != 32:
+                raise ValueError("Диапазоны должны покрывать все дни перерасчёта до 31-го включительно")
         if self.method == "qr" and not self.qr_url:
             raise ValueError("Добавьте QR клуба")
         if self.method == "link" and not self.payment_url:
@@ -248,6 +279,14 @@ class SportCoachScheduleItem(BaseModel):
         return self
 
 
+class SportDatedCoachWindow(BaseModel):
+    day: date
+    start_time: time
+    end_time: time
+    service_id: int = Field(ge=1)
+    venue_id: int | None = Field(default=None, ge=1)
+
+
 class SportCoachScheduleUpdate(BaseModel):
     schedules: list[SportCoachScheduleItem] = Field(max_length=84)
 
@@ -261,6 +300,7 @@ class SportServiceCreate(BaseModel):
 
 
 class SportCoachBookingCreate(BaseModel):
+    participant_id: int | None = Field(default=None, ge=1)
     request_key: UUID | None = None
     plan_code: Optional[str] = Field(default=None, min_length=1, max_length=64)
     statement_consent: bool = False

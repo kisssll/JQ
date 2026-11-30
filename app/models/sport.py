@@ -10,6 +10,7 @@ from sqlalchemy import (
     Index,
     Integer,
     JSON,
+    Numeric,
     String,
     Text,
     Time,
@@ -329,7 +330,8 @@ class SportPayment(Base):
     )
     member_name: Mapped[str] = mapped_column(String(160), nullable=False)
     plan_name: Mapped[str] = mapped_column(String(120), nullable=False)
-    amount: Mapped[int] = mapped_column(Integer, nullable=False)
+    amount: Mapped[float] = mapped_column(Numeric(14, 2, asdecimal=False), nullable=False)
+    review_requested_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     payment_date: Mapped[date] = mapped_column(Date, nullable=False)
     membership_id: Mapped[Optional[int]] = mapped_column(ForeignKey("sport_client_memberships.id", ondelete="RESTRICT"), unique=True)
     due_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
@@ -406,6 +408,9 @@ class SportCoachSchedule(Base):
     coach_id: Mapped[int] = mapped_column(
         ForeignKey("sport_coaches.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    window_date: Mapped[Optional[date]] = mapped_column(Date)
+    service_id: Mapped[Optional[int]] = mapped_column(ForeignKey("sport_services.id", ondelete="CASCADE"))
+    venue_id: Mapped[Optional[int]] = mapped_column(ForeignKey("sport_venues.id", ondelete="SET NULL"))
     day_of_week: Mapped[int] = mapped_column(Integer, nullable=False)  # 0=Mon, 6=Sun
     start_time: Mapped[time] = mapped_column(Time, nullable=False)
     end_time: Mapped[time] = mapped_column(Time, nullable=False)
@@ -493,6 +498,7 @@ class SportCoachNotification(Base):
     organization_id: Mapped[int] = mapped_column(ForeignKey("sport_organizations.id", ondelete="CASCADE"), index=True)
     coach_id: Mapped[int] = mapped_column(ForeignKey("sport_coaches.id", ondelete="CASCADE"), index=True)
     booking_id: Mapped[int] = mapped_column(ForeignKey("sport_bookings.id", ondelete="CASCADE"))
+    client_only: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     event: Mapped[str] = mapped_column(String(24))
     class_date: Mapped[date] = mapped_column(Date)
     text: Mapped[str] = mapped_column(Text)
