@@ -39,6 +39,7 @@ type Payment = {
   name: string;
   plan: string;
   amount: number;
+  parts?: PaymentPart[];
   date: string;
   month?: string;
   paidAt?: string;
@@ -51,6 +52,15 @@ type Payment = {
   representative?: string | null;
   startsOn?: string | null;
   method: string;
+};
+type PaymentPart = {
+  month: string; amount: string; startsOn: string; endsOn: string;
+  kind: "full" | "daily" | "weekly"; cutoff?: number;
+  days?: number; monthDays?: number; numerator?: number; denominator?: number;
+  bandStart?: string; bandEnd?: string;
+};
+type MembershipQuote = {
+  amount: string; startsOn: string; endsOn: string; dueDate: string | null; parts: PaymentPart[];
 };
 type Participant = { id: number; name: string; kind: "self" | "child"; age?: number | null };
 type ClientMembership = {
@@ -1202,6 +1212,24 @@ function SpartaDocuments({ documents }: { documents: ClubDocument[] }) {
   </main>;
 }
 
+function paymentPartLabel(part: PaymentPart) {
+  const start = new Date(`${part.kind === "full" ? `${part.month}-01` : part.startsOn}T12:00:00`);
+  const end = new Date(`${part.endsOn}T12:00:00`);
+  const dates = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long" }).formatRange(start, end);
+  const days = part.kind === "daily" ? ` · ${part.days} из ${part.monthDays} дней` : "";
+  const fraction = part.kind === "weekly" ? ` · доля ${part.numerator}/${part.denominator}` : "";
+  return `${dates} · ${part.kind === "full" ? "полный месяц" : "За остаток месяца"}${days}${fraction}`;
+}
+
+function priceExplanation(part: PaymentPart, combined: boolean) {
+  if (part.kind === "full") return "Тариф оплачивается за календарный месяц по полной цене.";
+  const periods = combined ? "оставшиеся дни текущего месяца и следующий месяц целиком" : "оставшиеся дни текущего месяца";
+  const rule = part.kind === "daily"
+    ? `${new Date(`${part.startsOn}T12:00:00`).toLocaleDateString("ru-RU", { month: "long" }).replace(/^./, (letter) => letter.toUpperCase())}: осталось ${part.days} из ${part.monthDays} дней.`
+    : `Применена доля ${part.numerator}/${part.denominator} для покупок с ${fmtDueDate(part.bandStart!)} по ${fmtDueDate(part.bandEnd!)}.`;
+  return `После ${part.cutoff}-го числа оплачиваются ${periods}. ${rule}`;
+}
+
 function Account({ account, plans, refresh, book, loginRequired, error, exceptions }: {
   account?: ClientAccount; plans: Plan[]; refresh: () => Promise<void>; book: Book; loginRequired: boolean; error: string; exceptions: Record<string, boolean>;
 }) {
@@ -1213,14 +1241,21 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
   const [busy, setBusy] = useState(false);
   const [activePayment, setActivePayment] = useState<string>();
   const selectedPlan = plans.find((plan) => plan.id === requestedTariff && plan.monthly && planKind(plan) === "group");
-  const [quote, setQuote] = useState<{ amount: string; startsOn: string; endsOn: string; dueDate: string | null }>();
+  const participant = account?.participants?.find((item) => item.id === selected) ?? account?.participants?.[0];
+  const quoteKey = `${selectedPlan?.id ?? ""}:${participant?.id ?? ""}`;
+  const [preview, setPreview] = useState<{ key: string; quote: MembershipQuote }>();
+  const [quoteError, setQuoteError] = useState<{ key: string; message: string }>();
+  const quote = preview?.key === quoteKey ? preview.quote : undefined;
   useEffect(() => {
     if (!selectedPlan) return;
     const controller = new AbortController();
-    sportRequest<NonNullable<typeof quote>>(GYM_SLUG, `/membership-quote/${encodeURIComponent(selectedPlan.id)}`, { signal: controller.signal })
-      .then(setQuote).catch((reason) => { if (!controller.signal.aborted) setMessage(reason.message); });
+    const query = participant ? `?participant_id=${participant.id}` : "";
+    setQuoteError(undefined);
+    sportRequest<MembershipQuote>(GYM_SLUG, `/membership-quote/${encodeURIComponent(selectedPlan.id)}${query}`, { signal: controller.signal })
+      .then((result) => { if (!controller.signal.aborted) setPreview({ key: quoteKey, quote: result }); })
+      .catch((reason) => { if (!controller.signal.aborted) setQuoteError({ key: quoteKey, message: reason.message }); });
     return () => controller.abort();
-  }, [selectedPlan?.id]);
+  }, [quoteKey]);
   async function perform(action: () => Promise<void>) {
     setBusy(true); setMessage("");
     try { await action(); } catch (reason) {
@@ -1228,13 +1263,13 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
     } finally { setBusy(false); }
   }
 
-  const participant = account?.participants?.find((item) => item.id === selected) ?? account?.participants?.[0];
   const bookings = account?.bookings.filter((item) => participant ? item.participantId === participant.id : true) ?? [];
   const upcoming = bookings.filter((item) => item.date >= today() && item.status !== "cancelled")
     .sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time));
   const pending = bookings.filter((item) => !item.date && item.status !== "cancelled");
   const history = bookings.filter((item) => item.status === "cancelled" || (item.date && item.date < today()));
   const memberships = account?.memberships?.filter((item) => item.participantId === participant?.id) ?? [];
+  const showingTransfer = !!activePayment && memberships.some((item) => item.payment?.id === activePayment);
   const settings = account?.paymentSettings;
   const groupSlots = memberships.flatMap((membership) => !membership.group || membership.payment?.status !== "paid" ? [] :
     upcomingSlots([membership.group]).filter((slot) => slot.date >= membership.startsOn
@@ -1305,9 +1340,16 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
           {section === "payment" && <div className="account-records">
             <h2>Абонементы и оплата</h2>
             {!selectedPlan && <a className="btn btn-black" href={`${APP_BASE_PATH}/prices`}>Выбрать тариф</a>}
-            {selectedPlan && quote && <div>
-              <b>{selectedPlan.name} · {rub(Number(quote.amount))}</b>
+            {selectedPlan && quoteError?.key === quoteKey && <p role="status">{quoteError.message}</p>}
+            {selectedPlan && quote && !showingTransfer && <div>
+              <b>{selectedPlan.name}</b>
               <span>{participant ? `За кого: ${participant.name}` : "Добавьте участника в профиле"}</span>
+              {quote.parts.map((part) => <span key={part.month}>{paymentPartLabel(part)} · {rub(Number(part.amount))}</span>)}
+              <b>Итого к переводу · {rub(Number(quote.amount))}</b>
+              {quote.parts.length > 0 && <p>
+                <strong>Как рассчитана цена</strong><br />
+                {priceExplanation(quote.parts[0], quote.parts.length > 1)}
+              </p>}
               <span>Действует с {fmtDate(quote.startsOn)} по {fmtDate(quote.endsOn)} включительно</span>
               {quote.dueDate && <small>Оплатить до {fmtDueDate(quote.dueDate)} включительно</small>}
               {!participant && <button className="btn btn-black" onClick={() => setSection("profile")}>Открыть профиль</button>}
@@ -1318,7 +1360,7 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
                 });
                 const result = await response.json();
                 if (response.status === 409 && result.detail?.quote) {
-                  setQuote(result.detail.quote);
+                  setPreview({ key: quoteKey, quote: result.detail.quote });
                   setMessage("Сумма или период изменились. Проверьте новые условия и подтвердите ещё раз.");
                   return;
                 }
@@ -1335,13 +1377,13 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
                 <span>{participant?.name}</span>
                 <span>Действует до {membership.endsOn ? `${fmtDate(membership.endsOn)} включительно` : "Не указана"}</span>
                 {payment && <>
-                  <span>{rub(payment.amount)} · {payment.status === "paid" ? "Оплачено" : payment.reviewRequestedAt ? "Ожидает проверки" : "Ожидает оплаты"}</span>
+                  <span>{payment.status === "paid" ? `${rub(payment.amount)} · Оплачено` : payment.reviewRequestedAt ? "Ожидает проверки" : "Ожидает оплаты"}</span>
                   {payment.dueDate && <small>Оплатить до {fmtDueDate(payment.dueDate)} включительно</small>}
                   {payment.paidAt && <small>Дата оплаты: {fmtDate(payment.paidAt)}</small>}
                   {payment.status !== "paid" && <details open={activePayment === payment.id || undefined}>
                     <summary>Оплатить абонемент</summary>
                     <p>{participant?.name} · {membership.plan}</p>
-                    <h3>{rub(payment.amount)}</h3>
+                    <h3>Итого к переводу · {rub(payment.amount)}</h3>
                     <button className="btn btn-black" onClick={() => void perform(async () => {
                       await navigator.clipboard.writeText(payment.amount.toFixed(2).replace(".", ",")); setMessage("Сумма скопирована.");
                     })}>Скопировать сумму</button>
@@ -2261,6 +2303,7 @@ function Admin({
                     <span>{new Date(`${p.month ?? p.date.slice(0, 7)}-01`).toLocaleDateString("ru-RU", { month: "long", year: "numeric" })}<small>{p.plan}</small></span>
                     <span>
                       <b>{rub(p.amount)}</b>
+                      {p.parts?.map((part) => <small key={part.month}>{paymentPartLabel(part)} · {rub(Number(part.amount))}</small>)}
                     </span>
                     <span>
                       <i className={p.status === "paid" ? "st st-came" : "st st-new"}>

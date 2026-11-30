@@ -175,7 +175,7 @@ class SportProrationBand(BaseModel):
 class SportMembershipCheckout(BaseModel):
     participant_id: int = Field(ge=1)
     plan_code: str = Field(min_length=1, max_length=64)
-    expected: dict[str, str | None]
+    expected: dict
 
 
 class SportParticipantInput(BaseModel):
@@ -192,6 +192,7 @@ class SportPaymentSettings(BaseModel):
     timezone: str = Field(default_factory=lambda: settings.DEFAULT_TIMEZONE, max_length=64)
 
     proration_method: Literal["daily", "weekly"] | None = None
+    include_next_month: bool = False
     proration_start_day: int = Field(default=11, ge=2, le=31)
     proration_bands: list[SportProrationBand] = Field(default_factory=list, max_length=30)
 
@@ -199,6 +200,8 @@ class SportPaymentSettings(BaseModel):
 
     @model_validator(mode="after")
     def validate_settings(self):
+        if self.include_next_month and self.proration_method is None:
+            raise ValueError("Для объединённой оплаты выберите способ перерасчёта")
         if self.proration_method == "weekly":
             expected = self.proration_start_day
             for band in sorted(self.proration_bands, key=lambda item: item.start):

@@ -1239,6 +1239,111 @@ async def test_customer_checkout_freezes_payment_and_review_is_idempotent(client
     assert [item["id"] for item in active.json()["members"]] == [participant_id]
 
 
+async def test_sparta_combined_payment_is_one_receipt_with_monthly_allocations(client, db_session, monkeypatch):
+    from datetime import date, timezone
+    from app.api.v1.endpoints import sport
+    from app.models.sport import SportClientMembership, SportPayment
+
+    class DecemberClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2029, 12, 15, 12, tzinfo=timezone.utc).astimezone(tz)
+
+    monkeypatch.setattr(sport, "datetime", DecemberClock)
+    base, club_id = await _sport_owner_panel(client, db_session, slug="sparta")
+    async with db_session() as db:
+        plan = SportMembershipPlan(organization_id=club_id, code="year-end", name="Абонемент", price=3000, monthly=True)
+        db.add(plan)
+        await db.commit()
+        plan_id = plan.id
+
+    async def participant(name):
+        response = await client.post(f"{base}/account/participants", json={"kind": "child", "name": name, "age": 10})
+        assert response.status_code == 200, response.text
+        return response.json()["id"]
+
+    async def quote(person_id):
+        return await client.get(f"{base}/membership-quote/year-end", params={"participant_id": person_id})
+
+    first = await participant("Анна")
+    preview = (await quote(first)).json()
+    assert preview["amount"] == "4645.16"
+    assert preview["endsOn"] == "2030-01-31"
+    december, january = preview["parts"]
+    assert (december["amount"], december["days"], december["monthDays"]) == ("1645.16", 17, 31)
+    assert (january["amount"], january["kind"], january["startsOn"]) == ("3000.00", "full", "2030-01-01")
+    body = {"participant_id": first, "plan_code": "year-end", "expected": preview}
+    created = await client.post(f"{base}/account/memberships", json=body)
+    assert created.status_code == 200, created.text
+    payment = created.json()["payment"]
+    assert payment["amount"] == 4645.16 and payment["parts"] == preview["parts"]
+    reviewed = await client.post(f"{base}/account/payments/{payment['id']}/review")
+    assert reviewed.status_code == 200
+    queue = (await client.get(f"{base}/manage/payment-journal", params={"status": "review"})).json()
+    assert queue["total"] == 1 and queue["payments"][0]["parts"] == preview["parts"]
+    confirmed = await client.post(f"{base}/payments/{payment['id']}/status",
+                                  data={"status": "paid", "method": "QR", "paid_on": "2029-12-14"})
+    assert confirmed.status_code == 200, confirmed.text
+    assert (await quote(first)).status_code == 409
+    for start, end, received, membership in (
+        ("2029-12-01", "2029-12-31", 4645.16, 1645.16), ("2030-01-01", "2030-01-31", 0, 3000),
+    ):
+        params = {"start": start, "end": end}
+        report = (await client.get(f"{base}/manage/reports/payments", params=params)).json()
+        assert report["summary"]["received"] == received
+        assert report["summary"]["paidForMonth"] == membership
+        assert len(report["payments"]) == bool(received)
+        memberships = (await client.get(f"{base}/manage/reports/memberships", params=params)).json()
+        assert memberships["paidByMonth"] == [{"month": start[:7], "amount": membership}]
+    export = await client.get(f"{base}/manage/reports/payments", params={
+        "start": "2029-12-14", "end": "2029-12-14", "format": "csv",
+    })
+    assert len(export.text.splitlines()) == 2 and "4645.16" in export.text
+
+    for paid_month, expected_month, expected_amount in (
+        ("2029-12", "2030-01", "3000.00"), ("2030-01", "2029-12", "1645.16"),
+    ):
+        child = await participant(f"Участник {paid_month}")
+        first_day = date.fromisoformat(f"{paid_month}-01")
+        async with db_session() as db:
+            existing = SportClientMembership(participant_id=child, plan_id=plan_id, plan_name="Абонемент",
+                                            starts_on=first_day, ends_on=first_day.replace(day=31))
+            db.add(existing)
+            await db.flush()
+            db.add(SportPayment(organization_id=club_id, membership_id=existing.id, plan_id=plan_id,
+                                member_name="Участник", plan_name="Абонемент", amount=3000, status="paid",
+                                payment_date=first_day, month=paid_month, valid_until=existing.ends_on))
+            await db.commit()
+        remainder = (await quote(child)).json()
+        assert remainder["amount"] == expected_amount
+        assert [part["month"] for part in remainder["parts"]] == [expected_month]
+        created = await client.post(f"{base}/account/memberships", json={**body, "participant_id": child, "expected": remainder})
+        assert created.status_code == 200, created.text
+        assert created.json()["payment"]["parts"] == remainder["parts"]
+
+
+def test_sport_checkout_bundle_uses_weekly_bands_and_club_opt_in():
+    from datetime import date
+    from app.services.sport_membership_pricing import membership_checkout_parts
+
+    config = {"due_day": 5, "proration_start_day": 11, "proration_method": "weekly", "proration_bands": [
+        {"start": 11, "end": 17, "numerator": 2, "denominator": 3},
+        {"start": 18, "end": 31, "numerator": 1, "denominator": 3},
+    ]}
+    for day in (1, 5, 10):
+        early = membership_checkout_parts(3000, date(2030, 2, day), {**config, "include_next_month": True})
+        assert list(early) == ["2030-02"]
+        assert early["2030-02"]["amount"] == "3000.00"
+        assert early["2030-02"]["dueDate"] == ("2030-02-05" if day <= 5 else None)
+    day = date(2030, 2, 18)
+    assert list(membership_checkout_parts(3000, day, config)) == ["2030-02"]
+    enabled = membership_checkout_parts(3000, day, {**config, "include_next_month": True})
+    february, march = enabled.values()
+    assert (february["amount"], february["numerator"], february["denominator"]) == ("1000.00", 1, 3)
+    assert (february["bandStart"], february["bandEnd"]) == ("2030-02-18", "2030-02-28")
+    assert (march["amount"], march["endsOn"]) == ("3000.00", "2030-03-31")
+
+
 async def test_coach_dated_window_is_scoped_to_service_and_becomes_unavailable(client, db_session):
     from app.models.sport import SportService
 

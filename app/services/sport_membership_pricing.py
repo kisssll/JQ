@@ -1,6 +1,6 @@
 from calendar import monthrange
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
 
@@ -26,12 +26,36 @@ def membership_quote(price: int, month: date, today: date, settings: dict) -> Me
     if current and due and due < starts:
         due = None
     amount = Decimal(price)
-    start = settings.get("proration_start_day")
+    start = settings.get("proration_start_day") or 11
     method = settings.get("proration_method")
-    if current and start and today.day >= start:
+    if current and today.day >= start:
         if method == "daily":
             amount *= Decimal(days - today.day + 1) / days
         elif method == "weekly":
             band = next(row for row in settings["proration_bands"] if row["start"] <= today.day <= row["end"])
             amount *= Decimal(band["numerator"]) / band["denominator"]
     return MembershipQuote(amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP), starts, ends, due)
+
+
+def membership_checkout_parts(price: int, today: date, settings: dict) -> dict:
+    month = today.replace(day=1)
+    current = membership_quote(price, month, today, settings)
+    start = settings.get("proration_start_day") or 11
+    method = settings.get("proration_method")
+    prorated = method in ("daily", "weekly") and today.day >= start
+    part = {**current.payload(), "kind": method if prorated else "full", "cutoff": start - 1}
+    if prorated and method == "daily":
+        part.update(days=(current.ends_on - today).days + 1, monthDays=current.ends_on.day)
+    elif prorated and method == "weekly":
+        band = next(row for row in settings["proration_bands"] if row["start"] <= today.day <= row["end"])
+        part.update(
+            numerator=band["numerator"], denominator=band["denominator"],
+            bandStart=month.replace(day=band["start"]).isoformat(),
+            bandEnd=month.replace(day=min(band["end"], current.ends_on.day)).isoformat(),
+        )
+    parts = {month.strftime("%Y-%m"): part}
+    if prorated and settings.get("include_next_month"):
+        next_month = current.ends_on + timedelta(days=1)
+        full = membership_quote(price, next_month, today, settings)
+        parts[next_month.strftime("%Y-%m")] = {**full.payload(), "kind": "full"}
+    return parts

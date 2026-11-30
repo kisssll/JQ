@@ -113,6 +113,7 @@ type PaymentSettings = {
   method: "club" | "qr" | "link"; qr_url?: string | null; payment_url?: string | null;
   due_day?: number | null; timezone: string;
   proration_method?: "daily" | "weekly" | null; proration_start_day?: number;
+  include_next_month?: boolean;
   proration_bands?: { start: number; end: number; numerator: number; denominator: number }[];
 };
 
@@ -158,6 +159,7 @@ export function ClubPaymentSettings({ slug }: { slug: string }) {
             due_day: fields.get("due_day") === "" ? null : Number(fields.get("due_day")),
             timezone: String(fields.get("timezone") ?? "").trim(),
             proration_method: fields.get("proration_method") || null,
+            include_next_month: fields.has("include_next_month"),
             proration_start_day: Number(fields.get("proration_start_day") ?? settings.proration_start_day ?? 11),
             proration_bands: fields.get("proration_method") === "weekly" ? bands(fields.get("proration_bands")) : [],
           }),
@@ -181,9 +183,10 @@ export function ClubPaymentSettings({ slug }: { slug: string }) {
           {method === "qr" && <SitePhotoField name="qr_url" label="QR для всего клуба" url={settings.qr_url} />}
           <label>Последний день оплаты месячных абонементов<input type="number" min={1} max={28} name="due_day" defaultValue={settings.due_day ?? ""} placeholder="Срок выключен" /></label>
           <label>Перерасчёт<select name="proration_method" value={proration ?? ""} onChange={(event) => setProration((event.target.value || null) as PaymentSettings["proration_method"])}>
-            <option value="">Выключен</option><option value="daily">По дням</option><option value="weekly">По неделям</option>
+            {slug !== "sparta" && <option value="">Выключен</option>}<option value="daily">По дням</option><option value="weekly">По неделям</option>
           </select></label>
-          {proration && <label>Первый день перерасчёта<input name="proration_start_day" type="number" min={2} max={31} required defaultValue={settings.proration_start_day ?? 11} /></label>}
+          {proration && <label>Первый день перерасчёта<input name="proration_start_day" type="number" min={2} max={31} required readOnly={slug === "sparta"} defaultValue={settings.proration_start_day ?? 11} /></label>}
+          {proration && slug !== "sparta" && <label><input name="include_next_month" type="checkbox" defaultChecked={settings.include_next_month} /> Включать следующий месяц в оплату после начала перерасчёта</label>}
           {proration === "weekly" && <label>Диапазоны и доли<textarea name="proration_bands" placeholder="11-17=2/3" defaultValue={settings.proration_bands?.map((band) => `${band.start}-${band.end}=${band.numerator}/${band.denominator}`).join("\n")} /></label>}
           <label>Месяц для примера<input type="month" name="preview_month" defaultValue={new Date().toISOString().slice(0, 7)} /></label>
           <label>Цена для примера, ₽<input type="number" min={0} value={previewPrice} onChange={(event) => setPreviewPrice(Number(event.target.value))}/></label>
@@ -193,6 +196,7 @@ export function ClubPaymentSettings({ slug }: { slug: string }) {
               setStatus("");
               const start = Number(fields.get("proration_start_day"));
               const method = fields.get("proration_method");
+              const includeNextMonth = slug === "sparta" || fields.has("include_next_month");
               const rows = method === "weekly" ? bands(fields.get("proration_bands")) : [];
               const [year, month] = String(fields.get("preview_month")).split("-").map(Number);
               const lastDay = new Date(year, month, 0).getDate();
@@ -201,7 +205,11 @@ export function ClubPaymentSettings({ slug }: { slug: string }) {
                 const day = index + 1;
                 const row = rows.find((item) => item.start <= day && day <= item.end);
                 const ratio = day < start || !method ? 1 : method === "daily" ? (lastDay - day + 1) / lastDay : row?.denominator ? row.numerator / row.denominator : NaN;
-                return `${day}-е число · ${Number.isFinite(ratio) ? (previewPrice * ratio).toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " ₽" : "Укажите долю"}`;
+                const format = (value: number) => `${value.toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ₽`;
+                if (!Number.isFinite(ratio)) return `${day}-е число · Укажите долю`;
+                const current = previewPrice * ratio;
+                if (!includeNextMonth || !method || day < start) return `${day}-е число · ${format(current)}`;
+                return `${day}-е число · ${format(current)} + ${format(previewPrice)} = ${format(current + previewPrice)}`;
               }));
             } catch (reason) { setStatus(reason instanceof Error ? reason.message : "Проверьте диапазоны"); }
           }}>Показать расчёт по датам</button>

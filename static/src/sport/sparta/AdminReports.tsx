@@ -20,6 +20,7 @@ type TrialReport = { signed: number; visited: number; converted: number; start: 
 type MembershipStatus = "active" | "soon" | "expired" | "renewed";
 type MembershipReport = {
   total: number; summary: Record<MembershipStatus, number>;
+  paidByMonth: { month: string; amount: number }[];
   memberships: { id: number; name: string; plan: string; startsOn: string; endsOn: string | null; paymentStatus: string; gym: string | null }[];
 };
 type Report = PaymentReport | AttendanceReport | TrialReport | MembershipReport;
@@ -28,7 +29,7 @@ const membershipLabels: Record<MembershipStatus, string> = {
   active: "Действующие", soon: "Заканчиваются за 7 дней", expired: "Истекли в периоде", renewed: "Продлены в периоде",
 };
 
-const money = (value: number) => `${value.toLocaleString("ru-RU")} ₽`;
+const money = (value: number) => `${value.toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ₽`;
 
 export default function AdminReports({ slug, gyms, coaches, disciplines, current, finances, attendance, initialKind }: {
   slug: string; gyms: Gym[]; coaches: Coach[]; disciplines: Discipline[]; current: string;
@@ -129,6 +130,12 @@ export default function AdminReports({ slug, gyms, coaches, disciplines, current
       </dl>
     </>}
     {data && "memberships" in data && <>
+      {!!data.paidByMonth.length && <dl>
+        {data.paidByMonth.map(({ month, amount }) => <div key={month}>
+          <dt>Оплачено за {new Date(`${month}-01T12:00:00`).toLocaleDateString("ru-RU", { month: "long", year: "numeric" })}</dt>
+          <dd>{money(amount)}</dd>
+        </div>)}
+      </dl>}
       <p>Действие абонементов проверяется на последний день периода.</p>
       <div className="seg">{(Object.entries(membershipLabels) as [MembershipStatus, string][]).map(([status, label]) =>
         <button type="button" key={status} aria-pressed={membershipStatus === status} onClick={() => {
