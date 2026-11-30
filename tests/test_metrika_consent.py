@@ -134,17 +134,10 @@ def test_policy_matches_the_storage_keys_we_actually_use():
     assert "cookieConsent" in JS and "cookieNoticeAccepted" in JS
 
 
-async def test_cookies_page_has_its_own_edition_date(client):
-    """У Политики cookie своя дата: общую LEGAL_VERSION не двигаем, она уходит
-    в журнал согласий, а текст Согласия не менялся."""
-    from app.web.pages.legal import LEGAL_VERSION, LEGAL_VERSION_HUMAN
+async def test_cookies_page_has_the_address_update_edition_date(client):
     r = await client.get("/cookies")
     assert r.status_code == 200
-    assert "Редакция от 5 сентября 2026" in r.text
-    assert LEGAL_VERSION == "2026-08-18"
-
-    other = await client.get("/privacy")
-    assert f"Редакция от {LEGAL_VERSION_HUMAN}" in other.text
+    assert "Редакция от 1 декабря 2026" in r.text
 
 
 async def test_consent_can_be_withdrawn_from_the_policy_page(client):

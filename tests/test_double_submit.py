@@ -78,12 +78,14 @@ async def test_forgot_password_without_phone_keeps_default(client):
 async def test_register_web_is_rate_limited(client):
     """У формы регистрации не было лимита вовсе — дубль обрабатывался дважды
     в полную силу. Порог 10/минуту по IP."""
+    from app.web.pages.legal import LEGAL_VERSION
+
     form = {
         "phone": "+79990001122",
         "password": "Testpass1",
         "full_name": "Тест",
         "pd_consent": "1",
-        "consent_version": "2026-08-18",
+        "consent_version": LEGAL_VERSION,
     }
     last = None
     for _ in range(11):

@@ -32,10 +32,10 @@ _ORGANIZATION = {
     "vatID": "1267000004370",       # ОГРН
     "address": {
         "@type": "PostalAddress",
-        "streetAddress": "ул. Шевченко, д. 21, кв. 20",
+        "streetAddress": "ул. Никитина, д. 25, кв. 56",
         "addressLocality": "Томск",
         "addressRegion": "Томская область",
-        "postalCode": "634021",
+        "postalCode": "634029",
         "addressCountry": "RU",
     },
     "areaServed": {"@type": "Country", "name": "Россия"},

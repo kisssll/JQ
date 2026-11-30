@@ -20,8 +20,8 @@ _LEGAL_DIR = pathlib.Path(__file__).resolve().parent.parent / "legal"
 # Редакция документов. Дата показывается на странице и уходит вместе с
 # согласием в журнал (app/models/models.py::UserConsent), чтобы потом можно было
 # сказать, с какой именно редакцией согласился человек.
-LEGAL_VERSION = "2026-08-18"
-LEGAL_VERSION_HUMAN = "18 августа 2026"
+LEGAL_VERSION = "2026-12-01"
+LEGAL_VERSION_HUMAN = "1 декабря 2026"
 
 DOCUMENTS = {
     "terms": {
@@ -59,11 +59,6 @@ DOCUMENTS = {
         "file": "cookies.html",
         "title": "Политика использования файлов cookie на сайте rrumi.ru",
         "description": "Какие файлы cookie ставит сайт, зачем они нужны и как ими управлять.",
-        # Своя дата: 05.09.2026 подключена Яндекс.Метрика, и разделы 2-4
-        # переписаны. Общую LEGAL_VERSION при этом не двигаем — она уходит
-        # в журнал согласий, а текст Согласия не менялся: датировать его
-        # задним числом новой редакцией было бы неправдой.
-        "version_human": "5 сентября 2026",
     },
 }
 
@@ -175,9 +170,10 @@ def render_legal_page(slug: str, user=None, *, sport: bool = False) -> str:
                 <div class="legal-operator">
                     <p class="legal-operator-title">Оператор персональных данных</p>
                     <p>ООО «РУМИ»</p>
-                    <p>634021, Томская обл., г. Томск,<br>ул. Шевченко, д. 21, кв. 20</p>
+                    <p>634029, Томская обл., г. Томск,<br>ул. Никитина, д. 25, кв. 56</p>
                     <p>ОГРН 1267000004370 · ИНН 7000036144</p>
                     <p><a class="text-link" href="mailto:hello@rrumi.ru">hello@rrumi.ru</a></p>
+                    <p><a class="text-link" href="tel:+79095407262">+7 (909) 540-72-62</a></p>
                 </div>
             </aside>
         </div>
