@@ -299,3 +299,55 @@ def test_register_request_rejects_a_blank_name():
     r = RegisterRequest(phone="+79990000099", password="Testpass1",
                         full_name="я" * 150, request_id="r", code="1234")
     assert len(r.full_name) == 100, "колонка в базе шире 100 не принимает"
+
+
+async def test_sport_profile_save_stays_in_sport_and_beauty_stays_in_beauty(client, db_session):
+    phone = "+79993330115"
+    await register_user(client, phone, full_name="Сотрудник")
+    await _login_web(client, phone)
+
+    sport_page = await client.get("/sport/profile")
+    assert sport_page.status_code == 200
+    assert 'action="/sport/profile"' in sport_page.text
+    assert "Действующего доступа к панели клуба нет" in sport_page.text
+    assert "/sport/sparta/admin" not in sport_page.text
+
+    error = await client.post("/sport/profile", data={"full_name": "   "})
+    assert error.status_code == 303
+    assert error.headers["location"] == "/sport/profile?error=bad_name"
+    saved = await client.post("/sport/profile", data={"full_name": "  Спортивный сотрудник  "})
+    assert saved.status_code == 303
+    assert saved.headers["location"] == "/sport/profile?success=updated"
+    assert (await _get_user(db_session, phone)).full_name == "Спортивный сотрудник"
+
+    beauty_page = await client.get("/profile")
+    assert beauty_page.status_code == 200
+    assert 'action="/api/v1/users/me/update-form"' in beauty_page.text
+    beauty_saved = await client.post("/api/v1/users/me/update-form", data={"full_name": "Клиент Бьюти"})
+    assert beauty_saved.headers["location"] == "/profile?success=updated"
+
+
+async def test_sport_profile_panel_link_requires_active_club_role(client, db_session):
+    from app.models.sport import SportGymMember, SportOrganization
+    phone = "+79993330116"
+    await register_user(client, phone, full_name="Администратор")
+    await _login_web(client, phone)
+    async with db_session() as db:
+        user = await db.scalar(select(User).where(User.phone == phone))
+        club = SportOrganization(slug="profile-role-club", name="Проверочный клуб", city="Томск")
+        db.add(club)
+        await db.flush()
+        member = SportGymMember(organization_id=club.id, user_id=user.id, role="admin", is_active=True)
+        db.add(member)
+        await db.commit()
+        member_id = member.id
+
+    page = await client.get("/sport/profile")
+    assert 'href="/sport/profile-role-club/admin"' in page.text
+    assert "Администратор" in page.text
+    async with db_session() as db:
+        member = await db.get(SportGymMember, member_id)
+        member.is_active = False
+        await db.commit()
+    page = await client.get("/sport/profile")
+    assert 'href="/sport/profile-role-club/admin"' not in page.text

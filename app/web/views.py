@@ -2,7 +2,7 @@
 from app.web.components.escaping import e
 import html
 from urllib.parse import quote
-from fastapi import APIRouter, Request, Depends
+from fastapi import APIRouter, Request, Depends, Form
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -188,20 +188,36 @@ async def sport_profile_page(request: Request, db: AsyncSession = Depends(get_db
     user = await get_current_user_from_cookie(request, db)
     if not user:
         return RedirectResponse(url="/sport/login?redirect=/sport/profile", status_code=302)
-    from app.services.cabinet_badge import load_badges
-    from app.web.pages.profile import render_profile_page
-    departure = None
-    if user:
-        from app.services.departure import plan_account_departure
-        departure = await plan_account_departure(db, user)
-    return HTMLResponse(content=render_profile_page(
-        user,
-        success=request.query_params.get("success"),
-        error=request.query_params.get("error"),
-        badges=await load_badges(db, user),
-        departure=departure,
-        sport=True,
-    ))
+    from app.models.sport import SportCoach, SportGymMember, SportOrganization
+    from app.web.pages.sport_staff_profile import render_sport_staff_profile
+
+    memberships = (await db.execute(select(SportOrganization.slug, SportOrganization.name, SportGymMember.role)
+        .join(SportGymMember, SportGymMember.organization_id == SportOrganization.id)
+        .where(SportGymMember.user_id == user.id, SportGymMember.is_active.is_(True)))).all()
+    coaching = (await db.execute(select(SportOrganization.slug, SportOrganization.name)
+        .join(SportCoach, SportCoach.organization_id == SportOrganization.id)
+        .where(SportCoach.user_id == user.id, SportCoach.is_active.is_(True)))).all()
+    roles = {"owner": "Владелец", "manager": "Управляющий", "admin": "Администратор"}
+    clubs = [(slug, name, roles.get(role, role)) for slug, name, role in memberships]
+    clubs.extend((slug, name, "Тренер") for slug, name in coaching if slug not in {item[0] for item in clubs})
+    notice = "Профиль сохранён" if request.query_params.get("success") == "updated" else (
+        "Укажите ФИО до 100 символов" if request.query_params.get("error") == "bad_name" else "")
+    return HTMLResponse(render_sport_staff_profile(user, clubs, notice=notice,
+        error=bool(request.query_params.get("error"))))
+
+
+@router.post("/sport/profile", include_in_schema=False)
+async def sport_profile_save(request: Request, full_name: str = Form(""), db: AsyncSession = Depends(get_db)):
+    user = await get_current_user_from_cookie(request, db)
+    if not user:
+        return RedirectResponse("/sport/login?redirect=/sport/profile", status_code=303)
+    from app.api.v1.endpoints.users import clean_full_name
+    name = clean_full_name(full_name)
+    if name is None:
+        return RedirectResponse("/sport/profile?error=bad_name", status_code=303)
+    user.full_name = name
+    await db.commit()
+    return RedirectResponse("/sport/profile?success=updated", status_code=303)
 
 
 _SPORT_CLUB_PUBLIC_PAGES = {"gyms", "coaches", "disciplines", "schedule", "prices", "gallery", "documents"}
