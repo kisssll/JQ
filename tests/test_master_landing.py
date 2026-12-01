@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from sqlalchemy import select
 
+from app.web.pages.legal import BUSINESS_OFFER_VERSION, LEGAL_VERSION
 from app.models.models import AdAttribution, Master, Salon
 from tests.conftest import register_user
 
@@ -89,6 +90,7 @@ async def test_master_apply_creates_master_and_saves_labels(client, db_session):
     client.cookies.set("access_token", data["access_token"])
     r = await client.post("/api/v1/business/apply", data={
         "salon_name": "Анна Смирнова", "phone": "+79997771001",
+        "offer_version": BUSINESS_OFFER_VERSION, "consent_version": LEGAL_VERSION,
         "offer_accepted": "1", "pd_consent": "1", "plan": "lite",
         "for_master": "1", "specialization": "Маникюр",
         "utm_source": "yandex", "utm_campaign": "masters", "yclid": "987654",
@@ -118,6 +120,7 @@ async def test_salon_apply_without_labels_writes_nothing(client, db_session):
     client.cookies.set("access_token", data["access_token"])
     r = await client.post("/api/v1/business/apply", data={
         "salon_name": "Салон", "phone": "+79997771002",
+        "offer_version": BUSINESS_OFFER_VERSION, "consent_version": LEGAL_VERSION,
         "offer_accepted": "1", "pd_consent": "1", "plan": "business",
         "panel_mode": "team",
     })
@@ -162,6 +165,7 @@ async def test_client_card_renders_for_owner(client, db_session):
     client.cookies.set("access_token", data["access_token"])
     r = await client.post("/api/v1/business/apply", data={
         "salon_name": "Карточка", "phone": "+79997771005",
+        "offer_version": BUSINESS_OFFER_VERSION, "consent_version": LEGAL_VERSION,
         "offer_accepted": "1", "pd_consent": "1", "plan": "lite", "for_master": "1",
     })
     salon_id = r.json()["salon_id"]
@@ -191,6 +195,7 @@ async def test_guest_booking_speaks_of_master_for_solo(client, db_session):
     client.cookies.set("access_token", data["access_token"])
     r = await client.post("/api/v1/business/apply", data={
         "salon_name": "Анна Смирнова", "phone": "+79997771006",
+        "offer_version": BUSINESS_OFFER_VERSION, "consent_version": LEGAL_VERSION,
         "offer_accepted": "1", "pd_consent": "1", "plan": "lite", "for_master": "1",
     })
     salon_id = r.json()["salon_id"]

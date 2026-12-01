@@ -8,8 +8,8 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 
+from app.web.pages.legal import BUSINESS_OFFER_VERSION, LEGAL_VERSION
 from app.core.security import get_password_hash
-from app.web.pages.legal import LEGAL_VERSION
 from app.models.models import (
     OWNER_DEFAULT_PERMISSIONS, Salon, SalonMember, SalonModerationStatus,
     SalonRole, SalonSubscriptionStatus, User, UserRole,
@@ -98,7 +98,8 @@ async def test_creating_a_salon_does_not_demote_an_admin(client, db_session):
     # Именно этот путь (оформление салона с /business/checkout) повышает роль
     r = await client.post("/api/v1/business/apply", data={
         "salon_name": "Салон модератора", "phone": "+70000000801",
-        "offer_accepted": "1", "pd_consent": "1", "consent_version": LEGAL_VERSION,
+        "offer_version": BUSINESS_OFFER_VERSION, "consent_version": LEGAL_VERSION,
+        "offer_accepted": "1", "pd_consent": "1",
     }, follow_redirects=False)
     assert r.status_code in (200, 201, 302), r.text
 

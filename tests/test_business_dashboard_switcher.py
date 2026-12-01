@@ -3,6 +3,7 @@
 раньше строился (switcher_html), но никогда не вставлялся в HTML (мёртвый
 код). Плюс ссылка «Добавить салон», видимая только настоящим владельцам
 (is_creator), а не нанятым сотрудникам."""
+from app.web.pages.legal import BUSINESS_OFFER_VERSION, LEGAL_VERSION
 from app.core.security import get_password_hash
 from app.models.models import (
     User, UserRole, Salon, SalonMember, SalonRole, SalonModerationStatus,
@@ -174,9 +175,9 @@ async def test_creating_second_salon_opens_new_salon_for_editing(client, db_sess
             "city": "Новосибирск",
             "address": "new",
             "phone": "+70000000421",
+            "offer_version": BUSINESS_OFFER_VERSION, "consent_version": LEGAL_VERSION,
             "offer_accepted": "1",
             "pd_consent": "1",
-            "consent_version": "test",
         },
     )
 
