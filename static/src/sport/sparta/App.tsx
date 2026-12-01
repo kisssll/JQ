@@ -1152,24 +1152,24 @@ function Prices({ choose, individual, plans }: { choose: (p: Plan) => void; indi
         {plans.map((plan) => {
           const quote = quotes[plan.id];
           const full = quote?.parts.find((part) => part.kind === "full");
-          const remainder = quote?.parts.find((part) => part.kind !== "full");
+          const remainder = quote?.parts.find((part) => part.kind === "daily" || part.kind === "weekly");
           return <article className={`membership-option ${planKind(plan) === "trial" ? "membership-trial" : ""}`} key={plan.id}>
           <div className="membership-label"><span>{plan.unit}</span>{plan.featured && <b>Популярное</b>}</div>
           <h2>{plan.name}</h2>
           <div className="membership-price">
             <button type="button" className="membership-value link" onClick={() => choose(plan)}>
-              {full && remainder ? `${rub(Number(full.amount)).replace(" ₽", "")} + ${rub(Number(remainder.amount))}`
-                : plan.price ? rub(Number(quote?.amount ?? plan.price))
+              {full && remainder ? priceHeadline(quote?.parts, Number(quote?.amount))
+                : plan.price ? priceRub(Number(quote?.amount ?? plan.price))
                 : planKind(plan) !== "trial" && /уточня/i.test(plan.unit) ? "Стоимость уточняется" : "Бесплатно"}
             </button>
-            {full && remainder && <><small>Следующий месяц + остаток текущего</small><strong>Итого к переводу {rub(Number(quote?.amount))}</strong></>}
+            {full && remainder && <><small>Следующий месяц + остаток текущего</small><strong>Итого к оплате — {priceRub(Number(quote?.amount))}</strong></>}
           </div>
           {plan.unit && <p className="membership-intro">{plan.unit}</p>}
           <ul>{plan.items.map((item) => <li key={item}>{item}</li>)}</ul>
           {quote && <div className="membership-terms">
             {quote.endsOn && <span>Действует до {fmtDueDate(quote.endsOn)} включительно</span>}
             <details><summary>Как рассчитана цена</summary>
-              {quote.parts.map((part) => <p key={part.month}>{paymentPartLabel(part)} · {rub(Number(part.amount))}</p>)}
+              {quote.parts.map((part) => <p key={part.month}>{paymentPartLabel(part)} · {priceRub(Number(part.amount))}</p>)}
               <p>{priceExplanation(remainder ?? quote.parts[0], quote.parts.length > 1)}</p>
             </details>
           </div>}
@@ -1279,6 +1279,36 @@ function paymentPartLabel(part: PaymentPart) {
   return `${dates} · ${part.kind === "full" ? "полный месяц" : "За остаток месяца"}${days}${fraction}`;
 }
 
+function priceRub(amount: number) {
+  return `${new Intl.NumberFormat("ru-RU", {
+    minimumFractionDigits: Number.isInteger(amount) ? 0 : 2,
+    maximumFractionDigits: 2,
+  }).format(amount)} ₽`;
+}
+
+function priceHeadline(parts: PaymentPart[] | undefined, amount: number) {
+  const full = parts?.find((part) => part.kind === "full");
+  const remainder = parts?.find((part) => part.kind === "daily" || part.kind === "weekly");
+  return full && remainder
+    ? `${priceRub(Number(full.amount)).replace(/\s*₽$/, "")} + ${priceRub(Number(remainder.amount))}`
+    : priceRub(amount);
+}
+
+function PriceSummary({ amount, parts, endsOn }: { amount: number; parts?: PaymentPart[]; endsOn?: string | null }) {
+  const combined = !!parts?.find((part) => part.kind === "full")
+    && !!parts?.find((part) => part.kind === "daily" || part.kind === "weekly");
+  return <div className="sport-price-summary">
+    <strong className="sport-price-headline">{priceHeadline(parts, amount)}</strong>
+    {combined && <span>Следующий месяц + остаток текущего</span>}
+    {combined && <b>Итого к оплате — {priceRub(amount)}</b>}
+    {endsOn && <span>Действует до {fmtDueDate(endsOn)} включительно</span>}
+    {!!parts?.length && <details><summary>Как рассчитана цена</summary>
+      {parts.map((part) => <p key={part.month}>{paymentPartLabel(part)} · {priceRub(Number(part.amount))}</p>)}
+      <p>{priceExplanation(parts.find((part) => part.kind === "daily" || part.kind === "weekly") ?? parts[0], combined)}</p>
+    </details>}
+  </div>;
+}
+
 function priceExplanation(part: PaymentPart, combined: boolean) {
   if (part.kind === "single") return "Стоимость абонемента по тарифу клуба. Срок действия уточнит клуб.";
   if (part.kind === "full") return "Тариф оплачивается за календарный месяц по полной цене.";
@@ -1297,7 +1327,7 @@ function BuyPage({ account, plans, refresh, book, loginRequired, error, exceptio
   if (!tariff) return <main className="sport-public-flow"><a className="sport-public-back" href={APP_BASE_PATH}>← На сайт клуба</a>
     <section className="sport-public-card"><p className="tag">{GYM_NAME}</p><h1>Выберите абонемент</h1>
       <div className="sport-public-tariffs">{plans.filter((plan) => planKind(plan) === "group" || /сертификат/i.test(plan.name)).map((plan) =>
-        <a key={plan.id} href={`${APP_BASE_PATH}/buy?tariff=${encodeURIComponent(plan.id)}`}><b>{plan.name}</b><span>{rub(plan.price)}</span></a>)}</div>
+        <a key={plan.id} href={`${APP_BASE_PATH}/buy?tariff=${encodeURIComponent(plan.id)}`}><b>{plan.name}</b><span>{priceRub(plan.price)}</span></a>)}</div>
     </section></main>;
   if (!selected) return <main className="sport-public-flow"><section className="sport-public-card"><h1>Абонемент не найден</h1><a href={`${APP_BASE_PATH}/buy`}>Выбрать другой</a></section></main>;
   if (/сертификат/i.test(selected.name)) return <GiftPage plan={selected} account={account} loginRequired={loginRequired} />;
@@ -1324,7 +1354,7 @@ function GiftPage({ plan, account, loginRequired }: { plan: Plan; account?: Clie
   const loginReturn = `${APP_BASE_PATH}/buy${location.search}`;
   return <main className="sport-public-flow"><a className="sport-public-back" href={`${APP_BASE_PATH}/prices`}>← К абонементам</a>
     <section className="sport-public-card"><p className="tag">{GYM_NAME}</p><h1>{plan.name}</h1>
-      <p className="sport-public-price">{rub(plan.price)}</p>
+      <p className="sport-public-price">{priceRub(plan.price)}</p>
       {loginRequired && <><p>Войдите, чтобы сохранить заказ и вернуться к оформлению.</p>
         <a className="btn btn-red" href={`/sport/login?redirect=${encodeURIComponent(loginReturn)}`}>Войти</a>
         <a className="btn btn-black" href={`/sport/register?redirect=${encodeURIComponent(loginReturn)}`}>Зарегистрироваться</a></>}
@@ -1359,7 +1389,7 @@ function GiftPage({ plan, account, loginRequired }: { plan: Plan; account?: Clie
       </form>}
       {order && <div className="sport-gift-payment"><p>Для: <strong>{order.gift.recipient}</strong></p>
         {order.gift.giver && <p>От: <strong>{order.gift.giver}</strong></p>}
-        <h2>Итого к переводу {rub(Number(order.payment.amount))}</h2>
+        <h2>Итого к оплате — {priceRub(Number(order.payment.amount))}</h2>
         {order.paymentSettings.method === "qr" && order.paymentSettings.qr_url && <img src={order.paymentSettings.qr_url} width={220} height={220} alt="QR клуба для оплаты" />}
         {order.paymentSettings.payment_url && <a href={order.paymentSettings.payment_url} target="_blank" rel="noreferrer">Оплатить с телефона</a>}
         <button className="btn btn-black" onClick={() => void navigator.clipboard.writeText(Number(order.payment.amount).toFixed(2).replace(".", ","))}>Скопировать сумму</button>
@@ -1384,6 +1414,7 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [activePayment, setActivePayment] = useState<string>();
+  const [paymentOpen, setPaymentOpen] = useState(false);
   const selectedPlan = plans.find((plan) => plan.id === requestedTariff && planKind(plan) === "group" && !/сертификат/i.test(plan.name));
   const participant = account?.participants?.find((item) => item.id === selected) ?? account?.participants?.[0];
   const quoteKey = `${selectedPlan?.id ?? ""}:${participant?.id ?? ""}`;
@@ -1391,7 +1422,7 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
   const [quoteError, setQuoteError] = useState<{ key: string; message: string }>();
   const quote = preview?.key === quoteKey ? preview.quote : undefined;
   useEffect(() => {
-    if (quote?.paymentId) setActivePayment(quote.paymentId);
+    if (quote?.paymentId) { setActivePayment(quote.paymentId); setPaymentOpen(true); }
   }, [quote?.paymentId]);
   useEffect(() => {
     if (!selectedPlan) return;
@@ -1420,9 +1451,10 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
     item.payment?.status === "pending" && item.payment.plan === selectedPlan?.name
     && item.payment.validUntil && item.payment.validUntil >= today());
   useEffect(() => {
-    if (existingInvoice?.payment) setActivePayment(existingInvoice.payment.id);
+    if (existingInvoice?.payment) { setActivePayment(existingInvoice.payment.id); setPaymentOpen(true); }
   }, [existingInvoice?.payment?.id]);
   const showingTransfer = !!activePayment && memberships.some((item) => item.payment?.id === activePayment);
+  const activeMembership = memberships.find((item) => item.payment?.id === activePayment);
   const settings = account?.paymentSettings;
   const groupSlots = memberships.flatMap((membership) => !membership.group || membership.payment?.status !== "paid" ? [] :
     upcomingSlots([membership.group]).filter((slot) => slot.date >= membership.startsOn
@@ -1437,7 +1469,7 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
       : item.status === "confirmed" ? "Подтверждена" : STATUS[item.status]}</small>
   </div>;
 
-  return <main className={`sport-cabinet ${checkoutOnly ? "sport-public-checkout" : ""}`}>
+  return <><main className={`sport-cabinet ${checkoutOnly ? "sport-public-checkout" : ""}`}>
     <section className="account-page">
       <div className="account-card">
         <div className="sport-cabinet-title">
@@ -1449,7 +1481,7 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
         {loginRequired && <><p>Войдите с номером телефона, который указали при записи.</p>
           <a className="btn btn-black" href={`/sport/login?redirect=${encodeURIComponent(checkoutOnly ? `${APP_BASE_PATH}/buy${location.search}` : CABINET_RETURN ? `/sport/bookings${location.search}` : `${APP_BASE_PATH}/account${location.search}`)}`}>Войти</a>
           <a className="btn btn-black" href={`/sport/register?redirect=${encodeURIComponent(checkoutOnly ? `${APP_BASE_PATH}/buy${location.search}` : CABINET_RETURN ? `/sport/bookings${location.search}` : `${APP_BASE_PATH}/account${location.search}`)}`}>Зарегистрироваться</a></>}
-        {!!account?.participants?.length && <label className="sport-participant-picker">Участник<select aria-label="Участник" value={participant?.id} onChange={(event) => setSelected(Number(event.target.value))}>
+        {!!account?.participants?.length && <label className="sport-participant-picker">Участник<select aria-label="Участник" value={participant?.id} onChange={(event) => { setSelected(Number(event.target.value)); setActivePayment(undefined); setPaymentOpen(false); }}>
           {account.participants.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select></label>}
         {message && <p role="status">{message}</p>}
@@ -1537,12 +1569,8 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
             {selectedPlan && quote && !showingTransfer && participant && <div className="sport-checkout-summary">
               <b>{selectedPlan.name}</b>
               <span>За кого: {participant.name}</span>
-              {quote.parts.map((part) => <span key={part.month}>{paymentPartLabel(part)} · {rub(Number(part.amount))}</span>)}
-              <b>Итого к переводу · {rub(Number(quote.amount))}</b>
-              {quote.parts.length > 0 && <details><summary>Как рассчитана цена</summary>
-                <p>{priceExplanation(quote.parts.find((part) => part.kind !== "full") ?? quote.parts[0], quote.parts.length > 1)}</p>
-              </details>}
-              <span>{quote.endsOn ? `Действует с ${fmtDate(quote.startsOn)} по ${fmtDate(quote.endsOn)} включительно` : "Срок действия уточнит клуб"}</span>
+              <PriceSummary amount={Number(quote.amount)} parts={quote.parts} endsOn={quote.endsOn} />
+              {!quote.endsOn && <span>Срок действия уточнит клуб</span>}
               {quote.dueDate && <small>Оплатить до {fmtDueDate(quote.dueDate)} включительно</small>}
               <button className="btn btn-red" disabled={busy} onClick={() => void perform(async () => {
                 const response = await fetch(`/api/v1/sport/organizations/${encodeURIComponent(GYM_SLUG)}/account/memberships`, {
@@ -1558,6 +1586,7 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
                 if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "Не удалось оформить абонемент");
                 await refresh();
                 setActivePayment(result.payment.id);
+                setPaymentOpen(true);
               })}>Перейти к оплате</button>
             </div>}
             {!memberships.length && !selectedPlan && <p>Абонементов пока нет.</p>}
@@ -1568,25 +1597,12 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
                 <span>{participant?.name}</span>
                 <span>Действует до {membership.endsOn ? `${fmtDate(membership.endsOn)} включительно` : "Не указана"}</span>
                 {payment && <>
-                  <span>{payment.status === "paid" ? `${rub(payment.amount)} · Оплачено` : payment.reviewRequestedAt ? "Ожидает проверки" : "Ожидает оплаты"}</span>
+                  <span>{payment.status === "paid" ? `${priceRub(payment.amount)} · Оплачено` : payment.reviewRequestedAt ? "Ожидает проверки" : "Ожидает оплаты"}</span>
                   {payment.dueDate && <small>Оплатить до {fmtDueDate(payment.dueDate)} включительно</small>}
                   {payment.paidAt && <small>Дата оплаты: {fmtDate(payment.paidAt)}</small>}
-                  {payment.status !== "paid" && <details open={activePayment === payment.id || undefined}>
-                    <summary>Оплатить абонемент</summary>
-                    <p>{participant?.name} · {membership.plan}</p>
-                    <h3>Итого к переводу · {rub(payment.amount)}</h3>
-                    {payment.parts?.map((part) => <p key={part.month}>{paymentPartLabel(part)} · {rub(Number(part.amount))}</p>)}
-                    <span>Действует до {membership.endsOn ? fmtDueDate(membership.endsOn) : "уточните в клубе"} включительно</span>
-                    <button className="btn btn-black" onClick={() => void perform(async () => {
-                      await navigator.clipboard.writeText(payment.amount.toFixed(2).replace(".", ",")); setMessage("Сумма скопирована.");
-                    })}>Скопировать сумму</button>
-                    {(settings?.method === "club" || !settings) && <p>Оплатите в клубе.</p>}
-                    {settings?.method === "qr" && settings.qr_url && <img src={settings.qr_url} width={200} height={200} alt="QR клуба для оплаты" />}
-                    {settings?.payment_url && <a href={settings.payment_url} target="_blank" rel="noreferrer">Открыть ссылку на оплату</a>}
-                    <button className="btn btn-red" disabled={busy || !!payment.reviewRequestedAt} onClick={() => void perform(async () => {
-                      await sportRequest(GYM_SLUG, `/account/payments/${payment.id}/review`, { method: "POST" }); await refresh();
-                    })}>{payment.reviewRequestedAt ? "Ожидает проверки" : "Я оплатил"}</button>
-                  </details>}
+                  {payment.status !== "paid" && <button className="btn btn-black" type="button" onClick={() => {
+                    setActivePayment(payment.id); setPaymentOpen(true);
+                  }}>Открыть оплату</button>}
                 </>}
               </div>;
             })}
@@ -1601,7 +1617,29 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
         }}>Записаться на тренировку{participant ? ` · ${participant.name}` : ""} <Arrow /></button>}
       </div>
     </section>
-  </main>;
+  </main>
+    {paymentOpen && activeMembership?.payment && <Modal centered className={IS_SPARTA ? "sport-payment-modal sparta-payment" : "sport-payment-modal"} label="Оплата абонемента" onClose={() => setPaymentOpen(false)}>
+      <h2>{settings?.method === "qr" && settings.qr_url ? "Оплатите по этому QR-коду" : "Оплата абонемента"}</h2>
+      <p className="sport-payment-person">{participant?.name} · {activeMembership.plan}</p>
+      <PriceSummary amount={activeMembership.payment.amount} parts={activeMembership.payment.parts} endsOn={activeMembership.endsOn} />
+      {(settings?.method === "club" || !settings) && <p>Оплатите в клубе.</p>}
+      {settings?.method === "qr" && settings.qr_url && <img className="sport-payment-qr" src={settings.qr_url} width={220} height={220} alt="QR клуба для оплаты" />}
+      <div className="sport-payment-links">
+        <button className="btn btn-black" type="button" onClick={() => void perform(async () => {
+          await navigator.clipboard.writeText(activeMembership.payment!.amount.toFixed(2).replace(".", ","));
+          setMessage("Сумма скопирована.");
+        })}>Скопировать сумму</button>
+        {settings?.payment_url && <a href={settings.payment_url} target="_blank" rel="noreferrer">Оплатить с телефона</a>}
+      </div>
+      <div className="sport-payment-actions">
+        <button className="btn btn-red" disabled={busy || !!activeMembership.payment.reviewRequestedAt} onClick={() => void perform(async () => {
+          await sportRequest(GYM_SLUG, `/account/payments/${activeMembership.payment!.id}/review`, { method: "POST" });
+          await refresh();
+        })}>{activeMembership.payment.reviewRequestedAt ? "Ожидает проверки" : "Я оплатил"}</button>
+        <button className="btn btn-black" type="button" onClick={() => setPaymentOpen(false)}>Закрыть</button>
+      </div>
+    </Modal>}
+  </>;
 }
 
 /* ---------------- modals ---------------- */

@@ -1279,3 +1279,40 @@ body:has(.sparta-header) .modal-box:has(.sport-booking-form) > .m-title {
   .sport-cabinet .filters .btn { flex: 1 1 auto; }
   .sport-cabinet .account-records > div { padding: 15px; }
 }
+
+.sport-price-summary { display: grid; gap: 7px; min-width: 0; }
+.sport-price-headline { font: 900 clamp(25px, 4vw, 36px)/1.12 var(--cond); overflow-wrap: anywhere; }
+.sport-price-summary > b { color: #e31810; font-size: clamp(20px, 3vw, 26px); }
+.sport-price-summary > span { font-size: 14px; }
+.sport-price-summary details { margin-top: 5px; }
+.sport-price-summary summary { cursor: pointer; font-weight: 700; }
+.sport-price-summary details p { margin: 8px 0; font-size: 13px; line-height: 1.4; }
+.sport-payment-modal .modal-box {
+  box-sizing: border-box;
+  width: min(480px, calc(100vw - 24px));
+  max-height: min(90dvh, 760px);
+  overflow-y: auto;
+  padding: clamp(22px, 4vw, 34px);
+}
+.sport-payment-modal.sparta-payment .modal-box { background: #101010; color: #fff; border: 1px solid #474747; }
+.sport-payment-modal.sparta-payment .modal-x { color: #fff; }
+.sport-payment-modal h2 { margin: 0 25px 10px 0; font: 900 clamp(25px, 4vw, 34px)/1.08 var(--cond); text-transform: uppercase; }
+.sport-payment-person { margin: 0 0 15px; color: #ddd; overflow-wrap: anywhere; }
+.sport-payment-modal .sport-price-summary { padding-block: 14px; border-block: 1px solid #444; }
+.sport-payment-modal.sparta-payment .sport-price-summary > b { color: #ff6258; }
+.sport-payment-qr { display: block; width: min(200px, 100%); height: auto; margin: 18px auto; background: #fff; }
+.sport-payment-links { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-block: 15px; }
+.sport-payment-links a { text-underline-offset: 3px; }
+.sport-payment-modal.sparta-payment .sport-payment-links a { color: #fff; }
+.sport-payment-actions { display: flex; gap: 8px; margin-top: 20px; }
+.sport-payment-actions > .btn { flex: 1 1 0; }
+.sport-payment-modal.sparta-payment :is(.sport-payment-links, .sport-payment-actions) .btn-black {
+  background: #292929;
+  color: #fff;
+  border: 1px solid #666;
+}
+@media (max-width: 520px) {
+  .sport-payment-modal .modal-box { width: calc(100vw - 16px); max-height: 94dvh; padding: 20px; }
+  .sport-payment-links .btn, .sport-payment-actions > .btn { width: 100%; }
+  .sport-payment-actions { flex-direction: column; }
+}
