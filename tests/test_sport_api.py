@@ -299,9 +299,10 @@ async def test_sport_catalog_reads_gym_content_from_database(client, db_session)
     assert data["gallery"][0]["src"] == "/photos/test.jpg"
 
 
-async def test_sport_business_application_starts_pending_and_creates_owner_membership(
+async def test_sport_business_application_preserves_legacy_access_and_keeps_new_club_pending(
     client, db_session
 ):
+    await _seed_organization(db_session, _booking_date())
     await register_user(client, "+79990001001", full_name="Владелец клуба")
     login = await client.post(
         "/api/v1/auth/login",
@@ -314,7 +315,7 @@ async def test_sport_business_application_starts_pending_and_creates_owner_membe
         "city": "Томск",
         "address": "Спортивная, 10",
         "phone": "+79990001001",
-        "email": "",
+        "email": "club@example.com",
         "description": "Клуб для теста",
         "offer_accepted": "1",
         "pd_consent": "1",
@@ -323,24 +324,17 @@ async def test_sport_business_application_starts_pending_and_creates_owner_membe
     assert response.status_code == 303, response.text
     assert response.headers["location"].startswith("/sport/business?submitted=")
 
+    from app.models.sport import SportOrderRequest
     async with db_session() as db:
-        organization = (
-            await db.execute(select(SportOrganization).where(SportOrganization.name == "Клуб Томск"))
-        ).scalar_one()
-        membership = (
-            await db.execute(
-                select(SportGymMember).where(
-                    SportGymMember.organization_id == organization.id,
-                )
-            )
-        ).scalar_one()
-        assert organization.moderation_status == "pending"
-        assert organization.is_published is False
-        assert membership.role == "owner"
-        assert membership.is_creator is True
-        assert (
-            await db.execute(select(User).where(User.id == organization.creator_id))
-        ).scalar_one().role == UserRole.BUSINESS
+        inquiry = await db.get(SportOrderRequest, int(response.headers["location"].split("=")[-1]))
+        assert inquiry.organization_id is None and inquiry.recorded_at is None
+        assert (await db.scalars(select(SportGymMember).where(
+            SportGymMember.user_id == inquiry.applicant_id
+        ))).first() is None
+    existing = await client.get("/api/v1/sport/organizations/test-sport-club")
+    assert existing.status_code == 200
+    catalog = await client.get("/api/v1/sport/organizations")
+    assert "Клуб Томск" not in catalog.text
 
 
 async def test_admin_can_assign_existing_sport_club_to_owner_by_phone(client, db_session):

@@ -16,6 +16,7 @@ from sqlalchemy import (
     Time,
     UniqueConstraint,
     func,
+    select,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -24,10 +25,38 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.models.models import Base
 
 
+class SportOrderRequest(Base):
+    """Заявка на согласование и сохранённая копия подтверждённых условий."""
+    __tablename__ = "sport_order_requests"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    applicant_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    application: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    organization_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("sport_organizations.id", ondelete="SET NULL"),
+    )
+    order: Mapped[Optional[dict]] = mapped_column(JSON(none_as_null=True))
+    recorded_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    starts_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    ends_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+
+
 class SportOrganization(Base):
     __tablename__ = "sport_organizations"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    individual_order: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+
+    @classmethod
+    def order_access(cls):
+        """Старые клубы продолжают работать по прежним условиям."""
+        active = select(SportOrderRequest.id).where(
+            SportOrderRequest.organization_id == cls.id,
+            SportOrderRequest.starts_at <= func.now(), SportOrderRequest.ends_at > func.now(),
+        ).exists()
+        return cls.individual_order.is_(False) | active
+
     slug: Mapped[str] = mapped_column(String(80), unique=True, index=True, nullable=False)
     name: Mapped[str] = mapped_column(String(160), nullable=False)
     city: Mapped[str] = mapped_column(String(100), nullable=False)

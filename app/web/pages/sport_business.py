@@ -23,7 +23,7 @@ def render_sport_business_page(
         success_banner = """
         <div class="sport-business__success" style="background:var(--color-success-light);color:var(--color-success);padding:1rem 1.25rem;border-radius:var(--radius-16);margin-bottom:2rem;font-size:0.95rem;line-height:1.5;">
             <strong>Заявка на подключение клуба принята!</strong><br>
-            Клуб отправлен на модерацию. Вы уже можете перейти в управление залом для настройки расписания, тренеров и направлений.
+            Мы свяжемся с вами по почте из заявки. До согласования индивидуального заказа доступно <a href="/sport/business/demo">демо кабинета</a>.
         </div>"""
 
     cta_register = """
@@ -54,13 +54,10 @@ def render_sport_business_page(
             <label>Город<input name="city" required maxlength="100"></label>
             <label>Адрес основного зала<input name="address" required maxlength="300"></label>
             <label>Телефон для связи<input name="phone" required maxlength="24"></label>
-            <label>Email<input name="email" type="email" maxlength="254"></label>
+            <label>Почта для согласования заказа<input name="email" type="email" required maxlength="254"></label>
             <label>Коротко о клубе<textarea name="description" maxlength="4000"></textarea></label>
             <input type="hidden" name="consent_version" value="{version}">
-            <label class="sport-business__check">
-                <input type="checkbox" name="offer_accepted" value="1" required>
-                Принимаю <a href="/sport/legal/license" target="_blank" rel="noopener noreferrer">условия для спортивных клубов</a>.
-            </label>
+            <p>Мы пришлём на вашу почту индивидуальный заказ с функциями, лимитами, ценой, сроком и продлением. До подтверждения заказа и применимого поручения доступно демо. <a href="/sport/legal/license">Лицензионная оферта</a></p>
             <label class="sport-business__check">
                 <input type="checkbox" name="pd_consent" value="1" required>
                 Согласен(на) на обработку персональных данных по <a href="/sport/legal/consent" target="_blank" rel="noopener noreferrer">Согласию</a>.
@@ -136,7 +133,7 @@ def render_sport_business_dashboard_page(
         success_banner = """
         <div class="sport-business__success" style="background:var(--color-success-light);color:var(--color-success);padding:1rem 1.25rem;border-radius:var(--radius-16);margin-bottom:2rem;font-size:0.95rem;line-height:1.5;">
             <strong>Заявка на подключение клуба принята!</strong><br>
-            Клуб отправлен на модерацию. Вы уже можете перейти в управление залом для настройки расписания, тренеров и направлений.
+            Мы свяжемся с вами по почте из заявки. До согласования индивидуального заказа доступно <a href="/sport/business/demo">демо кабинета</a>.
         </div>"""
 
     cards = "".join(

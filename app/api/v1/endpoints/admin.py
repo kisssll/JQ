@@ -11,7 +11,7 @@ from urllib.parse import quote
 
 logger = logging.getLogger(__name__)
 
-from fastapi import APIRouter, Depends, Request, Form
+from fastapi import HTTPException, APIRouter, Depends, Request, Form
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select, func, delete, update
 from sqlalchemy.exc import IntegrityError
@@ -929,6 +929,39 @@ async def sport_organization_remove_owner(
     )
     await db.commit()
     return _back("sport", ok=f"«{organization.name}»: владелец снят")
+
+
+@router.post("/sport/orders/{request_id}/confirm")
+async def confirm_sport_order(request_id: int, request: Request, db: AsyncSession = Depends(get_db)):
+    from pydantic import ValidationError
+    from app.core.config import settings
+    from app.services.sport_orders import ConfirmedSportOrder, activate_sport_order
+
+    actor = await _get_admin(request, db)
+    if not actor or actor.id != settings.BUSINESS_ORDER_OPERATOR_ID:
+        raise HTTPException(status_code=403, detail="Доступно ответственному за заказы.")
+    form = await request.form()
+    fields = dict(form)
+    fields["application_id"] = request_id
+    fields["offer_confirmed"] = form.get("offer_confirmed") == "1"
+    fields["order_confirmed"] = form.get("order_confirmed") == "1"
+    for name in ("functions", "key_functions"):
+        fields[name] = [item.strip() for item in str(form.get(name, "")).splitlines() if item.strip()]
+    if not fields.get("organization_id"):
+        fields.pop("organization_id", None)
+    if fields.get("processing") == "not_applicable":
+        fields.pop("processing_version", None)
+    try:
+        order = ConfirmedSportOrder.model_validate(fields)
+        org_id = await activate_sport_order(db, order, actor_id=actor.id)
+        await db.commit()
+    except ValidationError as exc:
+        names = ", ".join(".".join(map(str, err["loc"])) or "срок, редакции и поручение"
+                          for err in exc.errors(include_input=False))
+        return _back("applications", err=f"Проверьте поля заказа: {names}.")
+    except ValueError as exc:
+        return _back("applications", err=str(exc))
+    return _back("applications", ok=f"Заказ подтверждён. Кабинет клуба № {org_id}.")
 
 
 @router.post("/sport/organizations/{organization_id}/approve")
