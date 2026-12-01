@@ -176,6 +176,7 @@ class SportMembershipCheckout(BaseModel):
     participant_id: int = Field(ge=1)
     plan_code: str = Field(min_length=1, max_length=64)
     billing_period: Literal["current", "current_and_next"] | None = None
+    refresh_payment_id: int | None = Field(default=None, ge=1)
     expected: dict
 
 

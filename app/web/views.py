@@ -255,6 +255,9 @@ def _sport_club_cabinet_location(request: Request, slug: str) -> str:
         params["coach"] = inputs["coach"]
     if 0 < len(inputs.get("tariff", "")) <= 64:
         params["tariff"] = inputs["tariff"]
+    booking = inputs.get("booking", "")
+    if 0 < len(booking) <= 10 and booking.isascii() and booking.isdecimal():
+        params["booking"] = booking
     return "/sport/bookings?" + urlencode(params)
 
 

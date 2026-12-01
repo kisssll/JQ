@@ -1406,6 +1406,87 @@ async def test_membership_report_and_active_members_use_the_same_paid_date_rule(
     assert awaiting_id in {item["id"] for item in paid_members["members"]}
 
 
+async def test_overdue_membership_invoice_can_be_reviewed_or_requoted_in_place(client, db_session, monkeypatch):
+    from app.api.v1.endpoints import sport
+
+    class ClubClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2029, 12, 16, 5, tzinfo=timezone.utc).astimezone(tz)
+
+    monkeypatch.setattr(sport, "datetime", ClubClock)
+    base, club_id = await _sport_owner_panel(client, db_session)
+    first = (await client.post(f"{base}/account/participants", json={"kind": "child", "name": "Анна", "age": 10})).json()
+    second = (await client.post(f"{base}/account/participants", json={"kind": "child", "name": "Иван", "age": 12})).json()
+    async with db_session() as db:
+        plan = SportMembershipPlan(organization_id=club_id, code="late-monthly", name="Абонемент", price=3500, monthly=True)
+        db.add(plan)
+        await db.flush()
+        memberships = [
+            SportClientMembership(participant_id=person_id, plan_id=plan.id, plan_name=plan.name,
+                                  starts_on=starts, ends_on=ends)
+            for person_id, starts, ends in (
+                (first["id"], date(2029, 12, 1), date(2029, 12, 31)),
+                (second["id"], date(2029, 12, 1), date(2029, 12, 31)),
+                (first["id"], date(2030, 1, 1), date(2030, 1, 31)),
+                (first["id"], date(2029, 12, 1), None),
+            )
+        ]
+        db.add_all(memberships)
+        await db.flush()
+        payments = [
+            SportPayment(organization_id=club_id, membership_id=item.id, plan_id=plan.id,
+                         member_name=name, plan_name=plan.name, amount=3000,
+                         payment_date=date(2029, 12, 1), month=item.starts_on.strftime("%Y-%m"),
+                         due_date=date(2029, 12, 15), valid_until=item.ends_on, status=status)
+            for item, name, status in zip(memberships, ("Анна", "Иван", "Анна", "Анна"), ("pending", "pending", "paid", "paid"))
+        ]
+        db.add_all(payments)
+        await db.flush()
+        late, refresh, future, undated = [item.id for item in payments]
+        stranger = User(phone="+79990001899", full_name="Другой клиент", hashed_password="unused", role=UserRole.CLIENT)
+        db.add(stranger)
+        await db.flush()
+        stranger_id = stranger.id
+        await db.commit()
+
+    quote_url = f"{base}/membership-quote/late-monthly"
+    params = {"participant_id": second["id"], "billing_period": "current", "refresh_payment_id": refresh}
+    assert (await client.get(quote_url, params={**params, "participant_id": first["id"]})).status_code == 404
+    before = (await client.get(f"{base}/account")).json()
+    by_id = {int(item["payment"]["id"]): item for item in before["memberships"]}
+    assert by_id[future]["membershipStatus"] == "upcoming"
+    assert by_id[undated]["membershipStatus"] == "undated"
+    assert by_id[late]["membershipStatus"] == "inactive" and by_id[late]["payment"]["overdue"]
+    review_url = f"{base}/account/payments/{late}/review"
+    owner_cookie = client.cookies.get("access_token")
+    client.cookies.set("access_token", create_access_token(stranger_id))
+    assert (await client.post(review_url)).status_code == 404
+    assert (await client.get(quote_url, params=params)).status_code == 404
+    client.cookies.set("access_token", owner_cookie)
+    review = await client.post(review_url)
+    assert review.status_code == 200 and review.json()["payment"]["reviewRequestedAt"]
+    assert (await client.post(review_url)).json() == review.json()
+    reloaded = (await client.get(f"{base}/account")).json()
+    assert next(item["payment"] for item in reloaded["memberships"] if item["payment"]["id"] == str(late)) == review.json()["payment"]
+    assert (await client.get(quote_url, params={**params, "participant_id": first["id"], "refresh_payment_id": late})).status_code == 409
+    confirmed = await client.post(f"{base}/payments/{late}/status", data={"status": "paid", "method": "QR", "paid_on": "2029-12-15"})
+    assert confirmed.status_code == 200 and confirmed.json()["payment"]["paidAt"] == "2029-12-15"
+
+    quoted = await client.get(quote_url, params=params)
+    assert quoted.status_code == 200, quoted.text
+    assert quoted.json()["amount"] == "3500.00" and "paymentId" not in quoted.json()
+    updated = await client.post(f"{base}/account/memberships", json={
+        **params, "plan_code": "late-monthly", "expected": quoted.json(),
+    })
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["payment"]["id"] == str(refresh)
+    assert updated.json()["payment"]["name"] == "Иван" and not updated.json()["payment"]["overdue"]
+    after = (await client.get(f"{base}/account")).json()
+    assert len(after["memberships"]) == 4
+    assert next(item for item in after["memberships"] if item["payment"]["id"] == str(late))["membershipStatus"] == "active"
+
+
 async def test_sparta_combined_payment_is_one_receipt_with_monthly_allocations(client, db_session, monkeypatch):
     from datetime import date, timezone
     from app.api.v1.endpoints import sport
@@ -1603,10 +1684,11 @@ async def test_sparta_cabinet_keeps_guest_booking_and_schedule_context_after_reg
         booking_date, participant="child", child_name="Анна", child_age=10, statement_version=agreement["version"],
     ))
     assert guest.status_code == 201, guest.text
-    old = await client.get("/sport/sparta/account?from=schedule&coach=Тренер", follow_redirects=False)
+    booking_id = str(guest.json()["booking_id"])
+    old = await client.get(f"/sport/sparta/account?from=schedule&coach=Тренер&booking={booking_id}", follow_redirects=False)
     target = old.headers["location"]
     assert target.startswith("/sport/bookings?")
-    assert parse_qs(urlsplit(target).query) == {"club": ["sparta"], "from": ["schedule"], "coach": ["Тренер"]}
+    assert parse_qs(urlsplit(target).query) == {"club": ["sparta"], "from": ["schedule"], "coach": ["Тренер"], "booking": [booking_id]}
     gate = await client.get(target, follow_redirects=False)
     login = gate.headers["location"]
     assert parse_qs(urlsplit(login).query)["redirect"] == [target]
@@ -1628,6 +1710,17 @@ async def test_sparta_cabinet_keeps_guest_booking_and_schedule_context_after_reg
     account = (await client.get(f"{base}/account")).json()
     assert account["bookings"][0]["id"] == str(guest.json()["booking_id"])
     assert account["bookings"][0]["participantId"] == account["participants"][0]["id"]
+    async with db_session() as db:
+        stranger = User(phone="+79990001199", full_name="Другой клиент", hashed_password="unused", role=UserRole.CLIENT)
+        db.add(stranger)
+        await db.flush()
+        stranger_id = stranger.id
+        await db.commit()
+    owner_cookie = client.cookies.get("access_token")
+    client.cookies.set("access_token", create_access_token(stranger_id))
+    assert (await client.get(target)).status_code == 200
+    assert (await client.get(f"{base}/account")).json()["bookings"] == []
+    client.cookies.set("access_token", owner_cookie)
 
     fallback = await client.get("/sport/bookings?club=sparta&from=documents")
     assert 'data-cabinet-return="/sport/sparta"' in fallback.text

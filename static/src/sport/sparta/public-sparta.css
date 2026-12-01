@@ -1556,6 +1556,12 @@ body:has(.sparta-header) .modal-box:has(.sport-booking-form) > .m-title {
 .sparta-dashboard .account-card .sport-cabinet-hero h2 { max-width: 13ch; font-size: clamp(32px, 6vw, 92px); line-height: .95; }
 .sport-cabinet-hero > p:not(.sport-cabinet-kicker) { max-width: 50ch; margin: 18px 0; color: #555; }
 .sport-cabinet-hero .btn { min-height: 48px; }
+.sport-booking-success { display: grid; gap: 14px; overflow-wrap: anywhere; }
+.sport-booking-success dl { display: grid; gap: 8px; margin: 0; }
+.sport-booking-success dl > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: 12px; }
+.sport-booking-success :is(p, dd) { margin: 0; }
+.sport-booking-success .btn { width: fit-content; max-width: 100%; min-height: 44px; white-space: normal; }
+.sport-booking-target:focus { outline: 2px solid #a51410; outline-offset: 3px; }
 @media (max-width: 960px) {
   .sparta-dashboard.sparta-account:not(.sport-public-checkout) .account-card { display: flex; flex-direction: column; gap: 0; padding: 0 14px; }
   .sport-cabinet-sidebar { order: -1; gap: 8px; margin-inline: -14px; padding: 10px 14px; border-inline-end: 0; }
