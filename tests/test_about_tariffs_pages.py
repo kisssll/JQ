@@ -86,11 +86,11 @@ async def test_every_document_link_answers_200_and_has_its_date(client):
     html = (await client.get("/tariffs?tab=documents")).text
     hrefs = re.findall(r'class="doc-card" href="([^"]+)"', html)
     assert hrefs == [f"/{d['slug']}" for d in DOCUMENTS.values()]
-    assert len(hrefs) == 6
+    assert len(hrefs) == 7
     for h in hrefs:
         assert (await client.get(h)).status_code == 200, h
-    assert html.count("Редакция от ") == 6
-    assert html.count("1 декабря 2026") == 6
+    assert html.count("Редакция от ") == 7
+    assert html.count("1 декабря 2026") == 7
 
 
 async def test_no_moderation_deadline_is_promised(client):

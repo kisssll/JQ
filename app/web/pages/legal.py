@@ -23,6 +23,9 @@ _LEGAL_DIR = pathlib.Path(__file__).resolve().parent.parent / "legal"
 LEGAL_VERSION = "2026-12-01"
 LEGAL_VERSION_HUMAN = "1 декабря 2026"
 
+BUSINESS_OFFER_VERSION = "2026-12-01.2"
+PROCESSING_TERMS_VERSION = "2026-12-01.1"
+
 DOCUMENTS = {
     "terms": {
         "slug": "terms",
@@ -32,6 +35,7 @@ DOCUMENTS = {
     },
     "privacy": {
         "slug": "privacy",
+        "version_human": "1 декабря 2026, редакция 2",
         "file": "privacy.html",
         "title": "Политика в отношении обработки персональных данных ООО «РУМИ»",
         "description": "Какие данные Руми собирает, зачем, как хранит и как их удалить.",
@@ -51,8 +55,16 @@ DOCUMENTS = {
     "license": {
         "slug": "license",
         "file": "license.html",
-        "title": "Лицензионный договор-оферта на использование Сервиса «РУМИ»",
-        "description": "Условия для салонов и мастеров: лицензия на бизнес-панель и лицензионное вознаграждение.",
+        "title": "Лицензионная оферта Руми для бизнеса",
+        "description": "Условия для мастеров, салонов, тренеров и спортивных организаций.",
+        "version_human": "1 декабря 2026, редакция 2",
+    },
+    "processing": {
+        "slug": "processing",
+        "file": "processing.html",
+        "title": "Поручение на обработку персональных данных",
+        "description": "Приложение к лицензионной оферте для бизнеса.",
+        "version_human": "1 декабря 2026, редакция 1",
     },
     "cookies": {
         "slug": "cookies",
@@ -134,7 +146,7 @@ def render_legal_page(slug: str, user=None, *, sport: bool = False) -> str:
     body = _body(slug)
     if sport:
         body = re.sub(
-            r'href="/(terms|privacy|consent|offer|license|cookies)"',
+            r'href="/(terms|privacy|consent|offer|license|cookies|processing)"',
             r'href="/sport/legal/\1"',
             body,
         )
