@@ -1144,12 +1144,23 @@ function Coaches({ book, coaches, trainings, exceptions, scheduleLoading, schedu
   );
 }
 
-const SPARTA_DISCIPLINE_PHOTOS: Record<string, string> = {
-  "Джиу-джитсу (CJJIF)": "/photos/disciplines/jiu-jitsu-club.webp",
-  "Грэпплинг": "/photos/gyms/irk-club-3.jpg",
-  "ММА": "/photos/disciplines/mma-mmasters.webp",
-  "Самооборона": `${SPARTA_HOME_PHOTOS}/self-defense.webp`,
-  "Самбо": "/photos/disciplines/sambo-club.webp",
+const SPARTA_DISCIPLINE_PHOTOS: Record<string, { src: string; previous: string; author: string; source: string; commons?: boolean }> = {
+  "Джиу-джитсу (CJJIF)": {
+    src: "/photos/disciplines/jiu-jitsu-borba.webp", previous: "/photos/disciplines/jiu-jitsu-club.webp",
+    author: "Jonathan Borba", source: "https://www.pexels.com/photo/two-men-practicing-jiu-jitsu-15545731/",
+  },
+  "Грэпплинг": {
+    src: "/photos/disciplines/grappling-williams.webp", previous: "/photos/gyms/irk-club-3.jpg",
+    author: "Duren Williams", source: "https://www.pexels.com/photo/two-men-wrestling-11392044/",
+  },
+  "ММА": {
+    src: "/photos/disciplines/mma-bueno.webp", previous: "/photos/disciplines/mma-mmasters.webp",
+    author: "Bruno Bueno", source: "https://www.pexels.com/photo/fighters-training-mixed-martial-arts-5424728/",
+  },
+  "Самбо": {
+    src: "/photos/disciplines/sambo-schmittcharly.jpg", previous: "/photos/disciplines/sambo-club.webp",
+    author: "Schmittcharly", source: "https://commons.wikimedia.org/wiki/File:Pose_sambo_combat.jpg", commons: true,
+  },
 };
 
 function Disciplines({ book, disciplines }: { book: Book; disciplines: Discipline[] }) {
@@ -1161,27 +1172,36 @@ function Disciplines({ book, disciplines }: { book: Book; disciplines: Disciplin
         text="Чему мы обучаем. Не знаете, что выбрать — приходите на пробное, тренер подскажет."
       />
       <section className="disc">
-        {disciplines.map((d, i) => (
-          <article className="discipline-row" key={d.key}>
-          <Photo
-            id={`disc_${i}`}
-            label={d.name}
-            size="1600 × 1200"
-            className={`discipline-image${IS_SPARTA && ["Джиу-джитсу (CJJIF)", "Самбо"].includes(d.key) ? " discipline-image-full" : ""}`}
-            srcOverride={d.photo || (IS_SPARTA ? SPARTA_DISCIPLINE_PHOTOS[d.key] : undefined)}
-            ignoreDefault
-          />
-            <div className="discipline-copy">
-              {!IS_SPARTA && <p className="tag">{d.level}</p>}
-              <h2>{d.name}</h2>
-              <p>{d.text}</p>
-              {IS_SPARTA && d.key === "ММА" && !d.photo && <p className="disc-credit">Фото: <a href="https://commons.wikimedia.org/wiki/File:ML3,_Lesak_vs._Baryshnikov.jpg" target="_blank" rel="noreferrer">striking.pictures</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noreferrer">CC BY-SA 4.0</a> · уменьшено и кадрировано при показе</p>}
-              <button className="btn btn-red" onClick={() => book({ discipline: d.key })}>
-                Записаться <Arrow />
-              </button>
-            </div>
-          </article>
-        ))}
+        {disciplines.map((d, i) => {
+          const selection = IS_SPARTA ? SPARTA_DISCIPLINE_PHOTOS[d.key] : undefined;
+          const credited = selection && (!d.photo || d.photo === selection.previous || d.photo === selection.src) ? selection : undefined;
+          const photo = credited?.src || d.photo || (IS_SPARTA && d.key === "Самооборона" ? `${SPARTA_HOME_PHOTOS}/self-defense.webp` : undefined);
+          return (
+            <article className="discipline-row" key={d.key}>
+              <Photo
+                id={`disc_${i}`}
+                label={d.name}
+                size="1600 × 1200"
+                className={`discipline-image${IS_SPARTA && ["Джиу-джитсу (CJJIF)", "Самбо"].includes(d.key) ? " discipline-image-full" : ""}`}
+                srcOverride={photo}
+                ignoreDefault
+              />
+              <div className="discipline-copy">
+                {!IS_SPARTA && <p className="tag">{d.level}</p>}
+                <h2>{d.name}</h2>
+                <p>{d.text}</p>
+                {credited && <p className="disc-credit">
+                  Фото: <a href={credited.source} target="_blank" rel="noreferrer">{credited.author}</a>
+                  {credited.commons ? <> · <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noreferrer">CC BY-SA 4.0</a></> : " · Pexels"}
+                  {d.key === "Джиу-джитсу (CJJIF)" && " · Иллюстрация тренировки по бразильскому джиу-джитсу"}
+                </p>}
+                <button className="btn btn-red" onClick={() => book({ discipline: d.key })}>
+                  Записаться <Arrow />
+                </button>
+              </div>
+            </article>
+          );
+        })}
       </section>
     </main>
   );
