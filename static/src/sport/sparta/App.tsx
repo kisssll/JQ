@@ -510,12 +510,17 @@ export default function App() {
   if (page === "/admin") {
     if (managementState !== "ready" || !managementRole) {
       const loginHref = `/sport/login?redirect=${encodeURIComponent(`${APP_BASE_PATH}/admin`)}`;
-      return <main className="sport-admin-state">
+      return <div className="adm adm-loading-shell">
+        <aside className="adm-side sport-admin-state__header">
+          <div className="adm-logo">{GYM_LOGO && <img src={GYM_LOGO} alt="" />}<div>{GYM_NAME}<small>Кабинет клуба</small></div></div>
+          <a className="adm-site-link" href={APP_BASE_PATH}>Открыть сайт клуба ↗</a>
+        </aside>
+        <main className="adm-main sport-admin-state">
         <section className="sport-admin-state__card">
-          <p className="sport-admin-state__eyebrow">Руми Спорт · панель клуба</p>
+          <p className="sport-admin-state__eyebrow">Руми Спорт · кабинет клуба</p>
           <h1>{managementState === "error" ? "Не удалось открыть кабинет" : "Загружаем кабинет"}</h1>
           {managementState === "loading"
-            ? <p className="sport-admin-state__message" role="status">Загружаем данные клуба…</p>
+            ? <p className="sport-admin-state__message" role="status"><span className="sport-admin-spinner" aria-hidden="true" /> Загружаем данные клуба…</p>
             : <p className="sport-admin-state__message" role="alert">{managementError}</p>}
           <div className="sport-admin-state__actions">
             {managementState === "error" && (
@@ -531,7 +536,7 @@ export default function App() {
             <a className="sport-admin-state__link" href={APP_BASE_PATH}>На страницу клуба</a>
           </div>
         </section>
-      </main>;
+      </main></div>;
     }
     return <Admin
       bookings={bookings} setBookings={setBookings} bookingCounts={bookingCounts} attention={attention}
@@ -2067,6 +2072,7 @@ function Admin({
   const canManageSchedule = permissions.manage_schedule === true;
   const canSeePayroll = permissions.manage_payroll === true || trainer;
   const [tab, setTab] = useState<"overview" | "bookings" | "schedule" | "individual" | "payments" | "team" | "clients" | "settings" | "paymentSettings" | "reports" | "documents" | "reviews" | "payroll">(trainer || new URLSearchParams(location.search).has("booking") ? "schedule" : "overview");
+  const [menuOpen, setMenuOpen] = useState(false);
   const tabLabels: Record<typeof tab, string> = {
     overview: "Сводка", bookings: "Записи", schedule: trainer ? "Моё расписание" : "Расписание",
     individual: "Индивидуальные", payments: "Оплаты", team: "Сотрудники", clients: "Клиенты", settings: "Сайт клуба",
@@ -2117,7 +2123,7 @@ function Admin({
   }, [newMember, paymentParticipant, slug, tab]);
   const [adding, setAdding] = useState(false);
   const [actionError, setActionError] = useState("");
-  const openTab = (next: typeof tab) => { setActionError(""); setTab(next); };
+  const openTab = (next: typeof tab) => { setActionError(""); setTab(next); setMenuOpen(false); };
 
   const send = async <T,>(path: string, method: string, body: URLSearchParams | Record<string, unknown>) => {
     const form = body instanceof URLSearchParams;
@@ -2286,14 +2292,16 @@ function Admin({
 
   return (
     <div className="adm">
-      <aside className="adm-side">
-        <div className="adm-logo">
+      <aside className={`adm-side${menuOpen ? " adm-side-open" : ""}`}>
+        <div className="adm-side-heading"><div className="adm-logo">
           {clubLogo && <img src={clubLogo} alt="" />}
           <div>
-            {organization.name}<small>Панель клуба</small>
+            {organization.name}<small>{trainer ? "Кабинет тренера" : "Кабинет клуба"}</small>
           </div>
         </div>
-        <nav>
+        <button type="button" className="adm-menu-toggle" aria-label={menuOpen ? "Закрыть меню" : "Открыть меню"} aria-expanded={menuOpen} aria-controls="club-navigation" onClick={() => setMenuOpen((open) => !open)}><span aria-hidden="true">{menuOpen ? "×" : "☰"}</span></button></div>
+        <button type="button" className="adm-site-link" onClick={onExit}>Открыть сайт клуба ↗</button>
+        <nav id="club-navigation" aria-label="Разделы кабинета">
           {!trainer && <button className={tab === "overview" ? "on" : ""} onClick={() => openTab("overview")}>
             Сводка
           </button>}
@@ -2314,9 +2322,6 @@ function Admin({
           {permissions.manage_reviews && <button className={tab === "reviews" ? "on" : ""} onClick={() => openTab("reviews")}>Отзывы</button>}
           {canSeePayroll && <button className={tab === "payroll" ? "on" : ""} onClick={() => openTab("payroll")}>{trainer ? "Моё вознаграждение" : "Вознаграждения"}</button>}
         </nav>
-        <button className="adm-exit" onClick={onExit}>
-          Открыть сайт ↗
-        </button>
       </aside>
 
       <main className={tab === "overview" ? "adm-main club-overview-panel" : "adm-main"}>
