@@ -1,7 +1,7 @@
 import AdminIndividual from "./AdminIndividual";
 import AdminPagination from "./AdminPagination";
 import AdminReports from "./AdminReports";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import AdminClients from "./AdminClients";
 import AdminDocuments, { type ClubDocument, type TrainingAgreements } from "./AdminDocuments";
 import AdminSchedule from "./AdminSchedule";
@@ -1154,13 +1154,14 @@ function Prices({ choose, individual, plans }: { choose: (p: Plan) => void; indi
   }, [plans]);
   return (
     <main className={IS_SPARTA ? "membership-page sparta-prices" : "membership-page"}>
+      <div className="membership-catalog">
       {IS_SPARTA ? <PageHead id="pricesHead" title="Цены и абонементы" text="" /> : <div className="section-heading"><p className="tag">Занятия в {GYM_NAME}</p><h1>Цены и абонементы</h1><p>Стоимость пробной, групповых и индивидуальных тренировок.</p></div>}
       <section className="membership-options" aria-label="Варианты занятий" tabIndex={IS_SPARTA ? 0 : undefined}>
         {plans.map((plan) => {
           const quote = quotes[plan.id];
           const full = quote?.parts.find((part) => part.kind === "full");
           const remainder = quote?.parts.find((part) => part.kind === "daily" || part.kind === "weekly");
-          return <article className={`membership-option ${planKind(plan) === "trial" ? "membership-trial" : ""}`} key={plan.id}>
+          return <article className={`membership-option ${planKind(plan) === "trial" ? "membership-trial" : ""} ${IS_SPARTA && plan.id === "unlimited" ? "membership-unlimited" : ""}`} key={plan.id}>
           <div className="membership-label"><span>{plan.unit}</span>{plan.featured && <b>Популярное</b>}</div>
           <h2>{plan.name}</h2>
           <div className="membership-price">
@@ -1171,28 +1172,35 @@ function Prices({ choose, individual, plans }: { choose: (p: Plan) => void; indi
             </button>
             {full && remainder && <><small>Следующий месяц + остаток текущего</small><strong>Итого к оплате — {priceRub(Number(quote?.amount))}</strong></>}
           </div>
-          {plan.unit && <p className="membership-intro">{plan.unit}</p>}
+          {!IS_SPARTA && plan.unit && <p className="membership-intro">{plan.unit}</p>}
           <ul>{plan.items.map((item) => <li key={item}>{item}</li>)}</ul>
           {quote && <div className="membership-terms">
-            {quote.endsOn && <span>Действует до {fmtDueDate(quote.endsOn)} включительно</span>}
+            {quote.endsOn && <span>{IS_SPARTA ? `С ${fmtDueDate(quote.startsOn)} по ${fmtDueDate(quote.endsOn)}` : `Действует до ${fmtDueDate(quote.endsOn)} включительно`}</span>}
             <details><summary>Как рассчитана цена</summary>
               {quote.parts.map((part) => <p key={part.month}>{paymentPartLabel(part)} · {priceRub(Number(part.amount))}</p>)}
               <p>{priceExplanation(remainder ?? quote.parts[0], quote.parts.length > 1)}</p>
             </details>
           </div>}
           <button className={planKind(plan) === "trial" ? "btn btn-red" : "btn btn-black"} onClick={() => choose(plan)}>
-            {planKind(plan) === "trial" ? "Записаться на пробную тренировку" : planKind(plan) === "individual" ? "Записаться индивидуально" : "Выбрать абонемент"} <Arrow />
+            {planKind(plan) === "trial" ? IS_SPARTA ? "Попробовать пробную тренировку" : "Записаться на пробную тренировку" : planKind(plan) === "individual" ? "Записаться индивидуально" : "Выбрать абонемент"} <Arrow />
           </button>
         </article>})}
       </section>
       {!plans.some((plan) => planKind(plan) === "individual") && <button className="btn btn-black" onClick={individual}>Записаться индивидуально <Arrow /></button>}
       <div className="membership-help"><span>Не знаете, с чего начать?</span><p>Оставьте заявку на пробное занятие. Администратор поможет выбрать зал и подходящую тренировку.</p>{plans.find((plan) => planKind(plan) === "trial") && <button className="link" onClick={() => { const trial = plans.find((plan) => planKind(plan) === "trial"); if (trial) choose(trial); }}>Записаться на пробную тренировку <Arrow /></button>}</div>
-      <section className="membership-faq"><div>{!IS_SPARTA && <p className="tag">Перед первым визитом</p>}<h2>{IS_SPARTA ? "Вопросы и ответы" : <>Ещё пара<br />вопросов.</>}</h2></div><div>{[
+      </div>
+      <section className="membership-faq"><div>{!IS_SPARTA && <p className="tag">Перед первым визитом</p>}<h2>{IS_SPARTA ? "Вопросы и ответы" : <>Ещё пара<br />вопросов.</>}</h2></div><div>{(IS_SPARTA ? [
+        ["Что взять на первую тренировку?", "Удобную спортивную форму и воду. Остальное подскажет тренер после знакомства."],
+        ["Можно заниматься без подготовки?", "Да. Тренер подберёт группу и нагрузку под ваш уровень."],
+        ["Можно записать ребёнка?", "Да. В личном кабинете добавьте ребёнка как участника и выберите подходящую группу."],
+        ["Как действует абонемент?", "Абонементы действуют в указанный период. Точные даты видны до оплаты и в личном кабинете."],
+        ["Как оплатить абонемент?", "Выберите тариф и участника. Доступные способы оплаты появятся при оформлении. Если оплатили по QR-коду, отправьте перевод на проверку."],
+      ] : [
         ["Что взять с собой?", "Удобную спортивную форму и воду. Если понадобится специальная экипировка, тренер расскажет о ней заранее."],
         ["Можно записать ребёнка?", "Да. Выберите «Мой ребёнок» в форме, укажите его имя и возраст, а также свой телефон для связи."],
         ["Можно ли заниматься без подготовки?", "Да, можно начать с нуля. Расскажите администратору о своём опыте — он поможет подобрать группу."],
         ["Как оплатить абонемент?", "Стоимость и способ оплаты уточнит администратор клуба. У него можно уточнить срок действия и условия выбранного варианта."],
-      ].map(([q, a]) => <details key={q}><summary>{q}<span aria-hidden="true">+</span></summary><p>{a}</p></details>)}</div></section>
+      ]).map(([q, a]) => <details key={q}><summary>{q}<span aria-hidden="true">+</span></summary><p>{a}</p></details>)}</div></section>
     </main>
   );
 }
@@ -1349,6 +1357,10 @@ function GiftPage({ plan, account, loginRequired }: { plan: Plan; account?: Clie
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [anonymous, setAnonymous] = useState(false);
+  const [paymentOpen, setPaymentOpen] = useState(true);
+  const [copied, setCopied] = useState(false);
+  const heading = useId();
+  const paymentButton = useRef<HTMLButtonElement>(null);
   const [requestKey] = useState(() => crypto.randomUUID());
   const orderId = new URLSearchParams(location.search).get("order");
   useEffect(() => {
@@ -1359,6 +1371,28 @@ function GiftPage({ plan, account, loginRequired }: { plan: Plan; account?: Clie
     return () => controller.abort();
   }, [orderId, account]);
   const loginReturn = `${APP_BASE_PATH}/buy${location.search}`;
+  const paymentDetails = order && (
+      <div className="sport-gift-payment"><h2 id={heading}>Оплата сертификата</h2><p>Для: <strong>{order.gift.recipient}</strong></p>
+        {order.gift.giver && <p>От: <strong>{order.gift.giver}</strong></p>}
+        <h2>Итого к оплате — {priceRub(Number(order.payment.amount))}</h2>
+        {(order.paymentSettings.methods?.includes("cash") || order.paymentSettings.methods?.includes("card") || (!order.paymentSettings.methods && order.paymentSettings.method === "club")) && <p>Оплата в клубе: {[order.paymentSettings.methods?.includes("cash") && "наличные", order.paymentSettings.methods?.includes("card") && "карта"].filter(Boolean).join(" или ") || "у администратора"}.</p>}
+        {(order.paymentSettings.methods?.includes("qr") || (!order.paymentSettings.methods && order.paymentSettings.method === "qr")) && order.paymentSettings.qr_url && <img src={order.paymentSettings.qr_url} width={220} height={220} alt="QR клуба для оплаты" />}
+        {(order.paymentSettings.methods?.includes("link") || (!order.paymentSettings.methods && order.paymentSettings.method === "link")) && order.paymentSettings.payment_url && <a href={order.paymentSettings.payment_url} target="_blank" rel="noreferrer">Оплатить с телефона</a>}
+        {order.payment.status === "paid" ? <p role="status">Оплата подтверждена</p> : order.payment.reviewRequestedAt ? <p role="status">Ожидает проверки</p> : <div className="sport-payment-actions">
+        <button className="btn btn-black" onClick={async () => {
+          try { await navigator.clipboard.writeText(Number(order.payment.amount).toFixed(2).replace(".", ",")); setCopied(true); setError(""); }
+          catch { setError("Не удалось скопировать сумму."); }
+        }}>{copied ? "Сумма скопирована" : "Скопировать сумму"}</button>
+        <button className="btn btn-red" disabled={busy || !!order.payment.overdue} onClick={async () => {
+          setBusy(true); setError("");
+          try { setOrder(await sportRequest<GiftOrder>(GYM_SLUG, `/account/gifts/${order.payment.id}/review`, { method: "POST" })); }
+          catch (reason) { setError(reason instanceof Error ? reason.message : "Не удалось отправить оплату на проверку"); }
+          finally { setBusy(false); }
+        }}>Я оплатил</button></div>}
+        {order.payment.overdue && <p role="alert">Срок оплаты счёта истёк.</p>}
+        {error && <p role="alert">{error}</p>}
+      </div>
+  );
   return <main className="sport-public-flow"><a className="sport-public-back" href={`${APP_BASE_PATH}/prices`}>← К абонементам</a>
     <section className="sport-public-card"><p className="tag">{GYM_NAME}</p><h1>{plan.name}</h1>
       <p className="sport-public-price">{priceRub(plan.price)}</p>
@@ -1394,20 +1428,9 @@ function GiftPage({ plan, account, loginRequired }: { plan: Plan; account?: Clie
         <label className="full"><input type="checkbox" name="pd_consent" required /> Согласен на обработку контактных данных для оформления заказа</label>
         <button className="btn btn-red full" disabled={busy}>Перейти к оплате</button>
       </form>}
-      {order && <div className="sport-gift-payment"><p>Для: <strong>{order.gift.recipient}</strong></p>
-        {order.gift.giver && <p>От: <strong>{order.gift.giver}</strong></p>}
-        <h2>Итого к оплате — {priceRub(Number(order.payment.amount))}</h2>
-        {(order.paymentSettings.methods?.includes("cash") || order.paymentSettings.methods?.includes("card") || (!order.paymentSettings.methods && order.paymentSettings.method === "club")) && <p>Оплата в клубе: {[order.paymentSettings.methods?.includes("cash") && "наличные", order.paymentSettings.methods?.includes("card") && "карта"].filter(Boolean).join(" или ") || "у администратора"}.</p>}
-        {(order.paymentSettings.methods?.includes("qr") || (!order.paymentSettings.methods && order.paymentSettings.method === "qr")) && order.paymentSettings.qr_url && <img src={order.paymentSettings.qr_url} width={220} height={220} alt="QR клуба для оплаты" />}
-        {(order.paymentSettings.methods?.includes("link") || (!order.paymentSettings.methods && order.paymentSettings.method === "link")) && order.paymentSettings.payment_url && <a href={order.paymentSettings.payment_url} target="_blank" rel="noreferrer">Оплатить с телефона</a>}
-        <button className="btn btn-black" onClick={() => void navigator.clipboard.writeText(Number(order.payment.amount).toFixed(2).replace(".", ","))}>Скопировать сумму</button>
-        <button className="btn btn-red" disabled={busy || !!order.payment.reviewRequestedAt} onClick={async () => {
-          setBusy(true); setError("");
-          try { setOrder(await sportRequest<GiftOrder>(GYM_SLUG, `/account/gifts/${order.payment.id}/review`, { method: "POST" })); }
-          catch (reason) { setError(reason instanceof Error ? reason.message : "Не удалось отправить оплату на проверку"); }
-          finally { setBusy(false); }
-        }}>{order.payment.reviewRequestedAt ? "Ожидает проверки" : "Я оплатил"}</button></div>}
-      {error && <p role="alert">{error}</p>}
+      {order && IS_SPARTA && <button ref={paymentButton} type="button" className="btn btn-red" onClick={() => setPaymentOpen(true)}>Открыть оплату</button>}
+      {IS_SPARTA ? order && paymentOpen && <Modal centered className="sport-payment-modal sparta-payment" labelledBy={heading} returnFocus={paymentButton} onClose={() => setPaymentOpen(false)}>{paymentDetails}</Modal> : paymentDetails}
+      {!order && error && <p role="alert">{error}</p>}
     </section></main>;
 }
 
@@ -1423,6 +1446,9 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
   const [busy, setBusy] = useState(false);
   const [activePayment, setActivePayment] = useState<string>();
   const [paymentOpen, setPaymentOpen] = useState(false);
+  const [copiedPayment, setCopiedPayment] = useState<string>();
+  const paymentHeading = useId();
+  const paymentTrigger = useRef<HTMLButtonElement>(null);
   const selectedPlan = plans.find((plan) => plan.id === requestedTariff && planKind(plan) === "group" && !/сертификат/i.test(plan.name));
   const participant = account?.participants?.find((item) => item.id === selected) ?? account?.participants?.[0];
   const quoteKey = `${selectedPlan?.id ?? ""}:${participant?.id ?? ""}`;
@@ -1461,19 +1487,25 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
   useEffect(() => {
     if (existingInvoice?.payment) { setActivePayment(existingInvoice.payment.id); setPaymentOpen(true); }
   }, [existingInvoice?.payment?.id]);
-  const showingTransfer = !!activePayment && memberships.some((item) => item.payment?.id === activePayment);
   const activeMembership = memberships.find((item) => item.payment?.id === activePayment);
+  const checkoutInvoice = (quote?.paymentId ? memberships.find((item) => item.payment?.id === quote.paymentId) : undefined) ?? existingInvoice;
   const settings = account?.paymentSettings;
+  const allowsQr = settings?.methods ? settings.methods.includes("qr") : settings?.method === "qr";
+  const allowsLink = settings?.methods ? settings.methods.includes("link") : settings?.method === "link";
   const groupSlots = memberships.flatMap((membership) => !membership.group || membership.payment?.status !== "paid" ? [] :
     upcomingSlots([membership.group]).filter((slot) => slot.date >= membership.startsOn
       && (!membership.endsOn || slot.date <= membership.endsOn)
       && exceptions[`${slot.date}:${slot.id}`] !== false
       && !upcoming.some((item) => item.sessionId === slot.id && item.date === slot.date)));
+  const weekEnd = new Date(`${today()}T12:00:00`);
+  weekEnd.setDate(weekEnd.getDate() + (7 - weekEnd.getDay()) % 7);
+  const weekBookings = upcoming.filter((item) => item.date <= localDate(weekEnd));
+  const weekGroupSlots = groupSlots.filter((item) => item.date <= localDate(weekEnd));
   const showBooking = (item: Booking) => <div key={item.id}>
     <b>{item.date ? `${fmtDate(item.date)} · ${item.time}` : "Время уточняется"}</b>
     <span>{[item.discipline, item.gym, item.coach].filter(Boolean).join(" · ")}</span>
     {item.plan && <span>{item.plan.name} · {rub(item.plan.price)}</span>}
-    <small>{item.status === "new" ? item.date ? "Ожидает подтверждения" : "Клуб согласует время"
+    <small className={IS_SPARTA ? `sport-booking-status status-${item.status}` : undefined}>{item.status === "new" ? item.date ? "Ожидает подтверждения" : "Клуб согласует время"
       : item.status === "confirmed" ? "Подтверждена" : STATUS[item.status]}</small>
   </div>;
 
@@ -1502,7 +1534,7 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
             <h2>Профиль</h2>
             <div className="sport-profile-card">
               <div className="sport-profile-details">
-                <div><small>{participant?.kind === "child" ? "Ребёнок" : "Участник"}</small><strong>{participant?.name || account.profile?.name || "Имя не указано"}</strong></div>
+                <div><small>{participant?.kind === "child" ? "Ребёнок" : "Участник"}</small><strong>{participant?.name || account.profile?.name || "Имя не указано"}</strong>{participant?.kind === "child" && participant.age != null && <small>Возраст: {participant.age}</small>}</div>
                 {participant?.kind === "child" && <div><small>Представитель</small><strong>{account.profile?.name || "ФИО не указано"}</strong></div>}
                 <div><small>Телефон</small><strong>{account.profile?.phone || "Не указан"}</strong></div>
               </div>
@@ -1518,7 +1550,19 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
               {membership.endsOn && <><span>Осталось дней: {Math.max(0, Math.round((Date.parse(`${membership.endsOn}T00:00:00Z`) - Date.parse(`${today()}T00:00:00Z`)) / 86400000) + 1)}</span><progress max={Math.max(1, Math.round((Date.parse(`${membership.endsOn}T00:00:00Z`) - Date.parse(`${membership.startsOn}T00:00:00Z`)) / 86400000) + 1)} value={Math.max(0, Math.round((Date.parse(`${membership.endsOn}T00:00:00Z`) - Date.parse(`${today()}T00:00:00Z`)) / 86400000) + 1)} aria-label="Оставшийся срок абонемента" /></>}
               <a href={`${APP_BASE_PATH}/prices`}>Продлить <Arrow /></a>
             </div>)}
-            {IS_SPARTA && upcoming.length > 0 && <div className="sport-overview-next"><small>Ближайшая тренировка</small>{showBooking(upcoming[0])}</div>}
+            {IS_SPARTA && upcoming.length > 0 && <div className="sport-overview-next">
+              <h3>Ближайшая тренировка</h3>{showBooking(upcoming[0])}
+              <button type="button" className="btn btn-black" onClick={() => setSection("training")}>Подробнее</button>
+            </div>}
+            {IS_SPARTA && <div className="sport-overview-next">
+              <h3>Тренировки на этой неделе</h3>
+              {weekBookings.map(showBooking)}
+              {weekGroupSlots.map((slot) => <div key={`${slot.date}:${slot.id}`}>
+                <b>{fmtDate(slot.date)} · {slot.time}</b><span>{slot.gym} · {slot.coach} · {slot.discipline}</span><small>Занятие в расписании</small>
+              </div>)}
+              {!weekBookings.length && !weekGroupSlots.length && <p>На этой неделе тренировок нет.</p>}
+              <button type="button" className="btn btn-black" onClick={() => setSection("training")}>Все тренировки</button>
+            </div>}
             {editProfile && <form key={editProfile + participant?.id} className="form" onSubmit={(event) => {
               event.preventDefault();
               const fields = new FormData(event.currentTarget);
@@ -1581,13 +1625,19 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
               </form>}
             </div>}
             {selectedPlan && quoteError?.key === quoteKey && <p role="status">{quoteError.message}</p>}
-            {selectedPlan && quote && !showingTransfer && participant && <div className="sport-checkout-summary">
+            {selectedPlan && quote && participant && <div className="sport-checkout-summary">
               <b>{selectedPlan.name}</b>
               <span>За кого: {participant.name}</span>
               <PriceSummary amount={Number(quote.amount)} parts={quote.parts} endsOn={quote.endsOn} />
               {!quote.endsOn && <span>Срок действия уточнит клуб</span>}
               {quote.dueDate && <small>Оплатить до {fmtDueDate(quote.dueDate)} включительно</small>}
-              <button className="btn btn-red" disabled={busy} onClick={() => void perform(async () => {
+              <button ref={paymentTrigger} className="btn btn-red" disabled={busy} onClick={() => {
+                if (checkoutInvoice?.payment) {
+                  setActivePayment(checkoutInvoice.payment.id);
+                  setPaymentOpen(true);
+                  return;
+                }
+                void perform(async () => {
                 const response = await fetch(`/api/v1/sport/organizations/${encodeURIComponent(GYM_SLUG)}/account/memberships`, {
                   method: "POST", headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({ participant_id: participant?.id, plan_code: selectedPlan.id, expected: quote }),
@@ -1602,7 +1652,8 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
                 await refresh();
                 setActivePayment(result.payment.id);
                 setPaymentOpen(true);
-              })}>Перейти к оплате</button>
+                });
+              }}>{checkoutInvoice?.payment ? "Открыть счёт" : "Перейти к оплате"}</button>
             </div>}
             {!memberships.length && !selectedPlan && <p>Абонементов пока нет.</p>}
             {memberships.map((membership) => {
@@ -1611,6 +1662,7 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
                 <b>{membership.plan} · {membership.club}</b>
                 <span>{participant?.name}</span>
                 <span>{membership.endsOn ? `Действует до ${fmtDate(membership.endsOn)} включительно` : "Срок действия не указан"}</span>
+                {IS_SPARTA && membership.group && <span>Группа: {membership.group.discipline} · {membership.group.gym} · {membership.group.time}</span>}
                 {payment && <>
                   <span>{payment.status === "paid" ? `${priceRub(payment.amount)} · Оплачено` : payment.reviewRequestedAt ? "Ожидает проверки" : "Ожидает оплаты"}</span>
                   {payment.dueDate && <small>Оплатить до {fmtDueDate(payment.dueDate)} включительно</small>}
@@ -1629,26 +1681,35 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
             childName: participant.kind === "child" ? participant.name : undefined,
             childAge: participant.age ? String(participant.age) : undefined,
             name: account?.profile?.name || previous?.name, phone: account?.profile?.phone || previous?.phone } : {});
-        }}>Записаться на тренировку{participant ? ` · ${participant.name}` : ""} <Arrow /></button>}
+        }}><span>Записаться на тренировку{!IS_SPARTA && participant ? ` · ${participant.name}` : ""}</span> <Arrow /></button>}
       </div>
     </section>
   </main>
-    {paymentOpen && activeMembership?.payment && <Modal centered className={IS_SPARTA ? "sport-payment-modal sparta-payment" : "sport-payment-modal"} label="Оплата абонемента" onClose={() => setPaymentOpen(false)}>
-      {IS_SPARTA && activeMembership.payment.reviewRequestedAt ? <div className="sport-payment-confirmation"><span aria-hidden="true">✓</span><h2>Проверяем оплату</h2><p>Администратор проверит поступление.</p><button className="btn btn-red" type="button" onClick={() => setPaymentOpen(false)}>Вернуться в кабинет</button></div> : <>
-      <h2>{IS_SPARTA ? "Оплата абонемента" : settings?.methods?.includes("qr") && settings.qr_url ? "Оплатите по этому QR-коду" : "Оплата абонемента"}</h2>
+    {paymentOpen && activeMembership?.payment && <Modal centered className={IS_SPARTA ? "sport-payment-modal sparta-payment" : "sport-payment-modal"} labelledBy={paymentHeading} returnFocus={paymentTrigger} onClose={() => { setPaymentOpen(false); setCopiedPayment(undefined); setMessage(""); }}>
+      {IS_SPARTA && (activeMembership.payment.status === "paid" || activeMembership.payment.reviewRequestedAt) ? <div className="sport-payment-confirmation">
+        <h2 id={paymentHeading}>{activeMembership.payment.status === "paid" ? "Оплата подтверждена" : "Проверяем оплату"}</h2>
+        <p>{activeMembership.payment.status === "paid" ? activeMembership.plan : "Статус обновится в личном кабинете после проверки администратором."}</p>
+        {checkoutOnly ? <a className="btn btn-red" href={`${APP_BASE_PATH}/account`}>Вернуться в кабинет</a> : <button className="btn btn-red" type="button" onClick={() => setPaymentOpen(false)}>Вернуться в кабинет</button>}
+      </div> : <>
+      <h2 id={paymentHeading}>{IS_SPARTA ? "Оплата абонемента" : settings?.methods?.includes("qr") && settings.qr_url ? "Оплатите по этому QR-коду" : "Оплата абонемента"}</h2>
       <p className="sport-payment-person">{participant?.name} · {activeMembership.plan}</p>
+      {IS_SPARTA && <p>Период с {fmtDueDate(activeMembership.startsOn)}{activeMembership.endsOn ? ` по ${fmtDueDate(activeMembership.endsOn)}` : ""}</p>}
       <PriceSummary amount={activeMembership.payment.amount} parts={activeMembership.payment.parts} endsOn={activeMembership.endsOn} />
+      {IS_SPARTA && activeMembership.payment.overdue && <p role="alert">Срок оплаты счёта истёк. Вернитесь к оформлению, чтобы получить актуальный расчёт.</p>}
+      {IS_SPARTA && allowsQr && !settings?.qr_url && <p>Клуб ещё не настроил QR-код.</p>}
+      {IS_SPARTA && allowsLink && !settings?.payment_url && <p>Ссылка для оплаты пока недоступна.</p>}
       {(settings?.methods?.includes("cash") || settings?.methods?.includes("card") || (!settings?.methods && settings?.method === "club") || !settings) && <p>В клубе: {[settings?.methods?.includes("cash") && "наличные", settings?.methods?.includes("card") && "карта"].filter(Boolean).join(" или ") || "оплата в клубе"}.</p>}
-      {(settings?.methods?.includes("qr") || (!settings?.methods && settings?.method === "qr")) && settings.qr_url && (IS_SPARTA ? <div className="sport-payment-qr-block"><b>Оплата по QR-коду</b><img className="sport-payment-qr" src={settings.qr_url} width={220} height={220} alt="QR клуба для оплаты" /><p>Откройте приложение банка и наведите камеру на QR-код</p></div> : <img className="sport-payment-qr" src={settings.qr_url} width={220} height={220} alt="QR клуба для оплаты" />)}
+      {allowsQr && settings?.qr_url && (IS_SPARTA ? <div className="sport-payment-qr-block"><b>Оплата по QR-коду</b><img className="sport-payment-qr" src={settings.qr_url} width={220} height={220} alt="QR клуба для оплаты" /><p>Откройте приложение банка и наведите камеру на QR-код</p></div> : <img className="sport-payment-qr" src={settings.qr_url} width={220} height={220} alt="QR клуба для оплаты" />)}
       <div className="sport-payment-links">
         <button className="btn btn-black" type="button" onClick={() => void perform(async () => {
           await navigator.clipboard.writeText(activeMembership.payment!.amount.toFixed(2).replace(".", ","));
-          setMessage("Сумма скопирована.");
-        })}>Скопировать сумму{IS_SPARTA && ` — ${priceRub(activeMembership.payment.amount)}`}</button>
-        {(settings?.methods?.includes("link") || (!settings?.methods && settings?.method === "link")) && settings.payment_url && <a href={settings.payment_url} target="_blank" rel="noreferrer">Оплатить с телефона</a>}
+          if (IS_SPARTA) setCopiedPayment(activeMembership.payment!.id);
+          else setMessage("Сумма скопирована.");
+        })}>{copiedPayment === activeMembership.payment.id ? "Сумма скопирована" : "Скопировать сумму"}</button>
+        {allowsLink && settings?.payment_url && <a href={settings.payment_url} target="_blank" rel="noreferrer">Оплатить с телефона</a>}
       </div>
       <div className="sport-payment-actions">
-        <button className="btn btn-red" disabled={busy || !!activeMembership.payment.reviewRequestedAt} onClick={() => void perform(async () => {
+        <button className="btn btn-red" disabled={busy || !!activeMembership.payment.reviewRequestedAt || (IS_SPARTA && !!activeMembership.payment.overdue)} onClick={() => void perform(async () => {
           await sportRequest(GYM_SLUG, `/account/payments/${activeMembership.payment!.id}/review`, { method: "POST" });
           await refresh();
         })}>{activeMembership.payment.reviewRequestedAt ? "Ожидает проверки" : IS_SPARTA ? <>Я оплатил <Arrow /></> : "Я оплатил"}</button>
@@ -1662,7 +1723,7 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
 
 /* ---------------- modals ---------------- */
 
-function Modal({ onClose, children, centered = false, className = "", label = "Информация клуба", inline = false }: { onClose: () => void; children: React.ReactNode; centered?: boolean; className?: string; label?: string; inline?: boolean }) {
+function Modal({ onClose, children, centered = false, className = "", label = "Информация клуба", labelledBy, returnFocus, inline = false }: { onClose: () => void; children: React.ReactNode; centered?: boolean; className?: string; label?: string; labelledBy?: string; returnFocus?: React.RefObject<HTMLElement | null>; inline?: boolean }) {
   const panel = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
@@ -1679,16 +1740,22 @@ function Modal({ onClose, children, centered = false, className = "", label = "�
       const items = focusable();
       const first = items[0], last = items[items.length - 1];
       if (!first) { e.preventDefault(); return; }
-      if (e.shiftKey && (document.activeElement === first || document.activeElement === panel.current)) { e.preventDefault(); last.focus(); }
-      else if (!e.shiftKey && (document.activeElement === last || document.activeElement === panel.current)) { e.preventDefault(); first.focus(); }
+      const outsideItems = !items.some((item) => item === document.activeElement);
+      if (e.shiftKey && (document.activeElement === first || outsideItems)) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && (document.activeElement === last || outsideItems)) { e.preventDefault(); first.focus(); }
     };
     addEventListener("keydown", f);
-    return () => { removeEventListener("keydown", f); document.body.style.overflow = previousOverflow; if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true }); };
-  }, [inline]);
+    return () => {
+      removeEventListener("keydown", f);
+      document.body.style.overflow = previousOverflow;
+      const target = previousFocus?.isConnected && previousFocus !== document.body ? previousFocus : returnFocus?.current;
+      target?.focus({ preventScroll: true });
+    };
+  }, [inline, returnFocus]);
   if (inline) return <main className="sport-public-flow"><a href={APP_BASE_PATH} className="sport-public-back">← На сайт клуба</a><section className="sport-public-card">{children}</section></main>;
   return (
     <div className={`modal ${centered ? "modal-centered" : ""} ${className}`} onMouseDown={onClose}>
-      <div ref={panel} className="modal-box" role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} onMouseDown={(e) => e.stopPropagation()}>
+      <div ref={panel} className="modal-box" role="dialog" aria-modal="true" aria-labelledby={labelledBy} aria-label={labelledBy ? undefined : label} tabIndex={-1} onMouseDown={(e) => e.stopPropagation()}>
         <button className="modal-x" onClick={onClose} aria-label="Закрыть">
           <Close />
         </button>
@@ -1906,7 +1973,8 @@ function BookingModal({
         <button type="button" className="btn btn-black" onClick={() => setAgreementOpen(false)}>Вернуться к заявке</button>
       </> : <>
       {!IS_SPARTA && <p className="tag booking-eyebrow">Первый шаг на татами</p>}
-      <h2 className="m-title">{f.kind === "Пробное" ? "Пробная тренировка" : "Запись на тренировку"}</h2>
+      {inline ? <h1 className="m-title">{f.kind === "Пробное" ? "Пробная тренировка" : "Запись на тренировку"}</h1>
+        : <h2 className="m-title">{f.kind === "Пробное" ? "Пробная тренировка" : "Запись на тренировку"}</h2>}
       {initial.plan && <p className="m-text">{initial.plan.name} · {rub(initial.plan.price)}</p>}
       {!IS_SPARTA && <p className="booking-intro">Выберите занятие и оставьте контакт для подтверждения. Можно записать себя или ребёнка.</p>}
       <form

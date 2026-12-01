@@ -1319,6 +1319,7 @@ body:has(.sparta-header) .modal-box:has(.sport-booking-form) > .m-title {
 
 /* Sparta: prices, account and payment share the club's black, red and cream palette. */
 .sparta-prices { background: #101010; font-family: Inter, Arial, sans-serif; }
+.sparta-prices .membership-catalog { min-height: calc(100svh - var(--sparta-header-height, 66px)); }
 .sparta-prices .sparta-page-heading { min-height: 0; margin: 0; padding-block: clamp(24px, 3vw, 42px) 18px; background: #101010; }
 .sparta-prices .sparta-page-heading h1 { margin: 0; font: 900 clamp(32px, 4vw, 60px)/1.02 "Fira Sans", Inter, sans-serif; text-transform: uppercase; }
 .sparta-prices .membership-options { display: grid; grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: clamp(240px, 19vw, 290px); gap: 10px; align-items: stretch; overflow-x: auto; overflow-y: hidden; overscroll-behavior-inline: contain; scroll-snap-type: x mandatory; scrollbar-color: #d91d18 #383838; scrollbar-width: thin; padding-block: 4px 16px; }
@@ -1345,6 +1346,12 @@ body:has(.sparta-header) .modal-box:has(.sport-booking-form) > .m-title {
 .sparta-prices .membership-trial { background: #080808; border-color: #555; color: #fff; }
 .sparta-prices .membership-trial h2, .sparta-prices .membership-trial .membership-value { color: #fff; }
 .sparta-prices .membership-trial .membership-label, .sparta-prices .membership-trial .membership-intro { color: #ddd; }
+.sparta-prices .membership-unlimited { background: #c61916; color: #fff; }
+.sparta-prices .membership-unlimited :is(h2, .membership-label, .membership-label b, .membership-price small, .membership-price strong, .membership-terms summary, .membership-terms p),
+.sparta-prices .membership-unlimited li::before { color: #fff; }
+.sparta-prices .membership-unlimited li { border-color: #ffffff59; }
+.sparta-prices .membership-unlimited > .btn { background: #fff; color: #111; border-color: #fff; }
+.sparta-prices .membership-unlimited :is(button, summary):focus-visible { outline-color: #fff; }
 .sparta-prices .membership-help { display: none; }
 .sparta-prices .membership-faq { gap: clamp(24px, 6vw, 90px); padding-block: 64px 84px; }
 .sparta-prices .membership-faq h2 { margin: 0; font-family: "Fira Sans", Inter, sans-serif; }
@@ -1374,7 +1381,12 @@ body:has(.sparta-header) .modal-box:has(.sport-booking-form) > .m-title {
 .sport-overview-membership progress::-webkit-progress-value { background: #d91d18; }
 .sport-overview-membership progress::-moz-progress-bar { background: #d91d18; }
 .sport-overview-membership a { display: inline-flex; gap: 12px; align-items: center; justify-self: start; color: #fff; font-weight: 700; }
-.sport-overview-next > div { display: grid; gap: 5px; }
+.sport-overview-next > div { display: grid; gap: 5px; overflow-wrap: anywhere; }
+.sport-overview-next h3 { margin: 0; }
+.sport-overview-next > .btn { justify-self: start; min-height: 44px; }
+.sparta-account .sport-booking-status { color: #595959; }
+.sparta-account .sport-booking-status.status-confirmed { color: #21613d; }
+.sparta-account .sport-booking-status.status-new { color: #79500e; }
 .sparta-account .sport-profile-actions .btn { min-height: 44px; }
 
 .sport-payment-modal.sparta-payment { background: rgba(0, 0, 0, .66); }
@@ -1391,6 +1403,9 @@ body:has(.sparta-header) .modal-box:has(.sport-booking-form) > .m-title {
 .sport-payment-confirmation > span { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%; background: #d91d18; font-size: 26px; }
 .sport-payment-confirmation h2, .sport-payment-confirmation p { margin: 0; }
 .sport-payment-confirmation .btn { width: 100%; }
+.sparta-payment .sport-gift-payment { overflow-wrap: anywhere; }
+.sparta-payment .sport-gift-payment :is(h2, a:not(.btn)) { color: inherit; }
+.sparta-payment .sport-gift-payment .sport-payment-actions { width: 100%; }
 #root:has(.hdr) .sparta-account { padding-top: var(--sparta-header-height, 66px); }
 #root:has(.hdr) .sparta-account:not(.sport-public-checkout) .filters .btn { background: transparent; color: #111; }
 #root:has(.hdr) .sparta-account:not(.sport-public-checkout) .filters .btn[aria-pressed="true"] { background: #111; color: #fff; }
@@ -1398,12 +1413,19 @@ body:has(.sparta-header) .modal-box:has(.sport-booking-form) > .m-title {
 #root:has(.hdr) .sport-payment-modal.sparta-payment .sport-payment-actions .btn-black { background: #292929; color: #fff; }
 .sparta-account:not(.sport-public-checkout) .account-card > .btn { grid-column: 2; grid-row: 4; justify-self: start; max-width: 100%; white-space: normal; }
 @keyframes sport-payment-enter { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+@media (min-width: 1700px) {
+  .sparta-prices .membership-options { grid-auto-columns: min(290px, calc((100% - 50px) / 6)); }
+}
 @media (max-width: 768px) {
   .sparta-prices .membership-options { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: 86vw; overflow-x: auto; scroll-snap-type: x mandatory; }
   .sparta-prices .membership-faq { grid-template-columns: 1fr; gap: 20px; }
   .sparta-account:not(.sport-public-checkout) .account-card:has(.sport-participant-picker) { display: flex; flex-direction: column; gap: 14px; }
-  .sparta-account:not(.sport-public-checkout) .filters { flex-direction: row; overflow-x: auto; padding-bottom: 5px; }
-  .sparta-account:not(.sport-public-checkout) .filters .btn { flex: 0 0 auto; }
+  .sparta-account:not(.sport-public-checkout) .filters { flex-direction: row; flex-wrap: wrap; padding-bottom: 5px; }
+  .sparta-account:not(.sport-public-checkout) .filters .btn { flex: 1 1 auto; white-space: normal; }
   .sparta-account:not(.sport-public-checkout) .account-records { padding: 18px; }
+  .sparta-account :is(.sport-participant-picker, .sport-profile-details, .account-records, .form) > * { min-width: 0; overflow-wrap: anywhere; }
+  .sparta-account :is(input, select, .btn), .sport-public-flow :is(input, select, .btn, img) { max-width: 100%; }
+  .sparta-account .btn, .sport-public-flow .btn, .sparta-payment .btn { white-space: normal; }
+  .sparta-payment .sport-payment-links a { display: flex; width: 100%; min-height: 44px; align-items: center; justify-content: center; }
 }
 @media (prefers-reduced-motion: reduce) { .sparta-prices .membership-option, .sparta-prices .membership-option > .btn svg { transition: none; } .sport-payment-modal.sparta-payment .modal-box { animation: none; } }
