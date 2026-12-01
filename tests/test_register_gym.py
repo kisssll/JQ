@@ -205,3 +205,29 @@ async def test_sport_business_page_shows_success_banner_and_register_cta(client,
     submitted_resp = await client.get("/sport/business?submitted=999")
     assert submitted_resp.status_code == 200
     assert "Заявка на подключение клуба принята!" in submitted_resp.text
+
+
+async def test_sport_business_demo_is_public_and_read_only(client):
+    from html.parser import HTMLParser
+
+    class DemoControls(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.links = []
+            self.controls = []
+
+        def handle_starttag(self, tag, attrs):
+            if tag in {"form", "button", "input", "iframe"}:
+                self.controls.append(tag)
+            if tag == "a":
+                self.links.append(dict(attrs).get("href"))
+
+    landing = await client.get("/sport/business")
+    assert 'href="/sport/business/demo"' in landing.text
+    page = await client.get("/sport/business/demo")
+    assert page.status_code == 200
+    assert "Доступен только просмотр" in page.text
+    markup = DemoControls()
+    markup.feed(page.text)
+    assert markup.links == ["/sport/business"]
+    assert markup.controls == []
