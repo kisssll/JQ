@@ -1,6 +1,30 @@
 // static/src/js/business/dashboard.js
 import { confirmDialog, toastNetworkError } from '../ui-feedback.js';
 
+async function confirmBusinessOrder(order) {
+    const response = await fetch('/api/v1/payments/business/order', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(order),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Не удалось рассчитать заказ.');
+    const terms = data.terms;
+    const service = `${terms.salon_name} · ${terms.plan_name}`;
+    const period = `${terms.paid_days} календарных дней · ${terms.timezone}`;
+    const price = `${terms.monthly_rub} ₽ за 30 дней. Доплата за штат ${terms.extra_rub} ₽. Итого ${terms.total_rub} ₽.`;
+    const lines = [service, period, terms.starts_rule, price,
+        `До ${terms.staff_limit} мастеров. Функции: ${terms.functions.join(', ')}.`,
+        `Ключевые функции: ${terms.key_functions.join(', ')}.`, terms.renewal,
+        terms.order_email ? `Почта для уведомлений: ${terms.order_email}.` : '',
+        terms.trial_days ? `Пробный период: ${terms.trial_days} дней.` : '',
+        terms.action === 'manual' ? '' : 'При привязке карты спишется и вернётся 1 ₽.',
+        `Редакция лицензионной оферты ${terms.offer_version}. Подтверждаю полномочия оформить заказ.`];
+    const accepted = await confirmDialog({ title: 'Проверьте условия заказа', message: lines.filter(Boolean).join('\n'),
+        confirmText: 'Принять заказ и оферту' });
+    return accepted ? { quote_token: data.quote_token, order_accepted: true, order_email: order.order_email || null } : null;
+}
+
+window.confirmBusinessOrder = confirmBusinessOrder;
+
 (function() {
     // Переключение вкладок
     window.switchTab = function(tabName) {
@@ -164,15 +188,17 @@ import { confirmDialog, toastNetworkError } from '../ui-feedback.js';
             payBtn.addEventListener('click', async function() {
                 const salonId = this.dataset.salonId;
                 this.disabled = true;
-                setNote('Готовим оплату…');
                 try {
+                    const order = { salon_id: parseInt(salonId, 10), action: 'manual',
+                        months: parseInt((document.getElementById('billingMonths') || {}).value || '1', 10) };
+                    const acceptance = await confirmBusinessOrder(order);
+                    if (!acceptance) return;
+                    setNote('Готовим оплату…');
                     const res = await fetch('/api/v1/payments/business/manual-charge', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
-                            salon_id: parseInt(salonId, 10),
-                            // срок предоплаты: 1 месяц по умолчанию
-                            months: parseInt((document.getElementById('billingMonths') || {}).value || '1', 10),
+                            salon_id: order.salon_id, months: order.months, ...acceptance,
                         }),
                     });
                     const data = await res.json().catch(() => ({}));
@@ -184,7 +210,8 @@ import { confirmDialog, toastNetworkError } from '../ui-feedback.js';
                     setNote('Переходим к оплате…');
                     window.location = data.payment_url;
                 } catch (e) {
-                    setNote('Ошибка сети, попробуйте ещё раз.');
+                    setNote(e.message || 'Ошибка сети, попробуйте ещё раз.');
+                } finally {
                     this.disabled = false;
                 }
             });
@@ -218,17 +245,25 @@ import { confirmDialog, toastNetworkError } from '../ui-feedback.js';
             if (!btn) return;
             btn.addEventListener('click', async function() {
                 this.disabled = true;
-                setNote('Готовим привязку карты…');
                 try {
+                    const email = document.getElementById('billingOrderEmail');
+                    const order = { salon_id: parseInt(this.dataset.salonId, 10), action: 'enable_renewal',
+                        order_email: email && email.value.trim() ? email.value.trim() : null };
+                    const acceptance = await confirmBusinessOrder(order);
+                    if (!acceptance) return;
+                    setNote('Готовим привязку карты…');
                     const res = await fetch('/api/v1/payments/business/enable-auto-renew', {
                         method: 'POST', headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ salon_id: parseInt(this.dataset.salonId, 10) }),
+                        body: JSON.stringify({ salon_id: order.salon_id, ...acceptance }),
                     });
                     const data = await res.json().catch(() => ({}));
                     if (res.ok && data.payment_url) { window.location = data.payment_url; return; }
                     setNote(data.detail || 'Не удалось привязать карту.');
-                } catch (e) { setNote('Ошибка сети, попробуйте ещё раз.'); }
-                this.disabled = false;
+                } catch (e) {
+                    setNote(e.message || 'Ошибка сети, попробуйте ещё раз.');
+                } finally {
+                    this.disabled = false;
+                }
             });
         });
 

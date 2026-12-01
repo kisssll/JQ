@@ -25,6 +25,7 @@ from app.services.subscription import (
 )
 from app.services import panel_guide
 from app.services.tariffs import TARIFF_CATALOG, compute_amount, resolve_plan_for_employee_count
+from app.utils.timezone import format_access_deadline
 from app.web.tariff_presentation import all_plans
 
 # Статус читается цветом, а не только текстом. Цвета — из токенов: раньше тут
@@ -67,6 +68,7 @@ def _tariff_cards(current_plan, suggested: str) -> str:
         )
         # custom оплачивается не сам — по нему оставляют заявку
         period = f'<span class="billing-plan-period">{view["period"]}</span>' if view["period"] else ""
+        separate = f'<span class="billing-plan-size">{e(view["separate_terms"])}</span>' if view["separate_terms"] else ""
         cards += f"""
         <label class="billing-plan{' is-current' if is_current else ''}" data-plan="{plan}">
             <input type="radio" name="billing-plan" value="{plan}"{' checked' if is_checked else ''}>
@@ -77,6 +79,7 @@ def _tariff_cards(current_plan, suggested: str) -> str:
             <span class="billing-plan-size">{view["size"]}</span>
             <span class="billing-plan-price">{view["price"]}{period}</span>
             <ul class="billing-plan-features">{features}</ul>
+            {separate}
         </label>"""
     return cards
 
@@ -221,7 +224,7 @@ async def render_billing_tab(
     if status == SalonSubscriptionStatus.TRIALING and salon.trial_ends_at:
         lines.append(f"бесплатно до {salon.trial_ends_at.strftime(_DATE_FMT)}")
     elif salon.subscription_expires_at:
-        lines.append(f"оплачено до {salon.subscription_expires_at.strftime(_DATE_FMT)}")
+        lines.append(f"оплачено до {e(format_access_deadline(salon.subscription_expires_at, salon.timezone))}")
     status_line = " · ".join(lines)
 
     # Доступ истёк — объясняем последствия прямо, без поиска причин
@@ -294,6 +297,9 @@ async def render_billing_tab(
             buttons.append(f'<button id="billingCancelSubBtn" class="btn-outline billing-btn is-danger" '
                            f'data-salon-id="{salon.id}">Отменить подписку</button>')
         actions_html = (
+            '<p class="billing-muted"><a href="/license" target="_blank" rel="noopener">Лицензионная оферта</a></p>'
+            f'<label for="billingOrderEmail" class="billing-muted">Почта для уведомлений об автопродлении</label> '
+            f'<input id="billingOrderEmail" type="email" autocomplete="email" value="{e(salon.email or "")}">'
             f'<div class="billing-actions">{"".join(buttons)}</div>'
             f'<p class="checkout-note billing-note" id="billing-note"></p>'
         )

@@ -704,7 +704,7 @@ async def render_business_dashboard(db: AsyncSession, user, salon: Salon, member
             f'{billing_link}</div>'
         )
         show_publish_gate_modal = can_publish
-    elif has_access(salon) and needs_booking_agreement(salon):
+    elif salon.published_at is None and has_access(salon) and needs_booking_agreement(salon):
         moderation_banner = (
             '<div class="billing-banner">Для приёма клиентских записей владелец подтверждает оферту и поручение. '
             f'<a href="/business/dashboard?salon_id={salon.id}&amp;tab=billing">Открыть документы</a></div>'
@@ -774,6 +774,11 @@ async def render_business_dashboard(db: AsyncSession, user, salon: Salon, member
                 f'(до {deadline}). {w("banner_trial_tail")}'
                 f'{_billing_link("var(--color-warning)")}</div>'
             )
+            if needs_booking_agreement(salon):
+                moderation_banner += (
+                    '<p>Для записи подтвердите оферту и поручение '
+                    f'<a href="/business/dashboard?salon_id={salon.id}&amp;tab=billing">во вкладке «Тариф»</a>.</p>'
+                )
 
     publish_gate_modal_html = ""
     if show_publish_gate_modal:

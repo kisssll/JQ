@@ -164,10 +164,12 @@ async def test_manual_charge_sends_receipt_to_kassa(client, db_session, monkeypa
     """Сквозная проверка: ручная оплата действительно кладёт Receipt в Init,
     а сумма позиций сходится с суммой платежа."""
     from datetime import datetime, timedelta, timezone
+    from unittest.mock import AsyncMock
 
     from sqlalchemy import select
 
     from app.core.security import get_password_hash
+    from app.services.tkassa import _sign
     from app.models.models import (
         Master, OWNER_DEFAULT_PERMISSIONS, Payment, Salon, SalonMember,
         SalonModerationStatus, SalonRole, SalonSubscriptionStatus, User, UserRole,
@@ -195,6 +197,7 @@ async def test_manual_charge_sends_receipt_to_kassa(client, db_session, monkeypa
                       latitude=1.0, longitude=1.0, city="Томск", is_active=True,
                       creator_id=owner.id, email="buh@salon.ru",
                       moderation_status=SalonModerationStatus.APPROVED,
+                      booking_agreement={"processing_version": "test-processing"},
                       business_tier="lite",
                       subscription_status=SalonSubscriptionStatus.ACTIVE,
                       subscription_expires_at=datetime.now(timezone.utc) + timedelta(days=5))
@@ -222,9 +225,21 @@ async def test_manual_charge_sends_receipt_to_kassa(client, db_session, monkeypa
     assert r.status_code == 200, r.text
     client.cookies.set("access_token", r.json()["access_token"])
 
-    r = await client.post("/api/v1/payments/business/manual-charge",
-                          json={"salon_id": salon_id, "months": 2})
+    order = {"salon_id": salon_id, "months": 2}
+    rejected = await client.post("/api/v1/payments/business/manual-charge", json=order)
+    assert rejected.status_code == 400
+    quoted = await client.post("/api/v1/payments/business/order", json={**order, "action": "manual"})
+    assert quoted.status_code == 200, quoted.text
+    quote = quoted.json()
+    terms = quote["terms"]
+    assert terms["paid_days"] == 60 and terms["total_rub"] == "1198.00"
+    assert terms["order_email"] == "buh@salon.ru" and terms["offer_version"]
+    confirmed = {**order, "quote_token": quote["quote_token"], "order_accepted": True}
+    stale = await client.post("/api/v1/payments/business/manual-charge", json={**confirmed, "months": 1})
+    assert stale.status_code == 409
+    r = await client.post("/api/v1/payments/business/manual-charge", json=confirmed)
     assert r.status_code == 200, r.text
+    assert (await client.post("/api/v1/payments/business/manual-charge", json=confirmed)).status_code == 409
 
     receipt = fake.init_kwargs["receipt"]
     assert receipt is not None, "Receipt обязан уходить в кассу"
@@ -239,6 +254,21 @@ async def test_manual_charge_sends_receipt_to_kassa(client, db_session, monkeypa
         )).scalars().first()
         assert payment.receipt_status == "pending"
         assert _sum(receipt) == rubles_to_kopecks(Decimal(str(payment.amount)))
+        assert payment.order_terms["accepted_at"] and payment.order_terms["accepted_by_user_id"] == owner.id
+        assert {k: payment.order_terms[k] for k in terms} == terms
+        invoice_id = payment.invoice_id
+        prior_end = (await db.get(Salon, salon_id)).subscription_expires_at
+    monkeypatch.setattr("app.api.v1.endpoints.payments._announce_payment", AsyncMock())
+    signed = {"TerminalKey": "T", "OrderId": invoice_id, "Success": "true", "Status": "CONFIRMED",
+              "PaymentId": "pay-cap", "ErrorCode": "", "Amount": "119800", "Pan": "", "ExpDate": ""}
+    webhook = {**signed, "Success": True, "Amount": 119800, "Token": _sign(signed, "P")}
+    for _ in range(2):
+        assert (await client.post("/api/v1/payments/tkassa/notify", json=webhook)).text == "OK"
+    async with db_session() as db:
+        salon = await db.get(Salon, salon_id)
+        payment = await db.scalar(select(Payment).where(Payment.invoice_id == invoice_id))
+        assert payment.licensed_from == prior_end
+        assert payment.licensed_until == prior_end + timedelta(days=60) == salon.access_until
 
 
 # ── Уведомление доходит, чек контролируется ──────────────────────────────────

@@ -698,6 +698,9 @@ class Payment(Base):
     # salon.subscription_amount ПОСЛЕ успешной верификации; сама верификация
     # идёт на 1₽ (amount выше), эта сумма нигде с клиента не списывается напрямую.
     target_amount: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    order_terms: Mapped[Optional[dict]] = mapped_column(JSON(none_as_null=True))
+    licensed_from: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    licensed_until: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
 
     # Наш идентификатор счёта (OrderId для Т-Кассы) — уникален, генерируем
     # сами (uuid4 hex).

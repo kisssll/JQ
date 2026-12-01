@@ -14,11 +14,11 @@ import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import PlainTextResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -31,6 +31,7 @@ from app.models.models import (
     SubscriptionTier, User,
 )
 from app.services.receipts import subscription_receipt, verification_receipt
+from app.services.business_orders import build_terms, confirmed_terms, read_quote, sign_quote
 from app.services.tkassa import TKassaClient, TKassaError, verify_notification
 from app.services.tariffs import (
     MODEL_TARIFF_CATALOG, TariffError, compute_amount, resolve_plan_for_employee_count,
@@ -79,7 +80,13 @@ def _notify_urls(kind: str) -> tuple[str, str, str]:
     )
 
 
-class InitPaymentRequest(BaseModel):
+class OrderAcceptance(BaseModel):
+    quote_token: Optional[str] = Field(default=None, max_length=16000)
+    order_accepted: bool = False
+    order_email: Optional[EmailStr] = None
+
+
+class InitPaymentRequest(OrderAcceptance):
     salon_id: int
     plan: str
     auto_renew: bool
@@ -89,7 +96,7 @@ class InitPaymentRequest(BaseModel):
     receipt_email: Optional[str] = None
 
 
-class ManualChargeRequest(BaseModel):
+class ManualChargeRequest(OrderAcceptance):
     salon_id: int
     receipt_email: Optional[str] = None
     # За сколько месяцев платим вперёд. 1 — обычная помесячная оплата;
@@ -99,6 +106,19 @@ class ManualChargeRequest(BaseModel):
 
 class CancelAutoRenewRequest(BaseModel):
     salon_id: int
+
+
+class EnableAutoRenewRequest(OrderAcceptance):
+    salon_id: int
+
+
+class BusinessOrderRequest(BaseModel):
+    salon_id: int
+    action: Literal["manual", "trial_renewal", "enable_renewal"]
+    months: int = 1
+    plan: Optional[str] = None
+    employee_count: Optional[int] = None
+    order_email: Optional[EmailStr] = None
 
 
 def _adopt_receipt_email(salon, value: Optional[str]) -> None:
@@ -131,7 +151,7 @@ async def init_business_payment(
     не трогаем — само автосписание начнётся только после trial_ends_at.
     """
     await check_salon_permission(db, current_user, body.salon_id, "manage_tariff")
-    salon = await db.get(Salon, body.salon_id)
+    salon = await db.get(Salon, body.salon_id, with_for_update=True)
     if salon is None:
         raise HTTPException(status_code=404, detail="Салон не найден")
 
@@ -163,6 +183,12 @@ async def init_business_payment(
         )
     )).scalar() or 0
 
+    quote = None
+    if body.auto_renew:
+        order_request = BusinessOrderRequest(salon_id=salon.id, action="trial_renewal", plan=body.plan,
+                                             employee_count=body.employee_count, order_email=body.order_email)
+        quote, terms = await _accept_business_order(db, salon, current_user, body, order_request)
+
     now = datetime.now(timezone.utc)
     salon.business_tier = body.plan
     salon.auto_renew = body.auto_renew
@@ -176,10 +202,11 @@ async def init_business_payment(
 
     _require_enabled()
     _adopt_receipt_email(salon, body.receipt_email)
+    _adopt_receipt_email(salon, terms["order_email"])
     payment = Payment(
         salon_id=salon.id, plan=body.plan, kind=PaymentKind.VERIFICATION,
         amount=float(VERIFICATION_AMOUNT), target_amount=float(amount),
-        invoice_id=uuid.uuid4().hex,
+        invoice_id=quote["jti"], order_terms=confirmed_terms(terms, current_user.id),
     )
     db.add(payment)
     await db.flush()
@@ -221,6 +248,75 @@ async def _receipt_contacts(db: AsyncSession, target, kind: str) -> tuple[Option
     return getattr(target, "email", None), getattr(target, "phone", None)
 
 
+async def _business_order_terms(db, salon, body: BusinessOrderRequest, at: datetime):
+    from app.services.subscription import settle_proration
+
+    if not salon.booking_agreement:
+        raise HTTPException(status_code=409, detail="Подтвердите оферту и поручение во вкладке «Тариф».")
+    active_masters = await db.scalar(select(func.count(Master.id)).where(
+        Master.salon_id == salon.id, Master.is_active.is_(True),
+    ))
+    trial_days = 0
+    extra = Decimal("0.00")
+    if body.action == "manual":
+        if not salon.business_tier:
+            raise HTTPException(status_code=400, detail="Сначала выберите тариф")
+        if not 1 <= body.months <= MAX_PREPAY_MONTHS:
+            raise HTTPException(status_code=400, detail=f"Выберите срок от 1 до {MAX_PREPAY_MONTHS} месяцев.")
+        if salon.proration_from and salon.proration_from > at:
+            raise HTTPException(status_code=409, detail="Доплата изменилась. Запросите новый расчёт.")
+        plan = resolve_plan_for_employee_count(active_masters)
+        extra = Decimal(str(settle_proration(salon, at)))
+    elif body.action == "trial_renewal":
+        plan = body.plan
+        active_masters = body.employee_count if body.employee_count is not None else active_masters
+        trial_days = SOLO_TRIAL_DAYS if salon.panel_mode == SalonPanelMode.SOLO else TRIAL_DAYS
+    else:
+        plan = salon.business_tier
+    try:
+        monthly = compute_amount(plan, active_masters)
+    except TariffError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    contact_email, _ = await _receipt_contacts(db, salon, "business")
+    contact_email = body.order_email or contact_email
+    if body.action != "manual" and not contact_email:
+        raise HTTPException(status_code=400, detail="Укажите почту для уведомлений об автопродлении.")
+    return build_terms(salon=salon, action=body.action, plan=plan, masters=active_masters,
+                       months=body.months if body.action == "manual" else 1, monthly=monthly,
+                       extra=extra, contact_email=contact_email, trial_days=trial_days)
+
+
+@router.post("/business/order")
+async def quote_business_order(body: BusinessOrderRequest, current_user: User = Depends(get_current_user),
+                               db: AsyncSession = Depends(get_db)):
+    _require_enabled()
+    await check_salon_permission(db, current_user, body.salon_id, "manage_tariff")
+    salon = await db.get(Salon, body.salon_id)
+    if salon is None:
+        raise HTTPException(status_code=404, detail="Салон не найден")
+    now = datetime.now(timezone.utc)
+    terms = await _business_order_terms(db, salon, body, now)
+    actor_id = current_user.id
+    await db.rollback()
+    return {"terms": terms, "quote_token": sign_quote(terms, actor_id, now)}
+
+
+async def _accept_business_order(db, salon, actor, acceptance, body: BusinessOrderRequest):
+    if not acceptance.order_accepted:
+        raise HTTPException(status_code=400, detail="Подтвердите условия заказа и редакцию оферты.")
+    try:
+        quote = read_quote(acceptance.quote_token, actor.id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    existing = await db.scalar(select(Payment.id).where(Payment.invoice_id == quote["jti"]))
+    if existing is not None:
+        raise HTTPException(status_code=409, detail="Платёж по этому заказу уже подготовлен.")
+    terms = await _business_order_terms(db, salon, body, datetime.fromisoformat(quote["as_of"]))
+    if quote["terms"] != terms:
+        raise HTTPException(status_code=409, detail="Условия заказа изменились. Проверьте новый расчёт.")
+    return quote, terms
+
+
 def _plan_title(plan: str, catalog=None) -> str:
     """Человеческое имя тарифа для чека: в Description исторически уходит
     машинный код (lite/business), а в чеке «тариф "lite"» выглядит дико."""
@@ -247,45 +343,18 @@ async def manual_business_charge(
     со штатом, без ручного переключения."""
     _require_enabled()
     await check_salon_permission(db, current_user, body.salon_id, "manage_tariff")
-    salon = await db.get(Salon, body.salon_id)
+    salon = await db.get(Salon, body.salon_id, with_for_update=True)
     if salon is None:
         raise HTTPException(status_code=404, detail="Салон не найден")
-    if not salon.business_tier:
-        raise HTTPException(status_code=400, detail="Сначала выберите тариф")
-
-    active_masters = (await db.execute(
-        select(func.count(Master.id)).where(Master.salon_id == salon.id, Master.is_active == True)  # noqa: E712
-    )).scalar() or 0
-    plan = resolve_plan_for_employee_count(active_masters)
-
-    try:
-        amount = compute_amount(plan, active_masters)
-    except TariffError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-
-    months = int(body.months if body.months is not None else 1)
-    if months < 1:
-        raise HTTPException(status_code=400, detail="Срок оплаты — минимум 1 месяц")
-    if months > MAX_PREPAY_MONTHS:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Оплатить можно максимум на {MAX_PREPAY_MONTHS} месяцев вперёд",
-        )
-
-    salon.business_tier = plan
+    order_request = BusinessOrderRequest(salon_id=salon.id, action="manual", months=body.months,
+                                         order_email=body.order_email)
+    quote, terms = await _accept_business_order(db, salon, current_user, body, order_request)
+    plan, months = terms["plan"], terms["months"]
+    monthly, amount = Decimal(terms["monthly_rub"]), Decimal(terms["total_rub"])
     _adopt_receipt_email(salon, body.receipt_email)
-    # Тариф × срок предоплаты + доплата, накопленная за рост штата внутри уже
-    # оплаченного месяца (register_headcount): в момент найма денег не берём,
-    # они падают в следующий платёж.
-    # Досчитываем доплату до момента счёта: последний отрезок (с прошлого
-    # изменения штата до оплаты) иначе остался бы неоплаченным.
-    from app.services.subscription import settle_proration
-    pending = Decimal(str(settle_proration(salon)))
-    monthly = amount  # до умножения на срок — нужна для позиции чека
-    amount = (amount * months + pending).quantize(Decimal("0.01"))
     payment = Payment(
         salon_id=salon.id, plan=plan, kind=PaymentKind.MANUAL,
-        amount=float(amount), months=months, invoice_id=uuid.uuid4().hex,
+        amount=float(amount), months=months, invoice_id=quote["jti"], order_terms=confirmed_terms(terms, current_user.id),
     )
     db.add(payment)
     await db.flush()
@@ -394,7 +463,7 @@ async def change_business_plan(
 
 @router.post("/business/enable-auto-renew")
 async def enable_auto_renew(
-    body: CancelAutoRenewRequest,
+    body: EnableAutoRenewRequest,
     request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -407,26 +476,21 @@ async def enable_auto_renew(
     """
     _require_enabled()
     await check_salon_permission(db, current_user, body.salon_id, "manage_tariff")
-    salon = await db.get(Salon, body.salon_id)
+    salon = await db.get(Salon, body.salon_id, with_for_update=True)
     if salon is None:
         raise HTTPException(status_code=404, detail="Салон не найден")
     if not salon.business_tier:
         raise HTTPException(status_code=400, detail="Сначала выберите тариф")
 
-    active_masters = (await db.execute(
-        select(func.count(Master.id)).where(
-            Master.salon_id == salon.id, Master.is_active == True,  # noqa: E712
-        )
-    )).scalar() or 0
-    try:
-        amount = compute_amount(salon.business_tier, active_masters)
-    except TariffError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+    order_request = BusinessOrderRequest(salon_id=salon.id, action="enable_renewal", order_email=body.order_email)
+    quote, terms = await _accept_business_order(db, salon, current_user, body, order_request)
+    amount = Decimal(terms["monthly_rub"])
+    _adopt_receipt_email(salon, terms["order_email"])
 
     payment = Payment(
         salon_id=salon.id, plan=salon.business_tier, kind=PaymentKind.VERIFICATION,
         amount=float(VERIFICATION_AMOUNT), target_amount=float(amount),
-        invoice_id=uuid.uuid4().hex,
+        invoice_id=quote["jti"], order_terms=confirmed_terms(terms, current_user.id),
     )
     db.add(payment)
     await db.flush()
@@ -562,14 +626,14 @@ async def cancel_model_auto_renew(
 # ── Вебхук Т-Кассы ──────────────────────────────────────────────────────────
 
 
-async def _target_for_payment(db: AsyncSession, payment: Payment):
+async def _target_for_payment(db: AsyncSession, payment: Payment, *, lock: bool = False):
     """Salon или User, на кого заведён платёж, + метка для текстов/редиректов.
     Оба типа несут одинаковый набор полей подписки (subscription_status,
     auto_renew, trial_ends_at, subscription_expires_at, recurring_token,
     subscription_amount, card_last4) — код ниже работает с любым из них."""
     if payment.salon_id:
-        return await db.get(Salon, payment.salon_id), "business"
-    return await db.get(User, payment.user_id), "model"
+        return await db.get(Salon, payment.salon_id, with_for_update=lock), "business"
+    return await db.get(User, payment.user_id, with_for_update=lock), "model"
 
 
 def _target_label(target, kind: str) -> str:
@@ -591,8 +655,8 @@ async def _announce_payment(db: AsyncSession, payment: Payment, target, kind: st
 
     months = max(1, int(payment.months or 1))
     total = Decimal(str(payment.amount or 0))
-    # Тариф на момент оплаты знает сам плательщик — сумма подписки без доплаты
-    monthly = Decimal(str(target.subscription_amount or 0))
+    terms = payment.order_terms or {}
+    monthly = Decimal(terms.get("monthly_rub") or str(target.subscription_amount or 0))
     if monthly <= 0 or monthly * months > total:
         monthly = (total / months).quantize(Decimal("0.01"))
 
@@ -600,11 +664,12 @@ async def _announce_payment(db: AsyncSession, payment: Payment, target, kind: st
     catalog = None if kind == "business" else MODEL_TARIFF_CATALOG
     await notify_payment_success(
         db, target, kind,
-        plan_title=_plan_title(payment.plan or "", catalog),
+        plan_title=terms.get("plan_name") or _plan_title(payment.plan or "", catalog),
         monthly=monthly, months=months, total=total,
         access_until=getattr(target, "access_until", None),
         receipt_to=(email or phone) if payment.receipt_status != "none" else None,
         salon_email=getattr(target, "email", None) if kind == "business" else None,
+        order_timezone=terms.get("timezone"),
     )
 
 
@@ -639,7 +704,7 @@ async def tkassa_notify(request: Request, db: AsyncSession = Depends(get_db)):
     success = bool(payload.get("Success"))
 
     payment = (
-        await db.execute(select(Payment).where(Payment.invoice_id == order_id))
+        await db.execute(select(Payment).where(Payment.invoice_id == order_id).with_for_update())
     ).scalar_one_or_none()
     if payment is None:
         logger.error("tkassa/notify: платёж с OrderId=%r не найден", order_id)
@@ -655,7 +720,7 @@ async def tkassa_notify(request: Request, db: AsyncSession = Depends(get_db)):
                                     "ReceiptDatetime", "FnNumber")):
         if payment.receipt_status != "done":
             payment.receipt_status = "done"
-            await db.commit()
+            await db.flush()
 
     # Идемпотентность — только для ПОВТОРНОГО подтверждения оплаты. Возврат
     # приходит по тому же PaymentId уже успешного платежа, и прежняя проверка
@@ -663,11 +728,13 @@ async def tkassa_notify(request: Request, db: AsyncSession = Depends(get_db)):
     if (payment.status == PaymentStatus.SUCCEEDED
             and payment.provider_transaction_id == payment_id
             and status not in _REFUND_STATUSES):
+        await db.commit()
         return PlainTextResponse("OK")
     if payment.status == PaymentStatus.REFUNDED and status in _REFUND_STATUSES:
+        await db.commit()
         return PlainTextResponse("OK")  # повтор уведомления о возврате
 
-    target, kind = await _target_for_payment(db, payment)
+    target, kind = await _target_for_payment(db, payment, lock=True)
     if target is None:
         return PlainTextResponse("OK")
 
@@ -699,15 +766,19 @@ async def tkassa_notify(request: Request, db: AsyncSession = Depends(get_db)):
                 )
                 return PlainTextResponse("OK")
         else:
-            now = datetime.now(timezone.utc)
+            now = payment.paid_at
             base = (
                 target.subscription_expires_at
                 if target.subscription_expires_at and target.subscription_expires_at > now
                 else now
             )
             from app.services.subscription import apply_successful_payment
-            # Предоплата вперёд: продлеваем на весь оплаченный срок, а не на месяц
-            apply_successful_payment(target, base + timedelta(days=30 * max(1, payment.months or 1)))
+            payment.licensed_from = base
+            payment.licensed_until = base + timedelta(days=30 * max(1, payment.months or 1))
+            if kind == "business" and payment.order_terms and base <= now:
+                target.business_tier = payment.plan
+            current_masters = payment.order_terms.get("active_masters") if payment.order_terms else None
+            apply_successful_payment(target, payment.licensed_until, active_masters=current_masters)
             target.subscription_status = SalonSubscriptionStatus.ACTIVE
             if kind == "business" and target.hidden_reason == "billing":
                 # Оплатили после того, как салон уже скрыли за неоплату
