@@ -1349,7 +1349,7 @@ body:has(.sparta-header) .modal-box:has(.sport-booking-form) > .m-title {
 .sparta-prices .membership-unlimited > .btn { background: #fff; color: #111; border-color: #fff; }
 .sparta-prices .membership-unlimited :is(button, summary):focus-visible { outline-color: #fff; }
 .sparta-prices .membership-help { display: none; }
-.sparta-prices .membership-faq { gap: clamp(24px, 6vw, 90px); padding-block: clamp(24px, 4vw, 52px) 64px; }
+.sparta-prices .membership-faq { gap: clamp(24px, 6vw, 90px); padding-block: 0 64px; }
 .sparta-prices .membership-faq h2 { margin: 0; font-family: "Fira Sans", Inter, sans-serif; }
 .sparta-prices .membership-faq details { border: 0; border-bottom: 1px solid #545454; background: transparent; }
 .sparta-prices .membership-faq summary span { color: #ed3029; }
