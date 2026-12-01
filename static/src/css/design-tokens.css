@@ -251,6 +251,7 @@
     --color-surface-alt: #211c1f;         /* наша промежуточная ступень */
     --color-surface-2: #272124;           /* её приподнятые элементы */
     --color-secondary: #33242b;
+    --color-hair-preview: #fefefe;       /* фон остаётся в цвете самих иллюстраций */
 
     --color-text: #f2eaec;                /* её --ink */
     --color-heading: #f2eaec;
