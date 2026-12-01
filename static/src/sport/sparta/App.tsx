@@ -2448,6 +2448,7 @@ function Admin({
   }, [bookingPage, bookingRevision, gym, needsTime, search, slug, status, tab]);
   const newCount = bookingCounts.new;
   const [paymentPage, setPaymentPage] = useState(1);
+  const [deletingPayment, setDeletingPayment] = useState<string>();
   const [paymentRevision, refreshPayments] = useState(0);
   const [journal, setJournal] = useState<{ payments: Payment[]; total: number; summary: {
     received: number; paidForMonth: number; pending: number; reviewCount: number; monthCount: number;
@@ -2511,6 +2512,22 @@ function Admin({
       setActionError("");
     } catch (error) {
       setActionError(error instanceof Error ? error.message : "Не удалось отменить отметку оплаты");
+    }
+  };
+  const deletePayment = async (payment: Payment) => {
+    if (deletingPayment || !window.confirm(`Удалить заявку на оплату «${payment.plan}» на имя «${payment.name}»? Счёт и связанный неоплаченный абонемент будут удалены.`)) return;
+    setDeletingPayment(payment.id);
+    setActionError("");
+    try {
+      await sportRequest(slug, `/payments/${encodeURIComponent(payment.id)}`, { method: "DELETE" });
+      if (paymentPage > 1 && journal?.payments.length === 1) {
+        setPaymentPage((page) => page === paymentPage ? page - 1 : page);
+      }
+      refreshPayments((value) => value + 1);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : "Не удалось удалить заявку на оплату");
+    } finally {
+      setDeletingPayment(undefined);
     }
   };
   const addPayment = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -2873,6 +2890,9 @@ function Admin({
                           }} /></label>
                           {allowedPaymentMethods.map((code) => <button key={code} onClick={() => markPaid(p.id, paymentMethodLabels[code])}>{paymentMethodLabels[code]}</button>)}
                           {p.reviewRequestedAt && <button onClick={() => undoPaid(p.id)}>Перевод не найден</button>}
+                          <button type="button" className="ghost" disabled={!!deletingPayment} onClick={() => void deletePayment(p)}>
+                            {deletingPayment === p.id ? "Удаляем…" : "Удалить заявку"}
+                          </button>
                         </>
                       )}
                       {canConfirmPayments && p.status === "paid" && <button className="ghost" onClick={() => undoPaid(p.id)}>Отменить отметку</button>}

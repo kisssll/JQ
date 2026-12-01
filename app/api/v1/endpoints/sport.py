@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import Date, Numeric, String, Time, case, cast, exists, func, or_, select, true, update
+from sqlalchemy import Date, Numeric, String, Time, case, cast, delete, exists, func, or_, select, true, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -2176,6 +2176,38 @@ async def update_sport_payment_status(
         payment.paid_at = datetime.now(timezone.utc)
     await db.commit()
     return {"ok": True, "status": status_value, "payment": _sport_payment_card(payment, organization)}
+
+
+@router.delete("/organizations/{slug}/payments/{payment_id}")
+async def delete_sport_payment(request: Request, slug: str, payment_id: int, db: AsyncSession = Depends(get_db)):
+    organization = await _organization(db, slug, published_only=False)
+    if organization is None:
+        raise HTTPException(404, "Спортивная организация не найдена")
+    _, membership, _ = await _gym_access(request, db, organization.id)
+    if not _can_sport(membership, "confirm_payments"):
+        raise HTTPException(403, "Нет прав для удаления заявок на оплату")
+
+    # Use the same lock order as checkout and invoice linking.
+    await db.scalar(select(SportParticipant.id)
+        .join(SportClientMembership, SportClientMembership.participant_id == SportParticipant.id)
+        .join(SportPayment, SportPayment.membership_id == SportClientMembership.id)
+        .where(SportPayment.organization_id == organization.id, SportPayment.id == payment_id)
+        .with_for_update(of=SportParticipant))
+    payment = await db.scalar(select(SportPayment).where(
+        SportPayment.organization_id == organization.id, SportPayment.id == payment_id,
+    ).with_for_update())
+    if payment is None:
+        raise HTTPException(404, "Заявка на оплату не найдена")
+    if payment.status != "pending":
+        raise HTTPException(409, "Подтверждённую оплату нельзя удалить")
+
+    membership_id = payment.membership_id
+    await db.delete(payment)
+    if membership_id is not None:
+        await db.flush()
+        await db.execute(delete(SportClientMembership).where(SportClientMembership.id == membership_id))
+    await db.commit()
+    return {"ok": True}
 
 
 @router.post("/organizations/{slug}/manage/profile")

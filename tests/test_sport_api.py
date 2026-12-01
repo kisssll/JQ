@@ -1794,6 +1794,45 @@ async def test_second_club_combines_months_only_when_enabled(client, db_session,
     assert [part["month"] for part in combined["parts"]] == ["2029-12", "2030-01"]
 
 
+async def test_staff_can_delete_a_pending_payment_and_its_membership(client, db_session):
+    base, club_id = await _sport_owner_panel(client, db_session)
+    owner_cookie = client.cookies.get("access_token")
+    async with db_session() as db:
+        club = await db.get(SportOrganization, club_id)
+        participant = SportParticipant(organization_id=club_id, user_id=club.creator_id,
+                                       identity_key="self", name="Тестовый клиент", kind="self")
+        outsider = User(phone="+79990001917", full_name="Другой клиент", hashed_password="unused", role=UserRole.CLIENT)
+        db.add_all([participant, outsider])
+        await db.flush()
+        membership = SportClientMembership(participant_id=participant.id, plan_name="Тестовый",
+                                           starts_on=date(2029, 12, 1), ends_on=date(2029, 12, 31))
+        db.add(membership)
+        await db.flush()
+        pending = SportPayment(organization_id=club_id, membership_id=membership.id, member_name=participant.name,
+                               plan_name="Тестовый", amount=1000, payment_date=date(2029, 12, 1), month="2029-12",
+                               review_requested_at=datetime(2029, 12, 1, tzinfo=timezone.utc))
+        paid = SportPayment(organization_id=club_id, member_name=participant.name, plan_name="Оплаченный",
+                            amount=1000, payment_date=date(2029, 12, 1), month="2029-12", status="paid")
+        db.add_all([pending, paid])
+        await db.flush()
+        pending_id, paid_id, membership_id, outsider_id = pending.id, paid.id, membership.id, outsider.id
+        await db.commit()
+
+    url = f"{base}/payments/{pending_id}"
+    client.cookies.set("access_token", create_access_token(outsider_id))
+    assert (await client.delete(url)).status_code == 403
+    client.cookies.set("access_token", owner_cookie)
+    assert (await client.delete(f"{base}/payments/{paid_id}")).status_code == 409
+    deleted = await client.delete(url)
+    assert deleted.status_code == 200, deleted.text
+    assert (await client.delete(url)).status_code == 404
+    journal = await client.get(f"{base}/manage/payment-journal", params={"month": "2029-12-01", "status": "review"})
+    assert journal.json()["total"] == 0
+    async with db_session() as db:
+        assert await db.get(SportClientMembership, membership_id) is None
+        assert await db.get(SportPayment, paid_id) is not None
+
+
 async def test_payment_journal_keeps_old_reviews_and_matches_report_totals(client, db_session):
     from datetime import date, timezone
     from app.models.sport import SportPayment
