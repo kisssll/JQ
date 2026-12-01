@@ -16,6 +16,8 @@ import asyncio
 import logging
 
 from maxapi import Bot, Dispatcher
+from maxapi.enums.chat_type import ChatType
+from maxapi.enums.message_link_type import MessageLinkType
 from maxapi.filters.command import Command, CommandStart
 from maxapi.filters.contact import Contact as ContactFilter
 from maxapi.types.attachments.buttons.callback_button import CallbackButton
@@ -28,6 +30,7 @@ from maxapi.utils.inline_keyboard import InlineKeyboardBuilder
 from app.core.config import settings
 from app.core.limiter import get_redis
 from app.schemas.user import try_normalize_phone
+from app.services import max_login
 from app.services.otp import (
     TG_STATUS_CONFIRMED,
     TG_STATUS_PENDING,
@@ -229,6 +232,59 @@ async def _link_existing_account(event, chat_id: int, user_id: int,
     )
 
 
+async def on_web_login_command(event: MessageCreated, args: list[str]) -> None:
+    if not max_login.bot_url() or event.message.recipient.chat_type != ChatType.DIALOG:
+        return
+    chat_id, user_id = event.get_ids()
+    if chat_id is None or user_id is None:
+        return
+    paired = len(args) == 1 and await max_login.pair(
+        args[0], _pending_key(user_id), chat_id, user_id, event.message.timestamp,
+    )
+    if paired:
+        await event.bot.send_message(
+            chat_id=chat_id,
+            text="Если вы сами начали вход в Руми, нажмите «Поделиться контактом». "
+                 "Мы сверим номер с указанным на сайте.",
+            attachments=_contact_kb(),
+        )
+    else:
+        await event.bot.send_message(
+            chat_id=chat_id,
+            text="Запрос входа недействителен. Вернитесь на сайт Руми и начните вход через MAX заново.",
+        )
+
+
+async def _confirm_web_login(event: MessageCreated, contact, token: str) -> None:
+    if not max_login.bot_url() or event.message.recipient.chat_type != ChatType.DIALOG:
+        return
+    chat_id, user_id = event.get_ids()
+    if chat_id is None or user_id is None:
+        return
+    link = event.message.link
+    phone = None if link and link.type == MessageLinkType.FORWARD else max_login.verified_phone(
+        contact.payload, user_id,
+    )
+    if phone is None:
+        await event.bot.send_message(
+            chat_id=chat_id,
+            text="Поделитесь своим контактом с помощью кнопки в чате.",
+            attachments=_contact_kb(),
+        )
+        return
+
+    result = await max_login.confirm(
+        token.removeprefix(max_login.PENDING_PREFIX), _pending_key(user_id),
+        phone, chat_id, user_id, event.message.timestamp,
+    )
+    messages = {
+        "confirmed": "Номер подтверждён. Вернитесь на вкладку Руми и нажмите «Продолжить вход».",
+        "wrong_phone": "Номер MAX отличается от указанного на сайте Руми. Проверьте номер и начните вход заново.",
+        "expired": "Запрос входа устарел. Вернитесь на сайт Руми и начните вход через MAX заново.",
+    }
+    await event.bot.send_message(chat_id=chat_id, text=messages[result])
+
+
 async def on_contact(event: MessageCreated, contact) -> None:
     chat_id, user_id = event.get_ids()
     r = get_redis()
@@ -239,6 +295,10 @@ async def on_contact(event: MessageCreated, contact) -> None:
             text="Не вижу активного подтверждения. Вернитесь на сайт Руми и "
                  "нажмите «Подтвердить в MAX», затем поделитесь контактом.",
         )
+        return
+
+    if token.startswith(max_login.PENDING_PREFIX):
+        await _confirm_web_login(event, contact, token)
         return
 
     payload = getattr(contact, "payload", None)
@@ -840,6 +900,7 @@ async def main() -> None:
     dp.bot_started()(on_bot_started)
     dp.message_created(ContactFilter())(on_contact)
     dp.message_created(CommandStart())(on_start_command)
+    dp.message_created(Command("login"))(on_web_login_command)
     # Команды быстрого меню. Регистрируем до свободного текста: иначе
     # on_free_message примет «/bookings» за обычное сообщение.
     dp.message_created(Command("bookings"))(on_bookings_command)

@@ -92,6 +92,10 @@
     /* Тёмный блок на светлой странице (подвал, плашки): её --cherry. */
     --color-dark: #36061b;
 
+    /* Заливка кнопки MAX общая для обеих тем. */
+    --brand-max-fill: #472ed1;
+    --brand-max-fill-hover: #3821af;
+
     /* Палитра Руми Спорт — молочный фон и синие акценты. */
     --rumi-sport-white: #ffffff;
     --rumi-sport-ink: #101d33;
@@ -247,6 +251,7 @@
     --color-surface-alt: #211c1f;         /* наша промежуточная ступень */
     --color-surface-2: #272124;           /* её приподнятые элементы */
     --color-secondary: #33242b;
+    --color-hair-preview: #fefefe;       /* фон остаётся в цвете самих иллюстраций */
 
     --color-text: #f2eaec;                /* её --ink */
     --color-heading: #f2eaec;
