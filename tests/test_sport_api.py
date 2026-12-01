@@ -1,4 +1,4 @@
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from io import BytesIO
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -14,11 +14,14 @@ from app.models.models import ConsentDocument, User, UserConsent, UserRole
 from app.models.sport import (
     SportBooking,
     SportCoach,
+    SportClientMembership,
     SportDiscipline,
     SportGalleryImage,
     SportGymMember,
     SportMembershipPlan,
     SportOrganization,
+    SportParticipant,
+    SportPayment,
     SportTraining,
     SportVenue,
 )
@@ -1288,6 +1291,119 @@ async def test_customer_checkout_freezes_payment_and_review_is_idempotent(client
     active = await client.get(f"{base}/manage/active-members")
     assert active.status_code == 200, active.text
     assert [item["id"] for item in active.json()["members"]] == [participant_id]
+
+
+async def test_membership_report_and_active_members_use_the_same_paid_date_rule(client, db_session, monkeypatch):
+    from app.api.v1.endpoints import sport
+
+    class ClubClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2029, 12, 14, 19, tzinfo=timezone.utc).astimezone(tz)
+
+    monkeypatch.setattr(sport, "datetime", ClubClock)
+    base, club_id = await _sport_owner_panel(client, db_session)
+    check_date = date(2029, 12, 15)
+    first = date(2029, 12, 1)
+    last = date(2029, 12, 31)
+    async with db_session() as db:
+        club = await db.get(SportOrganization, club_id)
+        club.payment_settings = {"timezone": "Asia/Tomsk"}
+        gym_id = await db.scalar(select(SportTraining.id).where(SportTraining.organization_id == club_id))
+
+        def participant(name):
+            item = SportParticipant(organization_id=club_id, user_id=club.creator_id,
+                                    identity_key=name, name=name, kind="child", age=12)
+            db.add(item)
+            return item
+
+        primary = participant("Первый")
+        awaiting = participant("Ожидает")
+        other = participant("Исключён")
+        fillers = [participant(f"Участник {index:02d}") for index in range(30)]
+        await db.flush()
+
+        def membership(person, title, starts, ends, *, gym=None):
+            item = SportClientMembership(participant_id=person.id, plan_name=title,
+                                         starts_on=starts, ends_on=ends, training_id=gym)
+            db.add(item)
+            return item
+
+        starting = membership(primary, "Первый день", check_date, last, gym=gym_id)
+        ending = membership(primary, "Последний день", first, check_date, gym=gym_id)
+        pending = membership(awaiting, "Ожидает оплаты", first, last, gym=gym_id)
+        unregistered = membership(other, "Без записи об оплате", first, last, gym=gym_id)
+        future = membership(other, "Будущий", check_date + timedelta(days=1), last)
+        expired = membership(other, "Истёкший", first, check_date - timedelta(days=1))
+        open_ended = membership(other, "Без даты окончания", first, None)
+        filler_memberships = [membership(person, "Групповой", first, last) for person in fillers]
+        await db.flush()
+
+        def payment(item, person, status):
+            row = SportPayment(organization_id=club_id, client_id=club.creator_id, membership_id=item.id,
+                               member_name=person.name, plan_name=item.plan_name, amount=1000,
+                               payment_date=first, month="2029-12", status=status)
+            db.add(row)
+            return row
+
+        payment(starting, primary, "paid")
+        payment(ending, primary, "paid")
+        pending_payment = payment(pending, awaiting, "pending")
+        for item in (future, expired, open_ended):
+            payment(item, other, "paid")
+        for item, person in zip(filler_memberships, fillers):
+            payment(item, person, "paid")
+        await db.flush()
+        boundary_ids = {starting.id, ending.id}
+        pending_id, payment_id, unregistered_id = pending.id, pending_payment.id, unregistered.id
+        primary_id, awaiting_id = primary.id, awaiting.id
+        await db.commit()
+
+    async def report(status="active", **params):
+        response = await client.get(f"{base}/manage/reports/memberships", params={
+            "start": first.isoformat(), "end": check_date.isoformat(), "status": status, **params,
+        })
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    async def members(**params):
+        response = await client.get(f"{base}/manage/active-members", params=params)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    first_page = await report()
+    second_page = await report(page=2)
+    assert first_page["asOf"] == second_page["asOf"] == check_date.isoformat()
+    assert first_page["total"] == second_page["total"] == first_page["summary"]["active"] == 32
+    assert len(first_page["memberships"]) == 30 and len(second_page["memberships"]) == 2
+    active_ids = [item["id"] for page in (first_page, second_page) for item in page["memberships"]]
+    assert len(set(active_ids)) == 32 and boundary_ids <= set(active_ids)
+    assert set(item["id"] for item in (await report(gym="Тестовый зал"))["memberships"]) == boundary_ids
+    waiting = await report("pending", gym="Тестовый зал")
+    assert waiting["total"] == waiting["summary"]["pending"] == 1
+    assert [(item["id"], item["paymentStatus"]) for item in waiting["memberships"]] == [(pending_id, "pending")]
+    missing = await report("unregistered")
+    assert missing["total"] == missing["summary"]["unregistered"] == 1
+    assert [(item["id"], item["paymentStatus"]) for item in missing["memberships"]] == [(unregistered_id, None)]
+
+    member_first = await members()
+    member_second = await members(page=2, as_of=check_date.isoformat())
+    assert member_first["asOf"] == member_second["asOf"] == check_date.isoformat()
+    assert member_first["total"] == member_second["total"] == 31
+    assert member_first["has_more"] and not member_second["has_more"]
+    member_ids = [item["id"] for page in (member_first, member_second) for item in page["members"]]
+    assert len(member_first["members"]) == 30 and len(member_second["members"]) == 1
+    assert len(set(member_ids)) == len(member_ids) == 31
+    assert primary_id in member_ids and awaiting_id not in member_ids
+
+    paid = await client.post(f"{base}/payments/{payment_id}/status", data={"status": "paid", "method": "QR"})
+    assert paid.status_code == 200, paid.text
+    assert (await report("pending"))["total"] == 0
+    assert (await report())["total"] == 33
+    assert pending_id in {item["id"] for item in (await report(gym="Тестовый зал"))["memberships"]}
+    paid_members = await members()
+    assert paid_members["total"] == 32
+    assert awaiting_id in {item["id"] for item in paid_members["members"]}
 
 
 async def test_sparta_combined_payment_is_one_receipt_with_monthly_allocations(client, db_session, monkeypatch):

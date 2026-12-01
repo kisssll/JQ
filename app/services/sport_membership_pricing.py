@@ -37,7 +37,7 @@ def membership_quote(price: int, month: date, today: date, settings: dict) -> Me
     return MembershipQuote(amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP), starts, ends, due)
 
 
-def membership_checkout_parts(price: int, today: date, settings: dict) -> dict:
+def membership_checkout_parts(price: int, today: date, settings: dict, *, include_next: bool | None = None) -> dict:
     month = today.replace(day=1)
     current = membership_quote(price, month, today, settings)
     start = settings.get("proration_start_day") or 11
@@ -54,7 +54,8 @@ def membership_checkout_parts(price: int, today: date, settings: dict) -> dict:
             bandEnd=month.replace(day=min(band["end"], current.ends_on.day)).isoformat(),
         )
     parts = {month.strftime("%Y-%m"): part}
-    if prorated and settings.get("include_next_month"):
+    add_next_month = include_next if include_next is not None else prorated and settings.get("include_next_month")
+    if add_next_month:
         next_month = current.ends_on + timedelta(days=1)
         full = membership_quote(price, next_month, today, settings)
         parts[next_month.strftime("%Y-%m")] = {**full.payload(), "kind": "full"}

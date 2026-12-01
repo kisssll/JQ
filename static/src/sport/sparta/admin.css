@@ -868,6 +868,8 @@
 .admin-document-row { display: grid; grid-template-columns: minmax(0, 1fr) 8rem auto; }
 .admin-document-row > a { overflow-wrap: anywhere; }
 .admin-document-status { font-size: .875rem; }
+.admin-settings-nav { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; }
+.admin-settings-nav button[aria-pressed="true"] { background: var(--sport-primary); border-color: var(--sport-primary); color: var(--sport-btn-text); }
 @media (max-width: 600px) {
   .admin-document-row { grid-template-columns: minmax(0, 1fr) auto; }
   .admin-document-row .admin-form-actions { grid-column: 1 / -1; }

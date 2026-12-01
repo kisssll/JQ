@@ -106,16 +106,24 @@ export default function AdminClients({ slug, current }: { slug: string; current:
   const selectDay = (date: string) => { setDay(date); setClient(null); setOffset(0); };
 
   const [activePage, setActivePage] = useState(1);
-  const active = useSportPage<{ members: { id: number; name: string; representative: string | null; phone: string }[]; has_more: boolean }>(
-    slug, `/manage/active-members?page=${activePage}`,
+  const [activeDate, setActiveDate] = useState("");
+  const activeParams = new URLSearchParams({ page: String(activePage) });
+  if (activeDate) activeParams.set("as_of", activeDate);
+  const active = useSportPage<{ members: { id: number; name: string; representative: string | null; phone: string }[]; asOf: string; total: number; has_more: boolean }>(
+    slug, `/manage/active-members?${activeParams}`,
   );
   return <section aria-labelledby="admin-clients-title">
     <h1 id="admin-clients-title" className="adm-h">Клиенты</h1>
     <details className="admin-editor">
-      <summary>Клиенты с действующим абонементом</summary>
+      <summary>Активные участники</summary>
+      <label>Дата проверки <input type="date" value={activeDate || active.data?.asOf || current} onChange={(event) => {
+        setActiveDate(event.target.value); setActivePage(1);
+      }} /></label>
+      {activeDate && <button className="admin-secondary" type="button" onClick={() => { setActiveDate(""); setActivePage(1); }}>Сегодня</button>}
+      {active.data && <p>Дата проверки: <time dateTime={active.data.asOf}>{shortDate(active.data.asOf)}</time> · Уникальных участников: {active.data.total}</p>}
       {active.error && <p role="alert">{active.error}</p>}
       {active.data?.members.map((member) => <p key={member.id}>{member.name} · {member.phone}{member.representative && member.representative !== member.name ? ` · ${member.representative}` : ""}</p>)}
-      {active.data?.members.length === 0 && <p>Действующих абонементов пока нет.</p>}
+      {active.data?.total === 0 && <p>На эту дату нет участников с оплаченным действующим абонементом.</p>}
       <button className="admin-secondary" disabled={activePage === 1} onClick={() => setActivePage(activePage - 1)}>Назад</button>
       <button className="admin-secondary" disabled={!active.data?.has_more} onClick={() => setActivePage(activePage + 1)}>Далее</button>
     </details>

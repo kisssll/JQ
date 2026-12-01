@@ -8,7 +8,7 @@ type PaymentReport = {
   summary: { received: number; pending: number; overdue: number; paidForMonth: number };
   assigned: PaymentReport["summary"];
   unassigned: PaymentReport["summary"];
-  payments: { id: string; name: string; plan: string; amount: number; month: string; status: string; paidAt: string; gym: string | null }[];
+  payments: { id: string; name: string; plan: string; amount: number; month: string; status: string; paidAt: string; gym: string | null; buyerName?: string; paidOn?: string; parts?: { month: string }[] }[];
 };
 
 type AttendanceReport = {
@@ -18,16 +18,17 @@ type AttendanceReport = {
 };
 
 type TrialReport = { signed: number; visited: number; converted: number; start: string; end: string; conversionDays: number };
-type MembershipStatus = "active" | "soon" | "expired" | "renewed";
+type MembershipStatus = "active" | "pending" | "unregistered" | "soon" | "expired" | "renewed";
 type MembershipReport = {
-  total: number; summary: Record<MembershipStatus, number>;
+  total: number; asOf: string; summary: Record<MembershipStatus, number>;
   paidByMonth: { month: string; amount: number }[];
-  memberships: { id: number; name: string; plan: string; startsOn: string; endsOn: string | null; paymentStatus: string; gym: string | null }[];
+  memberships: { id: number; name: string; plan: string; startsOn: string; endsOn: string | null; paymentStatus: "paid" | "pending" | null; gym: string | null }[];
 };
 type Report = PaymentReport | AttendanceReport | TrialReport | MembershipReport;
 
 const membershipLabels: Record<MembershipStatus, string> = {
-  active: "Действующие", soon: "Заканчиваются за 7 дней", expired: "Истекли в периоде", renewed: "Продлены в периоде",
+  active: "Активные", pending: "Ожидают оплаты", unregistered: "Оплата не зарегистрирована",
+  soon: "Заканчиваются за 7 дней", expired: "Истекли в периоде", renewed: "Продлены в периоде",
 };
 
 const money = (value: number) => `${value.toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ₽`;
@@ -36,7 +37,7 @@ export default function AdminReports({ slug, gyms, coaches, disciplines, current
   slug: string; gyms: Gym[]; coaches: Coach[]; disciplines: Discipline[]; current: string;
   finances: boolean; attendance: boolean; initialKind?: "payments" | "attendance" | "trials" | "memberships";
 }) {
-  const [kind, setKind] = useState(initialKind ?? (finances ? "payments" : "attendance"));
+  const [kind, setKind] = useState<NonNullable<typeof initialKind> | "membership_sales">(initialKind ?? (finances ? "payments" : "attendance"));
   const [period, setPeriod] = useState({ start: `${current.slice(0, 7)}-01`, end: current, gym: "", discipline: "", coach_id: "" });
   const [page, setPage] = useState(1);
   const [data, setData] = useState<Report>();
@@ -48,7 +49,8 @@ export default function AdminReports({ slug, gyms, coaches, disciplines, current
     if (period.coach_id) params.set("coach_id", period.coach_id);
   }
   if (kind === "memberships") params.set("status", membershipStatus);
-  const path = `/manage/reports/${kind}?${params}`;
+  if (kind === "membership_sales") params.set("scope", "membership_sales");
+  const path = `/manage/reports/${kind === "membership_sales" ? "payments" : kind}?${params}`;
   useEffect(() => {
     const controller = new AbortController();
     setData(undefined);
@@ -66,6 +68,7 @@ export default function AdminReports({ slug, gyms, coaches, disciplines, current
       {attendance && <option value="attendance">Посещаемость</option>}
       {attendance && finances && <option value="trials">Пробные тренировки</option>}
       {finances && <option value="memberships">Абонементы</option>}
+      {finances && <option value="membership_sales">Продажи абонементов</option>}
     </select></label>
     <form className="admin-editor admin-editor-grid admin-report-filters" onSubmit={(event) => {
       event.preventDefault();
@@ -94,6 +97,11 @@ export default function AdminReports({ slug, gyms, coaches, disciplines, current
     {error && <p role="alert">{error}</p>}
     {!data && !error && <p role="status">Загружаем отчёт…</p>}
     {data && "payments" in data && <>
+      {kind === "membership_sales" ? <>
+        <a className="admin-secondary" href={`/api/v1/sport/organizations/${encodeURIComponent(slug)}${path}&format=xlsx`}>Скачать Excel</a>
+        <p>Покупок за период: {data.total}</p>
+        {!data.total && <p>За выбранный период оплаченных абонементов нет.</p>}
+      </> : <>
       <a className="admin-secondary" href={`/api/v1/sport/organizations/${encodeURIComponent(slug)}${path}&format=csv`}>Скачать CSV</a>
       <div className="admin-report-panels">
       {[{ name: period.gym || "Оплаты по залам", amounts: data.assigned }, { name: "Оплаты без привязки к залу", amounts: data.unassigned }].map(({ name, amounts }) => <div className="admin-editor" key={name}>
@@ -106,10 +114,12 @@ export default function AdminReports({ slug, gyms, coaches, disciplines, current
         </dl>
       </div>)}
       </div>
+      </>}
       {data.payments.length > 0 && <ul className="admin-report-list">
         {data.payments.map((payment) => <li key={payment.id}>
-          <span><strong>{payment.name}</strong><small>{payment.plan} · {payment.month}</small></span>
-          <span><strong>{money(payment.amount)}</strong><small>{payment.paidAt || "Ожидается"} · {payment.gym || "Зал не привязан"}</small></span>
+          <span><strong>{payment.name}</strong><small>{payment.plan} · {payment.parts?.map((part) => part.month).join(", ") || payment.month}</small>
+            {kind === "membership_sales" && <small>Покупатель: {payment.buyerName || "не указан"}</small>}</span>
+          <span><strong>{money(payment.amount)}</strong><small>{payment.paidOn || payment.paidAt || "Ожидается"} · {payment.gym || "Зал не привязан"}</small></span>
         </li>)}
       </ul>}
     </>}
@@ -144,7 +154,7 @@ export default function AdminReports({ slug, gyms, coaches, disciplines, current
           <dd>{money(amount)}</dd>
         </div>)}
       </dl>}
-      <p>Действие абонементов проверяется на последний день периода.</p>
+      <p>Дата проверки: <time dateTime={data.asOf}>{data.asOf}</time> · Абонементов в выбранной категории: {data.total}</p>
       <div className="seg">{(Object.entries(membershipLabels) as [MembershipStatus, string][]).map(([status, label]) =>
         <button type="button" key={status} aria-pressed={membershipStatus === status} onClick={() => {
           setMembershipStatus(status); setPage(1);
@@ -152,7 +162,9 @@ export default function AdminReports({ slug, gyms, coaches, disciplines, current
       {data.memberships.length > 0 && <ul className="admin-report-list">
         {data.memberships.map((item) => <li key={item.id}>
           <span><strong>{item.name}</strong><small>{item.plan}{item.gym && ` · ${item.gym}`}</small></span>
-          <span>{item.startsOn} — {item.endsOn || "Не указана"}<small>{item.paymentStatus === "paid" ? "Оплачено" : "Ожидается оплата"}</small></span>
+          <span>{item.startsOn} — {item.endsOn || "Не указана"}<small>{item.paymentStatus === "paid" ? "Оплачено"
+            : item.paymentStatus === null ? "Оплата не зарегистрирована"
+            : item.startsOn <= data.asOf && item.endsOn && item.endsOn >= data.asOf ? "Действует, ожидает оплаты" : "Ожидает оплаты"}</small></span>
         </li>)}
       </ul>}
     </>}
