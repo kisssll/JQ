@@ -10,7 +10,7 @@ from app.web.components.icons import (
 from app.core.config import settings
 from app.services.tariffs import compute_amount
 import json
-from app.web.pages.legal import BUSINESS_OFFER_VERSION, LEGAL_VERSION
+from app.web.pages.legal import BUSINESS_OFFER_VERSION, LEGAL_VERSION, PROCESSING_TERMS_VERSION
 
 TARIFFS = {
     "lite": {
@@ -206,6 +206,11 @@ def render_business_checkout_page(plan: str = "business", user=None, for_master:
                                         <input type="checkbox" class="consent-check-input" id="consent-checkbox">
                                         <span class="consent-check-text">Я даю согласие на обработку персональных данных на условиях
                                             <a href="/consent" target="_blank" rel="noopener">Согласия</a>.</span>
+                                    </label>
+                                    <label class="consent-check" style="margin-top: 0.6rem;">
+                                        <input type="checkbox" class="consent-check-input" id="processing-checkbox">
+                                        <span class="consent-check-text">Для приёма клиентских записей принимаю
+                                            <a href="/processing" target="_blank" rel="noopener">поручение на обработку данных посетителей</a>.</span>
                                     </label>
                                     <p class="consent-note">Как мы обрабатываем данные — в
                                         <a href="/privacy" target="_blank" rel="noopener">Политике обработки персональных данных</a>.</p>
@@ -439,6 +444,10 @@ def render_business_checkout_page(plan: str = "business", user=None, for_master:
             fd.append('plan', plan);
             fd.append('offer_accepted', '1');
             fd.append('offer_version', '{BUSINESS_OFFER_VERSION}');
+            if (document.getElementById('processing-checkbox').checked) {{
+                fd.append('processing_accepted', '1');
+                fd.append('processing_version', '{PROCESSING_TERMS_VERSION}');
+            }}
             fd.append('pd_consent', '1');
             fd.append('consent_version', '{LEGAL_VERSION}');
             if (forMaster) {{

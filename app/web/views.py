@@ -11,7 +11,7 @@ from app.core.config import settings
 from app.services.live_accounts import live_master, salon_has_live_owner
 from app.models.models import Salon, User, Master, Service as ServiceModel
 from app.web.directions import logout
-from app.services.subscription import access_clause
+from app.services.subscription import booking_access_clause
 from app.services.price import format_service_price
 from app.web.pages.home import render_home_page
 from app.web.pages.login import render_login_page         
@@ -1441,7 +1441,7 @@ async def sitemap_xml(db: AsyncSession = Depends(get_db)):
         Salon.is_deleted == False,  # noqa: E712
         Salon.moderation_status == SalonModerationStatus.APPROVED,
         Salon.published_at.isnot(None),
-        access_clause(Salon),  # тариф: доступ открыт
+        booking_access_clause(Salon),
         Salon.is_hidden == False,  # noqa: E712
         salon_has_live_owner(),  # аккаунт владельца не отключён (решение 0016)
     )

@@ -4,7 +4,7 @@ from app.web.components.footer import render_footer
 from app.web.components.styles import get_base_styles
 from app.web.components.yandex_maps import render_yandex_maps_script, yandex_maps_enabled
 from app.web.cities import DEFAULT_CITY, city_options_html
-from app.web.pages.legal import BUSINESS_OFFER_VERSION, LEGAL_VERSION
+from app.web.pages.legal import BUSINESS_OFFER_VERSION, LEGAL_VERSION, PROCESSING_TERMS_VERSION
 
 
 def render_register_salon_page(user=None, error: str = "") -> str:
@@ -102,6 +102,12 @@ def render_register_salon_page(user=None, error: str = "") -> str:
                         </label>
                         <input type="hidden" name="offer_version" value="{BUSINESS_OFFER_VERSION}">
                         <input type="hidden" name="consent_version" value="{LEGAL_VERSION}">
+                        <label class="consent-check">
+                            <input type="checkbox" name="processing_accepted" value="1" class="consent-check-input">
+                            <span class="consent-check-text">Для приёма клиентских записей принимаю
+                                <a href="/processing" target="_blank" rel="noopener">поручение на обработку данных посетителей</a>.</span>
+                        </label>
+                        <input type="hidden" name="processing_version" value="{PROCESSING_TERMS_VERSION}">
                         <p class="consent-note">Доступ к работе открывается после подтверждения заявки платформой.
                             Как мы обрабатываем данные — в
                             <a href="/privacy" target="_blank" rel="noopener">Политике</a>.</p>
@@ -110,7 +116,7 @@ def render_register_salon_page(user=None, error: str = "") -> str:
                     <button type="submit" class="btn-primary" style="width: 100%; padding: 1rem; font-size: 1rem;">Отправить заявку</button>
                 </form>
 
-                <p class="text-muted" style="text-align: center; margin-top: 1rem; font-size: 0.8rem;">Салон появится в каталоге и станет доступен для записи после проверки модератором.</p>
+                <p class="text-muted" style="text-align: center; margin-top: 1rem; font-size: 0.8rem;">Для онлайн-записи подтвердите поручение и опубликуйте кабинет после его проверки.</p>
             </div>
         </div>
         {render_footer(user, "business")}

@@ -580,6 +580,7 @@ class Salon(Base):
     rejection_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     # Факт и время принятия оферты при подаче заявки.
     offer_accepted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    booking_agreement: Mapped[Optional[dict]] = mapped_column(JSON(none_as_null=True))
     # Публикация после модерации: одобрение админом (moderation_status=approved)
     # больше НЕ выбрасывает салон в каталог автоматически. Владелец сам жмёт
     # «Опубликовать» в шапке панели → проставляется published_at. NULL = прошёл
