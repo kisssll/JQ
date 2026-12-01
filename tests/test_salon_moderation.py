@@ -1,14 +1,15 @@
 """Модерация регистрации бизнеса: заявка pending → одобрение/отклонение,
 гейт публичного показа и записи, обязательная оферта."""
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 
-from app.web.pages.legal import BUSINESS_OFFER_VERSION, LEGAL_VERSION
+from app.web.pages.legal import BUSINESS_OFFER_VERSION, LEGAL_VERSION, PROCESSING_TERMS_VERSION
 from app.core.security import get_password_hash
 from app.models.models import (
-    User, UserRole, Salon, SalonModerationStatus, Master, Service,
+    User, UserRole, Salon, SalonMember, SalonModerationStatus, SalonRole, Master, Service,
 )
+from app.services.subscription import start_trial
 from tests.conftest import register_user
 
 ADMIN_PHONE = "+79995551001"
@@ -86,6 +87,46 @@ async def test_booking_blocked_for_pending_salon(client, db_session):
         "master_id": master_id, "service_id": service_id, "start_time": start.isoformat(),
     })
     assert r.status_code == 403, r.text
+
+
+async def test_trial_booking_requires_offer_and_processing_for_this_salon(client, db_session):
+    from app.api.v1.endpoints.bookings import _salon_bookable
+
+    owner_phone = "+79995551031"
+    owner_id = await _mk_user(db_session, owner_phone)
+    salon_id = await _mk_salon(db_session, SalonModerationStatus.APPROVED, owner_id, name="Пробный салон Бета")
+    master_id, service_id = await _mk_master_service(db_session, salon_id, owner_id)
+    async with db_session() as db:
+        salon = await db.get(Salon, salon_id)
+        salon.offer_accepted_at = datetime.now(timezone.utc)
+        old_date = salon.offer_accepted_at
+        start_trial(salon, 14)
+        db.add(SalonMember(salon_id=salon_id, user_id=owner_id, role=SalonRole.OWNER,
+                           is_creator=True, permissions={}))
+        await db.commit()
+    assert "Пробный салон Бета" not in (await client.get("/salons")).text
+    booking = {
+        "master_id": master_id, "service_id": service_id,
+        "start_time": (datetime.now() + timedelta(days=1)).replace(hour=12).isoformat(),
+    }
+    user = await register_user(client, "+79995551032")
+    client.cookies.set("access_token", user["access_token"])
+    assert (await client.post("/api/v1/bookings", json=booking)).status_code == 403
+    accept = "/api/v1/business/my-salon/booking-agreement"
+    form = {"salon_id": salon_id, "offer_version": BUSINESS_OFFER_VERSION,
+            "processing_version": PROCESSING_TERMS_VERSION, "offer_accepted": "1", "processing_accepted": "1"}
+    assert (await client.post(accept, data=form)).status_code == 403
+    await _login(client, owner_phone, "Bizpass1")
+    assert (await client.post(accept, data={**form, "processing_accepted": ""})).status_code == 400
+    assert (await client.post(accept, data=form)).status_code == 303
+    async with db_session() as db:
+        salon = await db.get(Salon, salon_id)
+        assert salon.offer_accepted_at == old_date
+        assert salon.booking_agreement["offer_version"] == BUSINESS_OFFER_VERSION
+        assert salon.booking_agreement["processing_version"] == PROCESSING_TERMS_VERSION
+        assert salon.booking_agreement["accepted_by_user_id"] == owner_id
+        assert await _salon_bookable(db, master_id)
+    assert "Пробный салон Бета" in (await client.get("/salons")).text
 
 
 # ── Регистрация: обязательная оферта + статус pending ────────────────────────

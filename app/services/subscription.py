@@ -18,6 +18,8 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional
 
+from sqlalchemy import or_
+
 from app.services.tariffs import (
     TARIFF_CATALOG, TariffError, compute_amount, resolve_plan_for_employee_count,
 )
@@ -70,6 +72,21 @@ def has_access(target) -> bool:
 def access_clause(model):
     """SQL-условие «доступ по тарифу открыт» для выборок каталога."""
     return model.access_until > _now()
+
+
+def needs_booking_agreement(salon) -> bool:
+    trial_end = _aware(salon.trial_ends_at)
+    expires = _aware(salon.subscription_expires_at)
+    return not salon.booking_agreement and trial_end is not None and (expires is None or expires <= trial_end)
+
+
+def booking_access_clause(model):
+    """Доступ к записи в пробном периоде требует подтверждённого поручения."""
+    return access_clause(model) & or_(
+        model.booking_agreement.is_not(None),
+        model.trial_ends_at.is_(None),
+        model.subscription_expires_at > model.trial_ends_at,
+    )
 
 
 # ── Доплата за рост штата ────────────────────────────────────────────────────

@@ -1,5 +1,5 @@
 # app/api/v1/endpoints/business.py
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, Form, status
 from fastapi.responses import RedirectResponse
@@ -30,8 +30,8 @@ from app.api.deps import (
 )
 from app.services.analytics_service import AnalyticsService
 from app.services.consent_service import add_consents
-from app.web.pages.legal import BUSINESS_OFFER_VERSION, LEGAL_VERSION
-from app.services.subscription import has_access
+from app.web.pages.legal import BUSINESS_OFFER_VERSION, LEGAL_VERSION, PROCESSING_TERMS_VERSION
+from app.services.subscription import has_access, needs_booking_agreement
 from app.services import panel_sections
 from app.core.config import settings
 from app.core.limiter import limiter
@@ -179,6 +179,46 @@ def _add_business_consents(db, user, request, source):
     )
 
 
+def _booking_agreement(user, now):
+    return {
+        "offer_version": BUSINESS_OFFER_VERSION,
+        "processing_version": PROCESSING_TERMS_VERSION,
+        "accepted_by_user_id": user.id,
+        "accepted_at": now.isoformat(),
+    }
+
+
+@router.post("/my-salon/booking-agreement")
+async def accept_booking_agreement(
+    request: Request,
+    salon_id: int = Form(...),
+    offer_version: str = Form(""),
+    processing_version: str = Form(""),
+    offer_accepted: str = Form(""),
+    processing_accepted: str = Form(""),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    membership = await check_salon_permission(db, current_user, salon_id, "manage_tariff")
+    if membership.role != SalonRole.OWNER:
+        raise HTTPException(status_code=403, detail="Подтвердить документы может владелец кабинета.")
+    if (offer_accepted, processing_accepted, offer_version, processing_version) != (
+        "1", "1", BUSINESS_OFFER_VERSION, PROCESSING_TERMS_VERSION,
+    ):
+        raise HTTPException(status_code=400, detail="Подтвердите действующие редакции оферты и поручения.")
+    salon = await db.scalar(select(Salon).where(Salon.id == salon_id).with_for_update())
+    if salon is None:
+        raise HTTPException(status_code=404, detail="Салон не найден")
+    if not salon.booking_agreement:
+        now = datetime.now(timezone.utc)
+        salon.booking_agreement = _booking_agreement(current_user, now)
+        add_consents(db, versions=[(ConsentDocument.OFFER, BUSINESS_OFFER_VERSION)],
+                     source="beauty_booking_agreement", user_id=current_user.id,
+                     phone=current_user.phone, request=request)
+        await db.commit()
+    return RedirectResponse(f"/business/dashboard?tab=billing&salon_id={salon_id}", status_code=303)
+
+
 # ========== POST-эндпоинт (создание И обновление салона) ==========
 @router.post("/my-salon")
 async def create_or_update_salon(
@@ -193,6 +233,8 @@ async def create_or_update_salon(
     salon_id: Optional[int] = Form(None),
     offer_accepted: str = Form(""),
     offer_version: str = Form(""),
+    processing_accepted: str = Form(""),
+    processing_version: str = Form(""),
     pd_consent: str = Form(""),
     consent_version: str = Form(""),
     latitude: Optional[float] = Form(None),
@@ -236,6 +278,8 @@ async def create_or_update_salon(
     # владельцу для настройки, публично не показывается и запись закрыта, пока
     # платформа не подтвердит договор (см. модерацию в админ-панели).
     error = _acceptance_error(offer_accepted, pd_consent, offer_version, consent_version)
+    if processing_accepted and (processing_accepted, processing_version) != ("1", PROCESSING_TERMS_VERSION):
+        error = "Обновите страницу и ознакомьтесь с действующей редакцией поручения."
     if error:
         from app.web.pages.register_salon import render_register_salon_page
         return HTMLResponse(content=render_register_salon_page(user, error=error), status_code=400)
@@ -268,8 +312,8 @@ async def create_or_update_salon(
     else:
         salon_latitude, salon_longitude = 55.7558, 37.6173
 
-    from datetime import datetime, timezone as _tz
     # Лимита на число салонов на владельца сейчас нет (тарифы нигде не enforced).
+    accepted_at = datetime.now(timezone.utc)
     salon = Salon(
         creator_id=user.id,
         name=name,
@@ -284,7 +328,8 @@ async def create_or_update_salon(
         reviews_count=0,
         is_active=True,
         moderation_status=SalonModerationStatus.PENDING,
-        offer_accepted_at=datetime.now(_tz.utc),
+        offer_accepted_at=accepted_at,
+        booking_agreement=_booking_agreement(user, accepted_at) if processing_accepted else None,
     )
     db.add(salon)
     await db.flush()  # получить salon.id до commit
@@ -321,6 +366,8 @@ async def apply_business(
     plan: str = Form("business"),
     offer_accepted: str = Form(""),
     offer_version: str = Form(""),
+    processing_accepted: str = Form(""),
+    processing_version: str = Form(""),
     pd_consent: str = Form(""),
     consent_version: str = Form(""),
     for_master: str = Form(""),
@@ -346,14 +393,14 @@ async def apply_business(
     владельцем — чтобы он мог дозаполнить салон в кабинете. Публично салон не
     виден и запись закрыта до одобрения администратором (см. модерацию).
     """
-    from datetime import datetime, timezone as _tz
-
     from app.web.auth import get_current_user_from_cookie
 
     user = await get_current_user_from_cookie(request, db)
     if not user:
         raise HTTPException(status_code=401, detail="Войдите или зарегистрируйтесь, чтобы подать заявку.")
     error = _acceptance_error(offer_accepted, pd_consent, offer_version, consent_version)
+    if processing_accepted and (processing_accepted, processing_version) != ("1", PROCESSING_TERMS_VERSION):
+        error = "Обновите страницу и ознакомьтесь с действующей редакцией поручения."
     if error:
         raise HTTPException(status_code=400, detail=error)
 
@@ -365,6 +412,7 @@ async def apply_business(
         else (SalonPanelMode.TEAM if panel_mode.strip() == "team" else SalonPanelMode.SOLO)
     )
 
+    accepted_at = datetime.now(timezone.utc)
     salon = Salon(
         creator_id=user.id,
         name=salon_name.strip() or "Салон",
@@ -374,7 +422,8 @@ async def apply_business(
         latitude=55.7558, longitude=37.6173,
         rating=0.0, reviews_count=0, is_active=True,
         moderation_status=SalonModerationStatus.PENDING,
-        offer_accepted_at=datetime.now(_tz.utc),
+        offer_accepted_at=accepted_at,
+        booking_agreement=_booking_agreement(user, accepted_at) if processing_accepted else None,
         business_tier=(plan.strip() or None),
         panel_mode=mode,
     )
@@ -668,6 +717,8 @@ async def toggle_salon_visibility(
                 status_code=409,
                 detail="Сначала оплатите подписку — салон появится в каталоге автоматически после оплаты",
             )
+        if needs_booking_agreement(salon):
+            raise HTTPException(status_code=409, detail="Подтвердите оферту и поручение во вкладке «Тариф».")
         salon.is_hidden = False
         salon.hidden_reason = None
     else:
@@ -700,6 +751,8 @@ async def publish_salon(
         raise HTTPException(status_code=409, detail="Салон ещё не прошёл модерацию")
     if salon.subscription_status == SalonSubscriptionStatus.NONE:
         raise HTTPException(status_code=409, detail="Сначала выберите тариф — без него публикация недоступна")
+    if needs_booking_agreement(salon):
+        raise HTTPException(status_code=409, detail="Подтвердите оферту и поручение во вкладке «Тариф».")
     if salon.published_at is None:
         salon.published_at = datetime.now(_tz.utc)
         await db.commit()

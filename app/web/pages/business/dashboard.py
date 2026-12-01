@@ -5,13 +5,13 @@ import re
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import func, or_, select
 from datetime import datetime, timedelta, timezone
-from app.services.subscription import has_access
+from app.services.subscription import has_access, needs_booking_agreement
 from app.services import (
     booking_readiness, growth_checklist, panel_guide, panel_sections, panel_tour,
 )
 from app.models.models import (
     Salon, Master, Service, Promotion, Booking, Review, BookingStatus,
-    SalonMember, User as UserModel, SalonModerationStatus, SalonSubscriptionStatus,
+    SalonMember, SalonRole, User as UserModel, SalonModerationStatus, SalonSubscriptionStatus,
     SalonLoyaltySettings, LoyaltyOffer,
 )
 from app.web.components.header import render_header
@@ -281,7 +281,8 @@ async def render_dashboard_tab(
 
     if tab_name == "billing":
         active_masters = len([m for m in masters if m.is_active])
-        return await render_billing_tab(db, salon, perms["manage_tariff"], active_masters)
+        return await render_billing_tab(db, salon, perms["manage_tariff"], active_masters,
+                                        can_accept=membership.role == SalonRole.OWNER)
 
     if tab_name == "instructions":
         return render_instructions_tab(
@@ -704,6 +705,11 @@ async def render_business_dashboard(db: AsyncSession, user, salon: Salon, member
             f'{billing_link}</div>'
         )
         show_publish_gate_modal = can_publish
+    elif has_access(salon) and needs_booking_agreement(salon):
+        moderation_banner = (
+            '<div class="billing-banner">Для приёма клиентских записей владелец подтверждает оферту и поручение. '
+            f'<a href="/business/dashboard?salon_id={salon.id}&amp;tab=billing">Открыть документы</a></div>'
+        )
     elif salon.published_at is None:
         # Тариф выбран (хотя бы пробный период) — можно публиковать.
         # Пока не опубликован, салон полностью непубличен (нет в каталоге, запись

@@ -16,7 +16,7 @@ from sqlalchemy import select, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
-from app.services.subscription import has_access
+from app.services.subscription import has_access, needs_booking_agreement
 from app.services.live_accounts import live_master, salon_is_live
 from app.models.models import (
     User, UserRole, Salon, Master, Service, Booking, BookingStatus,
@@ -72,6 +72,7 @@ async def create_guest_booking(
         or salon.published_at is None
         # Тариф: подписка салона должна быть живой
         or not has_access(salon)
+        or needs_booking_agreement(salon)
         # Аккаунт владельца не отключён (решение 0016, п. 3)
         or not await salon_is_live(db, salon.id)
     ):

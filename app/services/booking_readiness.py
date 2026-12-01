@@ -42,7 +42,7 @@ from app.services import panel_tour
 from app.services.schedule_utils import (
     build_day_intervals, compute_effective_intervals, get_salon_work_hours,
 )
-from app.services.subscription import has_access
+from app.services.subscription import has_access, needs_booking_agreement
 
 
 @dataclass(frozen=True)
@@ -124,6 +124,7 @@ def evaluate(
     bookable_masters: int,
     salon_hours_set: bool,
     open_weekdays: int,
+    booking_agreement_needed: bool = False,
 ) -> Readiness:
     """Причины в том порядке, в котором их имеет смысл устранять."""
     # Удалённый салон публично не существует — остальные строки про него были бы
@@ -166,6 +167,12 @@ def evaluate(
             key="no_tariff",
             text="Подписка не оплачена — новые записи не принимаются.",
             action="Оплатить подписку", target=_TAB_BILLING,
+        ))
+    elif booking_agreement_needed:
+        issues.append(Issue(
+            key="booking_agreement",
+            text="Для записи подтвердите лицензионную оферту и поручение на обработку данных посетителей.",
+            action="Открыть документы", target=_TAB_BILLING,
         ))
 
     if published_at is None:
@@ -319,6 +326,7 @@ async def collect(db: AsyncSession, salon: Salon, masters, solo: bool) -> Readin
         bookable_masters=len(bookable_ids),
         salon_hours_set=salon_hours_set,
         open_weekdays=open_weekdays,
+        booking_agreement_needed=needs_booking_agreement(salon),
     )
 
 

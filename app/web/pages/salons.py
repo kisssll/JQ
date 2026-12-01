@@ -144,6 +144,12 @@ _CARD_COLUMNS = f"""s.id, s.name, s.description, s.address, s.city, s.rating,
                           AND mo.user_id = s.creator_id) AS owner_is_master"""
 
 
+_BOOKING_ACCESS = (
+    "s.access_until > now() AND (s.booking_agreement IS NOT NULL OR s.trial_ends_at IS NULL "
+    "OR s.subscription_expires_at > s.trial_ends_at)"
+)
+
+
 def _build_search_sql(p: SalonQuery, trgm: bool):
     """Строит SELECT (текст + связки). Пользовательские значения — только через
     bind-параметры; в f-string идут лишь структурные фрагменты."""
@@ -153,8 +159,7 @@ def _build_search_sql(p: SalonQuery, trgm: bool):
         "s.moderation_status = 'APPROVED'",
         "s.published_at IS NOT NULL",
         "s.is_hidden = false",
-        # Тариф: доступ должен быть открыт (см. services/subscription.py)
-        "s.access_until > now()",
+        _BOOKING_ACCESS,
         # Аккаунт владельца не отключён (решение 0016, п. 3): даже если цепочка
         # удаления где-то не отработала, салон ушедшего человека не всплывёт.
         salon_has_live_owner_sql("s"),
@@ -271,7 +276,7 @@ async def _available_cities(db: AsyncSession) -> list[str]:
     rows = await db.execute(text(
         "SELECT DISTINCT s.city FROM salons s "
         "WHERE s.is_active = true AND s.moderation_status = 'APPROVED' "
-        "AND s.published_at IS NOT NULL AND s.is_hidden = false AND s.access_until > now() "
+        f"AND s.published_at IS NOT NULL AND s.is_hidden = false AND {_BOOKING_ACCESS} "
         f"AND {salon_has_live_owner_sql('s')} "
         "AND s.city IS NOT NULL AND s.city <> '' ORDER BY s.city"
     ))
@@ -288,7 +293,7 @@ async def _categories_by_city(db: AsyncSession) -> dict[str, list[str]]:
         "JOIN masters m ON m.salon_id = s.id "
         "JOIN services sv ON sv.master_id = m.id "
         "WHERE s.is_active = true AND s.moderation_status = 'APPROVED' "
-        "AND s.published_at IS NOT NULL AND s.is_hidden = false AND s.access_until > now() "
+        f"AND s.published_at IS NOT NULL AND s.is_hidden = false AND {_BOOKING_ACCESS} "
         "AND s.city IS NOT NULL AND s.city <> '' "
         f"AND {salon_has_live_owner_sql('s')} AND {live_master_sql('m')} "
         "AND sv.is_active = true "

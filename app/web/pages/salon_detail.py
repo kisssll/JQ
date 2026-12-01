@@ -35,7 +35,7 @@ from app.models.models import (
 from app.services.loyalty_service import LoyaltyService
 from app.services.public_words import words_for
 from app.services.schedule_utils import MAX_BOOKING_DAYS_AHEAD, format_working_hours_summary
-from app.services.subscription import access_clause
+from app.services.subscription import booking_access_clause
 from app.web.components import ui
 from app.web.components.escaping import e, ejson
 from app.web.components.footer import render_footer
@@ -326,7 +326,7 @@ async def render_salon_detail(db: AsyncSession, salon_id: int, user=None,
         Salon.is_active == True,  # noqa: E712
         Salon.moderation_status == SalonModerationStatus.APPROVED,
         Salon.published_at.isnot(None),
-        access_clause(Salon),  # тариф: доступ открыт
+        booking_access_clause(Salon),
         Salon.is_hidden == False,  # noqa: E712
         # Аккаунт владельца не отключён (решение 0016, п. 3): проверка в
         # выборке, а не в данных, — старые записи тоже перестают светиться.
@@ -389,7 +389,7 @@ async def render_salon_detail(db: AsyncSession, salon_id: int, user=None,
             Salon.is_active == True,  # noqa: E712
             Salon.moderation_status == SalonModerationStatus.APPROVED,
             Salon.published_at.isnot(None),
-            access_clause(Salon),
+            booking_access_clause(Salon),
             Salon.is_hidden == False,  # noqa: E712
             salon_has_live_owner(),
         ).order_by(Salon.name))).scalars().all()

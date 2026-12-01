@@ -6,7 +6,6 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, or_
 from datetime import timedelta, datetime, timezone as tz
-from types import SimpleNamespace
 from typing import List
 
 from app.db.session import get_db
@@ -20,26 +19,23 @@ async def _salon_bookable(db, master_id: int) -> bool:
     Пока заявка салона на модерации (pending) или отклонена — запись закрыта
     (модерация регистрации бизнеса).
     """
+    from app.services.subscription import booking_access_clause
+
     row = (await db.execute(
         select(Salon.is_active, Salon.is_deleted, Salon.moderation_status, Salon.is_hidden, Master.is_active,
-               Salon.published_at, Salon.access_until)
+               Salon.published_at)
         .join(Master, Master.salon_id == Salon.id)
         # Аккаунты мастера и владельца не отключены (решение 0016, п. 3) —
         # иначе строки нет, и запись закрыта.
-        .where(Master.id == master_id, live_master(), salon_has_live_owner())
+        .where(Master.id == master_id, live_master(), salon_has_live_owner(), booking_access_clause(Salon))
     )).first()
     # Салон одобрен, опубликован владельцем (published_at не NULL), активен и не
     # скрыт владельцем И сам мастер активен (мягко удалённый — is_active=False —
     # записи не принимает).
-    if not (
+    return (
         bool(row) and row[0] and not row[1] and row[2] == SalonModerationStatus.APPROVED
         and not row[3] and row[4] and row[5] is not None
-    ):
-        return False
-    # Тариф: подписка должна быть живой — истекла, и салон новую запись не
-    # принимает (уже созданные брони это не затрагивает).
-    from app.services.subscription import has_access
-    return has_access(SimpleNamespace(access_until=row[6]))
+    )
 from app.schemas.booking import (
     BookingCancel, BookingCreate, BookingReschedule, BookingResponse, RescheduleQuoteResponse,
 )

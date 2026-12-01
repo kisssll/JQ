@@ -182,7 +182,7 @@ def _selector_html(salon: Salon, active_masters: int, editable: bool) -> str:
 
 
 async def render_billing_tab(
-    db: AsyncSession, salon: Salon, can_manage: bool, active_masters: int = 0
+    db: AsyncSession, salon: Salon, can_manage: bool, active_masters: int = 0, *, can_accept: bool = False,
 ) -> str:
     """Две колонки: слева выбор тарифа и история, справа липкая сводка.
 
@@ -195,10 +195,26 @@ async def render_billing_tab(
     status = salon.subscription_status
     first_time = status == SalonSubscriptionStatus.NONE
     selector = _selector_html(salon, active_masters, editable=True)
+    agreement = ""
+    if can_accept and not salon.booking_agreement:
+        from app.web.pages.legal import BUSINESS_OFFER_VERSION, PROCESSING_TERMS_VERSION
+
+        agreement = f"""
+        <form class="billing-banner" method="post" action="/api/v1/business/my-salon/booking-agreement">
+            <p>Подтвердите документы для приёма клиентских записей.</p>
+            <input type="hidden" name="salon_id" value="{salon.id}">
+            <input type="hidden" name="offer_version" value="{BUSINESS_OFFER_VERSION}">
+            <input type="hidden" name="processing_version" value="{PROCESSING_TERMS_VERSION}">
+            <label><input required type="checkbox" name="offer_accepted" value="1">
+                Принимаю <a href="/license" target="_blank" rel="noopener">лицензионную оферту</a>.</label>
+            <label><input required type="checkbox" name="processing_accepted" value="1">
+                Принимаю <a href="/processing" target="_blank" rel="noopener">поручение на обработку данных посетителей</a>.</label>
+            <button type="submit" class="btn-primary billing-btn">Подтвердить документы</button>
+        </form>"""
 
     # Тариф ещё не выбран — показывать нечего, кроме самого выбора.
     if first_time:
-        return f'<div id="tab-billing" class="tab-content">{selector}</div>'
+        return f'<div id="tab-billing" class="tab-content">{agreement}{selector}</div>'
 
     label, tone = _STATUS_TONE.get(status, ("—", "is-none"))
     lines = [f'<span class="billing-status {tone}">{label}</span>']
@@ -288,6 +304,7 @@ async def render_billing_tab(
 
     return f"""
     <div id="tab-billing" class="tab-content">
+        {agreement}
         {access_banner}
         <div class="billing-layout">
             <div class="billing-main">
