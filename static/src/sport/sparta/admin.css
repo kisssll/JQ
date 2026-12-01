@@ -952,3 +952,13 @@
   .admin-schedule-week { grid-template-columns: minmax(0, 1fr); }
   .admin-schedule-week .week-day:not(.admin-schedule-selected) { display: none; }
 }
+.adm .payment-month-nav { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem; padding: 1rem; margin: 1rem 0; border: 1px solid var(--sport-border, #d6deed); border-radius: 12px; background: #fff; }
+.adm .payment-month-nav label { display: grid; gap: .3rem; font-size: .85rem; }
+.adm .payment-month-nav input { min-height: 42px; padding: .5rem; border: 1px solid #c5d1e4; border-radius: 8px; }
+.adm .payment-month-nav button { min-height: 42px; }
+.adm .filters input[type="search"] { min-height: 42px; min-width: min(100%, 220px); padding: .5rem .75rem; border: 1px solid #c5d1e4; border-radius: 8px; }
+.adm .payment-settings-block { padding: clamp(1rem, 2vw, 1.5rem); margin-bottom: 1rem; border: 1px solid #d6deed; border-radius: 12px; background: #fff; }
+.adm .payment-method-checks { display: flex; flex-wrap: wrap; gap: .6rem; margin-bottom: 1rem; }
+.adm .payment-method-checks label { display: flex; align-items: center; gap: .5rem; padding: .7rem .9rem; border: 1px solid #c5d1e4; border-radius: 8px; cursor: pointer; }
+.adm .payment-settings-save { position: sticky; bottom: .5rem; display: flex; justify-content: flex-end; padding: .75rem; background: rgba(255,255,255,.95); border-radius: 12px; box-shadow: 0 4px 20px #0002; }
+@media (max-width: 640px) { .adm .payment-month-nav button { flex: 1 1 42%; } .adm .payment-month-nav label { flex: 1 1 100%; } .adm .payment-month-nav input, .adm .payment-settings-save button { width: 100%; } }

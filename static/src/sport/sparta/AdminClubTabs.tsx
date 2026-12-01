@@ -111,6 +111,7 @@ export function ClubSettings({ slug, profile, catalog, onSaved, onCatalogSaved }
 
 type PaymentSettings = {
   method: "club" | "qr" | "link"; qr_url?: string | null; payment_url?: string | null;
+  methods?: ("cash" | "qr" | "card" | "link")[];
   due_day?: number | null; timezone: string;
   proration_method?: "daily" | "weekly" | null; proration_start_day?: number;
   include_next_month?: boolean;
@@ -119,7 +120,7 @@ type PaymentSettings = {
 
 export function ClubPaymentSettings({ slug }: { slug: string }) {
   const [settings, setSettings] = useState<PaymentSettings>();
-  const [method, setMethod] = useState<PaymentSettings["method"]>("club");
+  const [methods, setMethods] = useState<NonNullable<PaymentSettings["methods"]>>(["cash", "card"]);
   const [proration, setProration] = useState<PaymentSettings["proration_method"]>(null);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
@@ -136,13 +137,12 @@ export function ClubPaymentSettings({ slug }: { slug: string }) {
   useEffect(() => {
     const controller = new AbortController();
     sportRequest<PaymentSettings>(slug, "/manage/payment-settings", { signal: controller.signal })
-      .then((data) => { setSettings(data); setMethod(data.method); setProration(data.proration_method); })
+      .then((data) => { setSettings(data); setMethods(data.methods ?? (data.method === "qr" ? ["qr"] : data.method === "link" ? ["link"] : ["cash", "card"])); setProration(data.proration_method); })
       .catch((error) => { if (!controller.signal.aborted) setStatus(error.message); });
     return () => controller.abort();
   }, [slug]);
   return <section>
-    <h1 className="adm-h">Настройки клуба</h1>
-    <h2 className="adm-sub">Оплата</h2>
+    <h1 className="adm-h">Настройки оплаты</h1>
     {status && <p role="status">{status}</p>}
     {settings && <form className="admin-editor" onSubmit={async (event) => {
       event.preventDefault();
@@ -153,8 +153,9 @@ export function ClubPaymentSettings({ slug }: { slug: string }) {
         const result = await sportRequest<PaymentSettings>(slug, "/manage/payment-settings", {
           method: "PUT", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            method: fields.get("method"),
-            qr_url: method === "qr" ? await uploadSitePhoto(slug, fields, "qr_url") : settings.qr_url,
+            method: methods.includes("qr") ? "qr" : methods.includes("link") ? "link" : "club",
+            methods,
+            qr_url: methods.includes("qr") ? await uploadSitePhoto(slug, fields, "qr_url") : settings.qr_url,
             payment_url: String(fields.get("payment_url") ?? "").trim() || null,
             due_day: fields.get("due_day") === "" ? null : Number(fields.get("due_day")),
             timezone: String(fields.get("timezone") ?? "").trim(),
@@ -165,6 +166,7 @@ export function ClubPaymentSettings({ slug }: { slug: string }) {
           }),
         });
         setSettings(result);
+        setMethods(result.methods ?? methods);
         setStatus("Настройки оплаты сохранены.");
       } catch (error) {
         setStatus(error instanceof Error ? error.message : "Не удалось сохранить настройки.");
@@ -173,14 +175,15 @@ export function ClubPaymentSettings({ slug }: { slug: string }) {
       }
     }}>
       <fieldset disabled={busy} key={JSON.stringify(settings)}>
-        <div className="admin-editor-grid">
-          <label>Основной способ оплаты<select name="method" value={method} onChange={(event) => setMethod(event.target.value as PaymentSettings["method"])}>
-            <option value="club">Оплата в клубе</option>
-            <option value="qr">QR клуба</option>
-            <option value="link">Ссылка на оплату</option>
-          </select></label>
-          <label>Ссылка на оплату<input type="url" name="payment_url" defaultValue={settings.payment_url ?? ""} /></label>
-          {method === "qr" && <SitePhotoField name="qr_url" label="QR для всего клуба" url={settings.qr_url} />}
+        <section className="payment-settings-block"><h2 className="adm-sub">Способы оплаты</h2><p className="admin-hint">Можно включить несколько вариантов. Клиент увидит только доступные для клуба.</p>
+          <div className="payment-method-checks">{([ ["cash", "Наличные"], ["qr", "QR"], ["card", "Карта в клубе"], ["link", "Ссылка на оплату"] ] as const).map(([code, label]) =>
+            <label key={code}><input type="checkbox" checked={methods.includes(code)} onChange={(event) => setMethods((list) => event.target.checked ? [...list, code] : list.filter((item) => item !== code))} />{label}</label>)}</div>
+          <div className="admin-editor-grid">
+            {methods.includes("qr") && <SitePhotoField name="qr_url" label="QR для всего клуба" url={settings.qr_url} />}
+            {methods.includes("link") && <label>Ссылка на оплату<input type="url" name="payment_url" defaultValue={settings.payment_url ?? ""} required /></label>}
+          </div>
+        </section>
+        <section className="payment-settings-block"><h2 className="adm-sub">Сроки и перерасчёт</h2><div className="admin-editor-grid">
           <label>Последний день оплаты месячных абонементов<input type="number" min={1} max={28} name="due_day" defaultValue={settings.due_day ?? ""} placeholder="Срок выключен" /></label>
           <label>Перерасчёт<select name="proration_method" value={proration ?? ""} onChange={(event) => setProration((event.target.value || null) as PaymentSettings["proration_method"])}>
             {slug !== "sparta" && <option value="">Выключен</option>}<option value="daily">По дням</option><option value="weekly">По неделям</option>
@@ -188,6 +191,9 @@ export function ClubPaymentSettings({ slug }: { slug: string }) {
           {proration && <label>Первый день перерасчёта<input name="proration_start_day" type="number" min={2} max={31} required readOnly={slug === "sparta"} defaultValue={settings.proration_start_day ?? 11} /></label>}
           {proration && slug !== "sparta" && <label><input name="include_next_month" type="checkbox" defaultChecked={settings.include_next_month} /> Включать следующий месяц в оплату после начала перерасчёта</label>}
           {proration === "weekly" && <label>Диапазоны и доли<textarea name="proration_bands" placeholder="11-17=2/3" defaultValue={settings.proration_bands?.map((band) => `${band.start}-${band.end}=${band.numerator}/${band.denominator}`).join("\n")} /></label>}
+          <label>Часовой пояс клуба<input name="timezone" required maxLength={64} defaultValue={settings.timezone} /></label>
+        </div></section>
+        <section className="payment-settings-block"><h2 className="adm-sub">Предварительный расчёт</h2><div className="admin-editor-grid">
           <label>Месяц для примера<input type="month" name="preview_month" defaultValue={new Date().toISOString().slice(0, 7)} /></label>
           <label>Цена для примера, ₽<input type="number" min={0} value={previewPrice} onChange={(event) => setPreviewPrice(Number(event.target.value))}/></label>
           <button type="button" className="admin-secondary" onClick={(event) => {
@@ -213,10 +219,10 @@ export function ClubPaymentSettings({ slug }: { slug: string }) {
               }));
             } catch (reason) { setStatus(reason instanceof Error ? reason.message : "Проверьте диапазоны"); }
           }}>Показать расчёт по датам</button>
-          <label>Часовой пояс клуба<input name="timezone" required maxLength={64} defaultValue={settings.timezone} /></label>
         </div>
-        {preview.length > 0 && <details open><summary>Предварительный расчёт</summary><ul>{preview.map((row) => <li key={row}>{row}</li>)}</ul></details>}
-        <button className="btn btn-black">Сохранить</button>
+        {preview.length > 0 && <details open><summary>Расчёт по датам</summary><ul>{preview.map((row) => <li key={row}>{row}</li>)}</ul></details>}
+        </section>
+        <div className="payment-settings-save"><button className="btn btn-black" disabled={!methods.length}>Сохранить</button></div>
       </fieldset>
     </form>}
   </section>;

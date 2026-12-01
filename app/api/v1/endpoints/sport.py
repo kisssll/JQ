@@ -192,6 +192,8 @@ def _sport_plan_monthly(plan: SportMembershipPlan) -> bool:
 
 def _sport_payment_settings(organization: SportOrganization) -> dict:
     config = {"method": "club", "timezone": settings.DEFAULT_TIMEZONE, **(organization.payment_settings or {})}
+    if not config.get("methods"):
+        config["methods"] = {"club": ["cash", "card"], "qr": ["qr"], "link": ["link"]}.get(config["method"], ["cash"])
     if organization.slug == "sparta":
         if config.get("proration_method") == "weekly" and config.get("proration_start_day") != 11:
             bands = sorted((band for band in config["proration_bands"] if band["end"] >= 11),
@@ -2215,6 +2217,8 @@ def _sport_payment_period(start: date, end: date, local_tz: ZoneInfo):
 async def sport_payment_journal(
     request: Request, slug: str, month: date | None = None,
     status: Literal["all", "pending", "review", "paid"] = "all",
+    method: Literal["all", "cash", "qr", "card", "link"] = "all",
+    search: str = Query("", max_length=100),
     page: int = Query(1, ge=1), db: AsyncSession = Depends(get_db),
 ):
     club = await _organization(db, slug, published_only=False)
@@ -2240,6 +2244,16 @@ async def sport_payment_journal(
         func.count().filter(review), func.count().filter(membership_month),
     ).where(in_club))).one()
     condition = review if status == "review" else membership_month & ({"paid": paid, "pending": wait}.get(status, True))
+    if method != "all":
+        condition &= SportPayment.method.in_({"cash": ["Наличные"], "qr": ["QR"],
+                                              "card": ["Карта", "Карта в клубе"],
+                                              "link": ["Ссылка на оплату"]}[method])
+    if search.strip():
+        term = search.strip().casefold()
+        matching_representative = select(1).select_from(User).where(
+            User.id == SportPayment.client_id, func.lower(User.full_name).contains(term, autoescape=True)
+        ).correlate(SportPayment).exists()
+        condition &= or_(func.lower(SportPayment.member_name).contains(term, autoescape=True), matching_representative)
     total = await db.scalar(select(func.count()).select_from(SportPayment).where(in_club, condition))
     ordering = SportPayment.review_requested_at.asc() if status == "review" else SportPayment.id.desc()
     rows = (await db.execute(select(SportPayment, SportClientMembership.starts_on, User.full_name)
@@ -2486,7 +2500,12 @@ async def report_sport_memberships(
 
 @router.get("/organizations/{slug}/manage/payment-settings")
 async def get_sport_payment_settings(request: Request, slug: str, db: AsyncSession = Depends(get_db)):
-    organization = await _sport_site_owner(request, db, slug)
+    organization = await _organization(db, slug, published_only=False)
+    if organization is None:
+        raise HTTPException(404, "Клуб не найден")
+    _, membership, _ = await _gym_access(request, db, organization.id)
+    if not _can_sport(membership, "view_finances"):
+        raise HTTPException(403, "Нет доступа к настройкам оплаты")
     return _sport_payment_settings(organization)
 
 

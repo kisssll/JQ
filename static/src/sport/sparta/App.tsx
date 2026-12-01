@@ -73,7 +73,7 @@ type ClientMembership = {
   id: number; participantId: number; club: string; plan: string; startsOn: string; endsOn: string | null;
   payment: Payment | null; group: Training | null;
 };
-type ClubPaymentInstructions = { method: "club" | "qr" | "link"; qr_url?: string; payment_url?: string };
+type ClubPaymentInstructions = { method: "club" | "qr" | "link"; methods?: ("cash" | "qr" | "card" | "link")[]; qr_url?: string; payment_url?: string };
 type ClientAccount = { profile?: { name: string; phone: string }; bookings: Booking[]; participants: Participant[]; memberships: ClientMembership[]; paymentSettings: ClubPaymentInstructions };
 type Plan = {
   service_ids?: number[];
@@ -1619,17 +1619,17 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
     </section>
   </main>
     {paymentOpen && activeMembership?.payment && <Modal centered className={IS_SPARTA ? "sport-payment-modal sparta-payment" : "sport-payment-modal"} label="Оплата абонемента" onClose={() => setPaymentOpen(false)}>
-      <h2>{settings?.method === "qr" && settings.qr_url ? "Оплатите по этому QR-коду" : "Оплата абонемента"}</h2>
+      <h2>{settings?.methods?.includes("qr") && settings.qr_url ? "Оплатите по этому QR-коду" : "Оплата абонемента"}</h2>
       <p className="sport-payment-person">{participant?.name} · {activeMembership.plan}</p>
       <PriceSummary amount={activeMembership.payment.amount} parts={activeMembership.payment.parts} endsOn={activeMembership.endsOn} />
-      {(settings?.method === "club" || !settings) && <p>Оплатите в клубе.</p>}
-      {settings?.method === "qr" && settings.qr_url && <img className="sport-payment-qr" src={settings.qr_url} width={220} height={220} alt="QR клуба для оплаты" />}
+      {(settings?.methods?.includes("cash") || settings?.methods?.includes("card") || (!settings?.methods && settings?.method === "club") || !settings) && <p>В клубе: {[settings?.methods?.includes("cash") && "наличные", settings?.methods?.includes("card") && "карта"].filter(Boolean).join(" или ") || "оплата в клубе"}.</p>}
+      {(settings?.methods?.includes("qr") || (!settings?.methods && settings?.method === "qr")) && settings.qr_url && <img className="sport-payment-qr" src={settings.qr_url} width={220} height={220} alt="QR клуба для оплаты" />}
       <div className="sport-payment-links">
         <button className="btn btn-black" type="button" onClick={() => void perform(async () => {
           await navigator.clipboard.writeText(activeMembership.payment!.amount.toFixed(2).replace(".", ","));
           setMessage("Сумма скопирована.");
         })}>Скопировать сумму</button>
-        {settings?.payment_url && <a href={settings.payment_url} target="_blank" rel="noreferrer">Оплатить с телефона</a>}
+        {(settings?.methods?.includes("link") || (!settings?.methods && settings?.method === "link")) && settings.payment_url && <a href={settings.payment_url} target="_blank" rel="noreferrer">Оплатить с телефона</a>}
       </div>
       <div className="sport-payment-actions">
         <button className="btn btn-red" disabled={busy || !!activeMembership.payment.reviewRequestedAt} onClick={() => void perform(async () => {
@@ -2078,6 +2078,24 @@ function Admin({
   const [reportKind, setReportKind] = useState<"payments" | "attendance" | "trials" | "memberships">();
   const [payFilter, setPayFilter] = useState<"all" | "paid" | "pending" | "review">("all");
   const [payMonth, setPayMonth] = useState(current.slice(0, 7));
+  const [payMethod, setPayMethod] = useState("all");
+  const [paySearch, setPaySearch] = useState("");
+  const [paymentSettings, setPaymentSettings] = useState<ClubPaymentInstructions>();
+  useEffect(() => {
+    if (!canManagePayments) return;
+    const controller = new AbortController();
+    sportRequest<ClubPaymentInstructions>(slug, "/manage/payment-settings", { signal: controller.signal })
+      .then(setPaymentSettings).catch(() => undefined);
+    return () => controller.abort();
+  }, [canManagePayments, slug, tab]);
+  const allowedPaymentMethods = paymentSettings?.methods ?? (paymentSettings?.method === "qr" ? ["qr"] : paymentSettings?.method === "link" ? ["link"] : ["cash", "card"]);
+  const paymentMethodLabels: Record<string, string> = { cash: "Наличные", qr: "QR", card: "Карта в клубе", link: "Ссылка на оплату" };
+  const shiftPaymentMonth = (offset: number) => {
+    const [year, month] = payMonth.split("-").map(Number);
+    const target = new Date(Date.UTC(year, month - 1 + offset, 1));
+    setPayMonth(`${target.getUTCFullYear()}-${String(target.getUTCMonth() + 1).padStart(2, "0")}`);
+    setPaymentPage(1);
+  };
   const [newMember, setNewMember] = useState("");
   const [linkPayment, setLinkPayment] = useState<Payment>();
   const [paymentParticipant, setPaymentParticipant] = useState<(Participant & { phone: string })>();
@@ -2158,7 +2176,7 @@ function Admin({
   useEffect(() => {
     if (!canManagePayments || !payMonth) return;
     const controller = new AbortController();
-    const params = new URLSearchParams({ month: `${payMonth}-01`, status: payFilter, page: String(paymentPage) });
+    const params = new URLSearchParams({ month: `${payMonth}-01`, status: payFilter, method: payMethod, search: paySearch.trim(), page: String(paymentPage) });
     function load() {
       if (document.visibilityState !== "visible") return;
       sportRequest<NonNullable<typeof journal>>(slug, `/manage/payment-journal?${params}`, { signal: controller.signal })
@@ -2168,7 +2186,7 @@ function Admin({
     load();
     const timer = window.setInterval(load, 20000);
     return () => { clearInterval(timer); controller.abort(); };
-  }, [canManagePayments, payMonth, payFilter, paymentPage, paymentRevision, slug]);
+  }, [canManagePayments, payMonth, payFilter, payMethod, paySearch, paymentPage, paymentRevision, slug]);
   const paidSum = journal?.summary.received ?? 0;
   const pendingSum = journal?.summary.pending ?? 0;
   const [assigning, setAssigning] = useState<Booking>();
@@ -2456,7 +2474,13 @@ function Admin({
 
         {tab === "payments" && canManagePayments && (
           <>
-            <div className="adm-top"><div><h1 className="adm-h">Оплаты</h1><p className="admin-hint">Учёт месячных абонементов и оплат</p></div><label className="month-picker">Месяц <input type="month" value={payMonth} onChange={(e) => { setPaymentPage(1); setPayMonth(e.target.value); }} /></label></div>
+            <div className="adm-top"><div><h1 className="adm-h">Оплаты</h1><p className="admin-hint">Месяц абонемента и фактические поступления учитываются отдельно</p></div></div>
+            <div className="payment-month-nav" aria-label="Месяц журнала оплат">
+              <button type="button" className="admin-secondary" onClick={() => shiftPaymentMonth(-1)}>← Назад</button>
+              <label>Месяц абонемента<input type="month" value={payMonth} onChange={(e) => { setPaymentPage(1); setPayMonth(e.target.value); }} /></label>
+              <button type="button" className="admin-secondary" onClick={() => shiftPaymentMonth(1)}>Вперёд →</button>
+              <button type="button" className="admin-secondary" onClick={() => { setPayMonth(today().slice(0, 7)); setPaymentPage(1); }}>Текущий месяц</button>
+            </div>
             {(canIssueMemberships || linkPayment) && <form className="admin-editor" onSubmit={addPayment}>
               <fieldset disabled={paymentBusy}>
                 {linkPayment && <p>Привязка записи об оплате: {linkPayment.name} · {linkPayment.plan} · {linkPayment.month}</p>}
@@ -2508,11 +2532,17 @@ function Admin({
                     className={payFilter === s ? "on" : ""}
                     onClick={() => { setPaymentPage(1); setPayFilter(s); }}
                   >
-                    {s === "all" ? "Все" : s === "paid" ? "Оплачено" : s === "review" ? "Проверить оплату" : "Ждут оплаты"}
+                    {s === "all" ? "Все" : s === "paid" ? "Оплачено" : s === "review" ? `На проверке · ${journal?.summary.reviewCount ?? 0}` : "Ожидают оплаты"}
                   </button>
                 ))}
               </div>
+              <label>Способ оплаты<select value={payMethod} onChange={(event) => { setPayMethod(event.target.value); setPaymentPage(1); }}>
+                <option value="all">Все способы</option>
+                {Object.entries(paymentMethodLabels).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+              </select></label>
+              <label>Поиск по ФИО<input type="search" value={paySearch} onChange={(event) => { setPaySearch(event.target.value); setPaymentPage(1); }} placeholder="Участник или представитель" /></label>
             </div>
+            {payFilter === "review" && <p className="admin-hint">Показаны все необработанные оплаты, включая прошлые месяцы.</p>}
             {journalError && <p role="alert">{journalError}</p>}
             <p>Оплачено за абонементы месяца · {rub(journal?.summary.paidForMonth ?? 0)}</p>
             <div className="tbl admin-records">
@@ -2531,9 +2561,9 @@ function Admin({
                       {p.buyerName && <><small>Покупатель: {p.buyerName} · {p.buyerPhone}</small>
                         <small>От: {p.giverName}{p.anonymous ? " · анонимно для получателя" : ""}</small></>}
                       {p.reviewRequestedAt && <small>На проверке с {new Date(p.reviewRequestedAt).toLocaleString("ru-RU", { timeZone: CLUB_CLOCK.resolvedOptions().timeZone })}</small>}
-                      <small>Добавлен: {fmtDate(p.date)}</small>
+                      <small>Выставлено: {fmtDate(p.date)}</small>
                     </span>
-                    <span>{new Date(`${p.month ?? p.date.slice(0, 7)}-01`).toLocaleDateString("ru-RU", { month: "long", year: "numeric" })}<small>{p.plan}</small></span>
+                    <span><small>{p.buyerName ? "Подарочный сертификат" : "Месячный абонемент"}</small><b>{p.plan}</b><small>Месяц абонемента: {new Date(`${p.month ?? p.date.slice(0, 7)}-01`).toLocaleDateString("ru-RU", { month: "long", year: "numeric" })}</small></span>
                     <span>
                       <b>{rub(p.amount)}</b>
                       {p.parts?.map((part) => <small key={part.month}>{paymentPartLabel(part)} · {rub(Number(part.amount))}</small>)}
@@ -2545,7 +2575,7 @@ function Admin({
                       {p.dueDate && <small>Оплатить до {fmtDueDate(p.dueDate)} включительно</small>}
                       {p.validUntil && <small>Действует {p.startsOn && `с ${fmtDate(p.startsOn)} `}до {fmtDate(p.validUntil)} включительно</small>}
                       {p.method && <small>{p.method}</small>}
-                      {p.status === "paid" && <small>Дата оплаты: {fmtDate(p.paidAt || p.date)}</small>}
+                      {p.status === "paid" && <small>Дата поступления: {p.paidAt ? fmtDate(p.paidAt) : "не указана"}</small>}
                     </span>
                     <span className="acts">
                       {canConfirmPayments && !p.membershipId && <button onClick={() => {
@@ -2557,9 +2587,7 @@ function Admin({
                             const value = event.target.value;
                             setReceivedOn((previous) => ({ ...previous, [p.id]: value }));
                           }} /></label>
-                          <button onClick={() => markPaid(p.id, "Наличные")}>Наличные</button>
-                          <button onClick={() => markPaid(p.id, "Карта")}>Карта</button>
-                          <button onClick={() => markPaid(p.id, "QR")}>QR</button>
+                          {allowedPaymentMethods.map((code) => <button key={code} onClick={() => markPaid(p.id, paymentMethodLabels[code])}>{paymentMethodLabels[code]}</button>)}
                           {p.reviewRequestedAt && <button onClick={() => undoPaid(p.id)}>Перевод не найден</button>}
                         </>
                       )}

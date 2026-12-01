@@ -186,6 +186,7 @@ class SportParticipantInput(BaseModel):
 
 class SportPaymentSettings(BaseModel):
     method: Literal["club", "qr", "link"] = "club"
+    methods: list[Literal["cash", "qr", "card", "link"]] | None = None
     qr_url: Optional[str] = Field(default=None, max_length=500)
     payment_url: Optional[HttpUrl] = None
     due_day: Optional[int] = Field(default=None, ge=1, le=28)
@@ -200,6 +201,13 @@ class SportPaymentSettings(BaseModel):
 
     @model_validator(mode="after")
     def validate_settings(self):
+        if self.methods is not None:
+            if not self.methods or len(self.methods) != len(set(self.methods)):
+                raise ValueError("Выберите хотя бы один способ оплаты без повторов")
+            if "qr" in self.methods and not self.qr_url:
+                raise ValueError("Загрузите QR клуба")
+            if "link" in self.methods and not self.payment_url:
+                raise ValueError("Добавьте ссылку на оплату")
         if self.include_next_month and self.proration_method is None:
             raise ValueError("Для объединённой оплаты выберите способ перерасчёта")
         if self.proration_method == "weekly":
@@ -210,9 +218,9 @@ class SportPaymentSettings(BaseModel):
                 expected = band.end + 1
             if expected != 32:
                 raise ValueError("Диапазоны должны покрывать все дни перерасчёта до 31-го включительно")
-        if self.method == "qr" and not self.qr_url:
+        if self.methods is None and self.method == "qr" and not self.qr_url:
             raise ValueError("Добавьте QR клуба")
-        if self.method == "link" and not self.payment_url:
+        if self.methods is None and self.method == "link" and not self.payment_url:
             raise ValueError("Добавьте ссылку на оплату")
         try:
             ZoneInfo(self.timezone)
