@@ -45,10 +45,12 @@ def _sport_queries(organization_id):
         .join(SportTraining, SportTraining.id == SportTrainingException.training_id)
         .where(SportTraining.organization_id == organization_id).order_by(SportTrainingException.class_date),
         "coach_schedule": select(SportCoachSchedule.coach_id, SportCoachSchedule.day_of_week,
+                                 SportCoachSchedule.window_date, SportCoachSchedule.service_id, SportCoachSchedule.venue_id,
                                  SportCoachSchedule.start_time, SportCoachSchedule.end_time, SportCoachSchedule.is_active)
         .join(SportCoach, SportCoach.id == SportCoachSchedule.coach_id)
         .where(SportCoach.organization_id == organization_id)
-        .order_by(SportCoachSchedule.coach_id, SportCoachSchedule.day_of_week, SportCoachSchedule.start_time),
+        .order_by(SportCoachSchedule.coach_id, SportCoachSchedule.window_date, SportCoachSchedule.day_of_week,
+                  SportCoachSchedule.start_time),
         "bookings": select(SportBooking.coach_id, SportBooking.service_id, SportBooking.requested_date,
                            SportBooking.start_time, SportBooking.end_time, SportBooking.status)
         .where(SportBooking.organization_id == organization_id).order_by(SportBooking.requested_date, SportBooking.id),
