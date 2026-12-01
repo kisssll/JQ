@@ -1,10 +1,11 @@
 # app/models/models.py
 import enum
 from datetime import datetime, time, date as date_
+from decimal import Decimal
 from typing import Optional, List, Dict, Union
 
 from sqlalchemy import (
-    Column, Integer, String, Float, Boolean, ForeignKey, BigInteger,
+    Column, Integer, String, Float, Boolean, ForeignKey, BigInteger, Numeric,
     Text, DateTime, Date, Time, Enum, CheckConstraint, Index, UniqueConstraint, JSON, text, Table
 )
 from sqlalchemy.orm import relationship, declarative_base, Mapped, mapped_column
@@ -581,6 +582,8 @@ class Salon(Base):
     # Факт и время принятия оферты при подаче заявки.
     offer_accepted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     booking_agreement: Mapped[Optional[dict]] = mapped_column(JSON(none_as_null=True))
+    renewal_agreement: Mapped[Optional[dict]] = mapped_column(JSON(none_as_null=True))
+    renewal_review_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     # Публикация после модерации: одобрение админом (moderation_status=approved)
     # больше НЕ выбрасывает салон в каталог автоматически. Владелец сам жмёт
     # «Опубликовать» в шапке панели → проставляется published_at. NULL = прошёл
@@ -652,6 +655,25 @@ class Salon(Base):
     # Когда последний раз понижали тариф — понижение доступно не чаще
     # раза в DOWNGRADE_COOLDOWN_DAYS (защита от игры «нанял-уволил»).
     last_downgrade_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+class BusinessRenewalNotice(Base):
+    __tablename__ = "business_renewal_notices"
+    __table_args__ = (
+        UniqueConstraint("salon_id", "agreement_key", "effective_at", name="uq_business_renewal_effect"),
+        UniqueConstraint("salon_id", "agreement_key", "reference", name="uq_business_renewal_reference"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    salon_id: Mapped[int] = mapped_column(ForeignKey("salons.id", ondelete="CASCADE"))
+    actor_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    agreement_key: Mapped[str] = mapped_column(String(64))
+    order_email: Mapped[str] = mapped_column(String(254))
+    reference: Mapped[str] = mapped_column(String(255))
+    new_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    delivered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    effective_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
 
 class SalonPhoto(Base):
     __tablename__ = "salon_photos"

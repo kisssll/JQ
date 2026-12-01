@@ -22,7 +22,7 @@ from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import check_salon_permission, get_current_user
+from app.api.deps import check_salon_permission, get_current_user, get_salon_membership
 from app.core.config import settings
 from app.core.worker import get_arq_pool
 from app.db.session import get_db
@@ -290,7 +290,7 @@ async def _business_order_terms(db, salon, body: BusinessOrderRequest, at: datet
 async def quote_business_order(body: BusinessOrderRequest, current_user: User = Depends(get_current_user),
                                db: AsyncSession = Depends(get_db)):
     _require_enabled()
-    await check_salon_permission(db, current_user, body.salon_id, "manage_tariff")
+    await _check_order_member(db, current_user, body.salon_id)
     salon = await db.get(Salon, body.salon_id)
     if salon is None:
         raise HTTPException(status_code=404, detail="Салон не найден")
@@ -301,7 +301,16 @@ async def quote_business_order(body: BusinessOrderRequest, current_user: User = 
     return {"terms": terms, "quote_token": sign_quote(terms, actor_id, now)}
 
 
+async def _check_order_member(db, actor, salon_id):
+    membership = await check_salon_permission(db, actor, salon_id, "manage_tariff")
+    if membership is None:
+        membership = await get_salon_membership(db, actor.id, salon_id)
+        if membership is None or not (membership.is_creator or membership.permissions.get("manage_tariff")):
+            raise HTTPException(status_code=403, detail="Оформить заказ может уполномоченный участник кабинета.")
+
+
 async def _accept_business_order(db, salon, actor, acceptance, body: BusinessOrderRequest):
+    await _check_order_member(db, actor, salon.id)
     if not acceptance.order_accepted:
         raise HTTPException(status_code=400, detail="Подтвердите условия заказа и редакцию оферты.")
     try:

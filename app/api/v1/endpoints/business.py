@@ -200,7 +200,9 @@ async def accept_booking_agreement(
     db: AsyncSession = Depends(get_db),
 ):
     membership = await check_salon_permission(db, current_user, salon_id, "manage_tariff")
-    if membership.role != SalonRole.OWNER:
+    if membership is None:
+        membership = await get_salon_membership(db, current_user.id, salon_id)
+    if not membership or membership.role != SalonRole.OWNER:
         raise HTTPException(status_code=403, detail="Подтвердить документы может владелец кабинета.")
     if (offer_accepted, processing_accepted, offer_version, processing_version) != (
         "1", "1", BUSINESS_OFFER_VERSION, PROCESSING_TERMS_VERSION,

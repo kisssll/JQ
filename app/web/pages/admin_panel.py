@@ -936,7 +936,39 @@ def _contest_tab(entries, phone_by_id):
     </div>"""
 
 
-def _support_tab(requests, phone_by_id):
+def _renewal_operations(salons):
+    reviews = ", ".join(f"№ {salon.id}" for salon in salons if salon.auto_renew and salon.renewal_review_at) or "нет"
+    return f"""
+    <h3 class="adm-tab-title">Автопродление бизнеса</h3>
+    <p>На ручной сверке цены: {reviews}.</p>
+    <details class="r-card adm-app">
+        <summary>Подтвердить прежнюю цену</summary>
+        <form class="adm-form" method="post" action="/api/v1/admin/business/renewal/confirm">
+            <label>Номер кабинета <input required name="salon_id" type="number" min="1"></label>
+            <label>Тариф <select required name="plan"><option value="lite">Лайт</option>
+                <option value="business">Бизнес</option><option value="corporate">Корпоративный</option></select></label>
+            <label>Сумма за 30 дней, ₽ <input required name="monthly_rub" type="number" min="0.01" step="0.01"></label>
+            <label>Почта заказа <input required name="order_email" type="email"></label>
+            <label>Часовой пояс заказа <input required name="timezone" placeholder="Asia/Tomsk"></label>
+            <label>Номер подтверждённого заказа или письма <input required name="reference" maxlength="255"></label>
+            {_btn("Сохранить прежнюю цену", "primary")}
+        </form>
+    </details>
+    <details class="r-card adm-app">
+        <summary>Сохранить уведомление о цене</summary>
+        <form class="adm-form" method="post" action="/api/v1/admin/business/renewal/notice">
+            <label>Номер кабинета <input required name="salon_id" type="number" min="1"></label>
+            <label>Новая сумма за 30 дней, ₽ <input required name="new_amount" type="number" min="0.01" step="0.01"></label>
+            <label>Почта заказа <input required name="order_email" type="email"></label>
+            <label>Дата и время доставки <input required name="delivered_at" placeholder="2026-12-01T10:00:00+07:00"></label>
+            <label>Новая цена с <input required name="effective_at" placeholder="2026-12-16T10:00:00+07:00"></label>
+            <label>Номер подтверждения доставки <input required name="reference" maxlength="255"></label>
+            {_btn("Сохранить доказательство доставки", "primary")}
+        </form>
+    </details>"""
+
+
+def _support_tab(requests, phone_by_id, order_controls=""):
     """Обращения из ботов и сайта."""
     from app.services.support import STATUS_LABELS, TOPIC_LABELS, source_label
 
@@ -984,6 +1016,7 @@ def _support_tab(requests, phone_by_id):
     return f"""
     <div class="tab-content" id="tab-support">
         <h2 class="adm-tab-title">Обращения ({len(requests)})</h2>
+        {order_controls}
         <p class="adm-lead">
             Пришли из ботов Telegram, MAX, ВКонтакте и формы сайта. Во ВКонтакте два сообщества: «клиенты» и
             «бизнес» — пометка рядом со статусом. Ответ уходит человеку тем же каналом
@@ -1139,7 +1172,9 @@ async def render_admin_panel(db: AsyncSession, user, q) -> str:
         select(SupportRequest).order_by(SupportRequest.created_at.desc()).limit(200)
     )).scalars().all()
     support_new = [r for r in support_requests if r.status == SupportStatus.NEW]
-    support_tab = _support_tab(support_requests, phone_by_id)
+    from app.core.config import settings
+    order_controls = _renewal_operations(salons) if user.id == settings.BUSINESS_ORDER_OPERATOR_ID else ""
+    support_tab = _support_tab(support_requests, phone_by_id, order_controls)
 
     from app.models.models import ContestEntry
     contest_entries = (await db.execute(
@@ -1187,7 +1222,6 @@ async def render_admin_panel(db: AsyncSession, user, q) -> str:
         })
 
     applications_tab = _applications_tab(pending, phone_by_id, extra_by_id, sport_pending)
-    from app.core.config import settings
     from app.models.sport import SportOrderRequest
     if user.id == settings.BUSINESS_ORDER_OPERATOR_ID:
         inquiries = (await db.scalars(select(SportOrderRequest).where(
