@@ -101,6 +101,15 @@
     --rumi-sport-panel: #f2f5fa;
     --rumi-sport-muted: #62718a;
     --rumi-sport-line: #e1e7f0;
+    --rumi-sport-profile-line: #dae2ef;
+    --rumi-sport-profile-input-line: #bdcbe0;
+    --rumi-sport-profile-input: #f0f3f8;
+    --rumi-sport-profile-action: #1642d8;
+    --rumi-sport-profile-action-hover: #1237b6;
+    --rumi-sport-profile-focus: #91aaf5;
+    --rumi-sport-profile-muted: #495a74;
+    --rumi-sport-profile-success: #e4f3e7;
+    --rumi-sport-profile-error: #ffe5e2;
     --sport-background: #fff8e7;
     --sport-surface: #ffffff;
     --sport-surface-alt: #eaf2f8;

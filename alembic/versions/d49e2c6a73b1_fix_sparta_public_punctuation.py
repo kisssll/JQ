@@ -13,7 +13,7 @@ depends_on = None
 def upgrade():
     db = op.get_bind()
     db.execute(sa.text(
-        "UPDATE sport_coaches SET bio = :new_prefix || substring(bio from :start) "
+        "UPDATE sport_coaches SET bio = :new_prefix || substring(bio from CAST(:start AS integer)) "
         "WHERE organization_id IN (SELECT id FROM sport_organizations WHERE slug = 'sparta') "
         "AND name = :name AND left(bio, :length) = :old_prefix"
     ), {"name": "Дмитриев Богдан Дмитриевич", "old_prefix": "Я Дмитриев Богдан Дмитриевич,",
@@ -30,7 +30,7 @@ def upgrade():
 def downgrade():
     db = op.get_bind()
     db.execute(sa.text(
-        "UPDATE sport_coaches SET bio = :old_prefix || substring(bio from :start) "
+        "UPDATE sport_coaches SET bio = :old_prefix || substring(bio from CAST(:start AS integer)) "
         "WHERE organization_id IN (SELECT id FROM sport_organizations WHERE slug = 'sparta') "
         "AND name = :name AND left(bio, :length) = :new_prefix"
     ), {"name": "Дмитриев Богдан Дмитриевич", "old_prefix": "Я Дмитриев Богдан Дмитриевич,",
