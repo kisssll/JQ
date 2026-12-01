@@ -1231,9 +1231,12 @@ async def test_public_booking_and_buy_links_and_anonymous_gift_order(client, db_
     gift_entry = next(item for item in journal.json()["payments"] if item["id"] == payment["id"])
     assert gift_entry["buyerName"] == "Покупатель"
     assert gift_entry["buyerPhone"] == "+79993334455"
+    assert gift_entry["planType"] == "gift"
     confirmed = await client.post(f"{base}/payments/{payment['id']}/status", data={"status": "paid", "method": "qr"})
     assert confirmed.status_code == 200, confirmed.text
     assert (await client.get(f"{base}/account/gifts/{payment['id']}")).json()["gift"]["giver"] is None
+    named = await client.post(f"{base}/account/gifts", json={**body, "request_key": str(uuid4()), "anonymous": False})
+    assert named.status_code == 200 and named.json()["gift"]["giver"] == "Даритель"
     person = await client.post(f"{base}/account/participants", json={"kind": "self", "name": "Покупатель"})
     quote = (await client.get(f"{base}/membership-quote/single-test")).json()
     assert quote["amount"] == "5000.00" and quote["endsOn"] is None
@@ -1329,9 +1332,14 @@ async def test_sparta_combined_payment_is_one_receipt_with_monthly_allocations(c
     assert reviewed.status_code == 200
     queue = (await client.get(f"{base}/manage/payment-journal", params={"status": "review"})).json()
     assert queue["total"] == 1 and queue["payments"][0]["parts"] == preview["parts"]
+    assert queue["payments"][0]["planType"] == "monthly"
     confirmed = await client.post(f"{base}/payments/{payment['id']}/status",
                                   data={"status": "paid", "method": "QR", "paid_on": "2029-12-14"})
     assert confirmed.status_code == 200, confirmed.text
+    journal = (await client.get(f"{base}/manage/payment-journal", params={"month": "2029-12-01", "status": "paid"})).json()
+    entry, = journal["payments"]
+    assert (entry["name"], entry["planType"], entry["amount"], entry["paidAt"], entry["validUntil"], entry["method"]) == (
+        "Анна", "monthly", 4645.16, "2029-12-14", "2030-01-31", "QR")
     assert (await quote(first)).status_code == 409
     for start, end, received, membership in (
         ("2029-12-01", "2029-12-31", 4645.16, 1645.16), ("2030-01-01", "2030-01-31", 0, 3000),

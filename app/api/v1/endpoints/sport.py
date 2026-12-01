@@ -2257,20 +2257,22 @@ async def sport_payment_journal(
         condition &= or_(func.lower(SportPayment.member_name).contains(term, autoescape=True), matching_representative)
     total = await db.scalar(select(func.count()).select_from(SportPayment).where(in_club, condition))
     ordering = SportPayment.review_requested_at.asc() if status == "review" else SportPayment.id.desc()
-    rows = (await db.execute(select(SportPayment, SportClientMembership.starts_on, User.full_name)
+    rows = (await db.execute(select(SportPayment, SportClientMembership.starts_on, User.full_name, SportMembershipPlan)
         .outerjoin(SportClientMembership, SportClientMembership.id == SportPayment.membership_id)
         .outerjoin(User, User.id == SportPayment.client_id)
+        .outerjoin(SportMembershipPlan, SportMembershipPlan.id == SportPayment.plan_id)
         .where(in_club, condition).order_by(ordering, SportPayment.id.desc()).limit(30).offset((page - 1) * 30))).all()
-    gift_ids = [item.id for item, _, _ in rows]
+    gift_ids = [item.id for item, _, _, _ in rows]
     gifts = {item.payment_id: item for item in (await db.scalars(
         select(SportGiftOrder).where(SportGiftOrder.payment_id.in_(gift_ids))
     )).all()} if gift_ids else {}
     return {
         "payments": [{**_sport_payment_card(item, club), "startsOn": start, "representative": contact,
+                      "planType": "gift" if item.id in gifts else ("monthly" if _sport_plan_monthly(plan) else "single") if plan else None,
                       **({"buyerName": gifts[item.id].buyer_name, "buyerPhone": gifts[item.id].buyer_phone,
                           "giverName": gifts[item.id].giver_name, "anonymous": gifts[item.id].anonymous}
                          if item.id in gifts else {})}
-                     for item, start, contact in rows],
+                     for item, start, contact, plan in rows],
         "total": total,
         "summary": {"received": float(received), "paidForMonth": float(paid_month), "pending": float(pending),
                     "reviewCount": reviews, "monthCount": month_count},
