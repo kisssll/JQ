@@ -4,7 +4,7 @@ from app.web.components.footer import render_footer
 from app.web.components.styles import get_base_styles
 from app.web.components.yandex_maps import render_yandex_maps_script, yandex_maps_enabled
 from app.web.cities import DEFAULT_CITY, city_options_html
-from app.web.pages.legal import LEGAL_VERSION
+from app.web.pages.legal import BUSINESS_OFFER_VERSION, LEGAL_VERSION
 
 
 def render_register_salon_page(user=None, error: str = "") -> str:
@@ -92,14 +92,15 @@ def render_register_salon_page(user=None, error: str = "") -> str:
                     <div class="consent-block">
                         <label class="consent-check">
                             <input type="checkbox" name="offer_accepted" value="1" class="consent-check-input" required>
-                            <span class="consent-check-text">Я принимаю условия оферты и договора-присоединения, изложенные в
-                                <a href="/terms" target="_blank" rel="noopener">Пользовательском соглашении</a>.</span>
+                            <span class="consent-check-text">Я принимаю условия
+                                <a href="/license" target="_blank" rel="noopener">Лицензионной оферты для бизнеса</a>.</span>
                         </label>
                         <label class="consent-check" style="margin-top: 0.6rem;">
                             <input type="checkbox" name="pd_consent" value="1" class="consent-check-input" required>
                             <span class="consent-check-text">Я даю согласие на обработку персональных данных на условиях
                                 <a href="/consent" target="_blank" rel="noopener">Согласия</a>.</span>
                         </label>
+                        <input type="hidden" name="offer_version" value="{BUSINESS_OFFER_VERSION}">
                         <input type="hidden" name="consent_version" value="{LEGAL_VERSION}">
                         <p class="consent-note">Доступ к работе открывается после подтверждения заявки платформой.
                             Как мы обрабатываем данные — в

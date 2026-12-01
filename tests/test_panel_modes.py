@@ -5,6 +5,7 @@
   2. панель: меню, прямая ссылка на выключенный раздел, переименование «Сотрудников»;
   3. подключение и настройки: откуда берётся режим и что попадает в журнал салона.
 """
+from app.web.pages.legal import BUSINESS_OFFER_VERSION, LEGAL_VERSION
 import pytest
 from types import SimpleNamespace
 
@@ -408,6 +409,7 @@ async def test_apply_in_solo_mode_creates_the_owner_master_card(client, db_sessi
 
     r = await client.post("/api/v1/business/apply", data={
         "salon_name": "Соло-студия", "phone": "+79995554001", "plan": "lite",
+        "offer_version": BUSINESS_OFFER_VERSION, "consent_version": LEGAL_VERSION,
         "offer_accepted": "1", "pd_consent": "1", "panel_mode": "solo",
     })
     assert r.status_code == 200, r.text
@@ -433,6 +435,7 @@ async def test_apply_in_team_mode_does_not_create_a_master(client, db_session):
 
     r = await client.post("/api/v1/business/apply", data={
         "salon_name": "Салон с командой", "phone": "+79995554002", "plan": "business",
+        "offer_version": BUSINESS_OFFER_VERSION, "consent_version": LEGAL_VERSION,
         "offer_accepted": "1", "pd_consent": "1", "panel_mode": "team",
     })
     assert r.status_code == 200, r.text
@@ -460,6 +463,7 @@ async def test_apply_for_master_stays_solo_without_asking(client, db_session):
     # подсунуть team, ответ уже известен.
     r = await client.post("/api/v1/business/apply", data={
         "salon_name": "Анна Смирнова", "phone": "+79995554003", "plan": "lite",
+        "offer_version": BUSINESS_OFFER_VERSION, "consent_version": LEGAL_VERSION,
         "offer_accepted": "1", "pd_consent": "1", "for_master": "1",
         "specialization": "Маникюр", "panel_mode": "team",
     })

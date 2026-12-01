@@ -28,6 +28,25 @@ def _client_ip(request) -> str | None:
     return client.host[:64] if client and client.host else None
 
 
+def add_consents(
+    db: AsyncSession, *, versions, source: str, user_id: int | None = None,
+    phone: str | None = None, request=None,
+) -> None:
+    """Добавляет подтверждения в транзакцию действия, не завершая её."""
+    ip = _client_ip(request)
+    ua = (request.headers.get("user-agent") if request else "") or ""
+    for document, version in versions:
+        db.add(UserConsent(
+            user_id=user_id,
+            phone=(phone or None) and phone[:32],
+            document=document,
+            version=(version or "unknown")[:32],
+            source=source[:64],
+            ip=ip,
+            user_agent=ua[:_UA_LIMIT] or None,
+        ))
+
+
 async def record_consents(
     db: AsyncSession,
     *,
@@ -45,19 +64,9 @@ async def record_consents(
     внутри async-контекста и падает с MissingGreenlet. Поэтому вызывающий код
     обязан передавать уже прочитанные user_id и phone, а не ORM-объект.
     """
-    ip = _client_ip(request)
-    ua = (request.headers.get("user-agent") if request else "") or ""
     try:
-        for document in documents:
-            db.add(UserConsent(
-                user_id=user_id,
-                phone=(phone or None) and phone[:32],
-                document=document,
-                version=(version or "unknown")[:32],
-                source=source[:64],
-                ip=ip,
-                user_agent=ua[:_UA_LIMIT] or None,
-            ))
+        add_consents(db, versions=[(document, version) for document in documents],
+                     source=source, user_id=user_id, phone=phone, request=request)
         await db.commit()
     except Exception:
         # Согласие человек уже дал — терять из-за этого регистрацию нельзя.

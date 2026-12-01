@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 from sqlalchemy import update
 
+from app.web.pages.legal import BUSINESS_OFFER_VERSION, LEGAL_VERSION
 from app.models.models import User, UserRole
 from app.web.components.header import (
     PUBLIC_NAV,
@@ -133,7 +134,8 @@ async def test_business_panel_has_no_tag(client):
     data = await register_user(client, "+79997771101")
     client.cookies.set("access_token", data["access_token"])
     r = await client.post("/api/v1/business/apply", data={
-        "salon_name": "Шапка", "phone": "+79997771101", "offer_accepted": "1",
+        "salon_name": "Шапка", "phone": "+79997771101", "offer_version": BUSINESS_OFFER_VERSION, "consent_version": LEGAL_VERSION,
+        "offer_accepted": "1",
         "pd_consent": "1", "plan": "lite", "for_master": "1",
     })
     salon_id = r.json()["salon_id"]

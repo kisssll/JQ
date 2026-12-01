@@ -10,7 +10,7 @@ from app.web.components.icons import (
 from app.core.config import settings
 from app.services.tariffs import compute_amount
 import json
-from app.web.pages.legal import LEGAL_VERSION
+from app.web.pages.legal import BUSINESS_OFFER_VERSION, LEGAL_VERSION
 
 TARIFFS = {
     "lite": {
@@ -438,6 +438,7 @@ def render_business_checkout_page(plan: str = "business", user=None, for_master:
             fd.append('email', document.getElementById('cx-email').value.trim());
             fd.append('plan', plan);
             fd.append('offer_accepted', '1');
+            fd.append('offer_version', '{BUSINESS_OFFER_VERSION}');
             fd.append('pd_consent', '1');
             fd.append('consent_version', '{LEGAL_VERSION}');
             if (forMaster) {{

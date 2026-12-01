@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import select
 
+from app.web.pages.legal import BUSINESS_OFFER_VERSION, LEGAL_VERSION
 from app.core.security import get_password_hash
 from app.models.models import (
     User, UserRole, Salon, SalonModerationStatus, Master, Service,
@@ -100,6 +101,7 @@ async def test_registration_requires_offer(client, db_session):
     # с офертой — создаётся ЗАЯВКА (pending), фиксируется offer_accepted_at
     r = await client.post("/api/v1/business/my-salon", data={
         "name": "С офертой", "address": "Томск", "city": "Томск", "phone": "+79991112233",
+        "offer_version": BUSINESS_OFFER_VERSION, "consent_version": LEGAL_VERSION,
         "offer_accepted": "1", "pd_consent": "1",
     })
     assert r.status_code in (302, 303)
@@ -131,7 +133,8 @@ async def test_admin_approve_does_not_auto_publish(client, db_session):
 
 async def test_checkout_apply_requires_login(client):
     r = await client.post("/api/v1/business/apply", data={
-        "salon_name": "X", "phone": "+70000000000", "offer_accepted": "1", "pd_consent": "1"})
+        "salon_name": "X", "phone": "+70000000000", "offer_version": BUSINESS_OFFER_VERSION, "consent_version": LEGAL_VERSION,
+        "offer_accepted": "1", "pd_consent": "1"})
     assert r.status_code == 401
 
 
@@ -145,6 +148,7 @@ async def test_checkout_apply_creates_pending_and_upgrades_role(client, db_sessi
     # с согласием — заявка pending + роль BUSINESS + владелец
     r = await client.post("/api/v1/business/apply", data={
         "salon_name": "НовыйБиз", "phone": "+79990000001",
+        "offer_version": BUSINESS_OFFER_VERSION, "consent_version": LEGAL_VERSION,
         "offer_accepted": "1", "pd_consent": "1", "plan": "business"})
     assert r.status_code == 200, r.text
     assert "/business/dashboard" in r.json()["redirect"]
@@ -169,3 +173,33 @@ async def test_admin_reject_stores_reason(client, db_session):
         assert s.moderation_status == SalonModerationStatus.REJECTED
         assert s.rejection_reason == "нет договора"
         assert s.is_active is False
+
+
+async def test_checkout_records_only_explicit_current_acceptance(client, db_session):
+    from app.models.models import ConsentDocument, UserConsent
+
+    data = await register_user(client, "+79995551904")
+    client.cookies.set("access_token", data["access_token"])
+    form = {
+        "salon_name": "Проверка редакций", "phone": "+79995551904",
+        "offer_accepted": "1", "offer_version": BUSINESS_OFFER_VERSION,
+        "pd_consent": "1", "consent_version": LEGAL_VERSION,
+    }
+    for invalid in [{"pd_consent": ""}, {"offer_accepted": ""}, {"offer_version": "устарела"},
+                    {"consent_version": "иная"}]:
+        response = await client.post("/api/v1/business/apply", data={**form, **invalid})
+        assert response.status_code == 400
+    async with db_session() as db:
+        assert (await db.scalars(select(Salon).where(Salon.name == form["salon_name"]))).first() is None
+
+    response = await client.post("/api/v1/business/apply", data=form)
+    assert response.status_code == 200
+    async with db_session() as db:
+        salon = await db.get(Salon, response.json()["salon_id"])
+        rows = (await db.scalars(select(UserConsent).where(
+            UserConsent.user_id == salon.creator_id, UserConsent.source == "business_checkout"
+        ))).all()
+        assert sorted((row.document.value, row.version) for row in rows) == sorted([
+            (ConsentDocument.OFFER.value, BUSINESS_OFFER_VERSION),
+            (ConsentDocument.PD_CONSENT.value, LEGAL_VERSION),
+        ])

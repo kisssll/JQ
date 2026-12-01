@@ -29,7 +29,8 @@ from app.api.deps import (
     get_current_user, check_salon_permission, get_user_primary_salon_id, get_salon_membership,
 )
 from app.services.analytics_service import AnalyticsService
-from app.services.consent_service import record_consents
+from app.services.consent_service import add_consents
+from app.web.pages.legal import BUSINESS_OFFER_VERSION, LEGAL_VERSION
 from app.services.subscription import has_access
 from app.services import panel_sections
 from app.core.config import settings
@@ -160,6 +161,24 @@ async def get_current_salon(
 get_owner_salon = get_current_salon
 
 
+def _acceptance_error(offer, personal, offer_version, consent_version):
+    if offer != "1":
+        return "Нужно принять лицензионную оферту для бизнеса."
+    if personal != "1":
+        return "Отметьте согласие на обработку персональных данных."
+    if (offer_version, consent_version) != (BUSINESS_OFFER_VERSION, LEGAL_VERSION):
+        return "Обновите страницу и ознакомьтесь с действующими редакциями документов."
+    return None
+
+
+def _add_business_consents(db, user, request, source):
+    add_consents(
+        db, versions=[(ConsentDocument.OFFER, BUSINESS_OFFER_VERSION),
+                      (ConsentDocument.PD_CONSENT, LEGAL_VERSION)],
+        source=source, user_id=user.id, phone=user.phone, request=request,
+    )
+
+
 # ========== POST-эндпоинт (создание И обновление салона) ==========
 @router.post("/my-salon")
 async def create_or_update_salon(
@@ -173,6 +192,7 @@ async def create_or_update_salon(
     method_override: str = Form(""),
     salon_id: Optional[int] = Form(None),
     offer_accepted: str = Form(""),
+    offer_version: str = Form(""),
     pd_consent: str = Form(""),
     consent_version: str = Form(""),
     latitude: Optional[float] = Form(None),
@@ -215,20 +235,10 @@ async def create_or_update_salon(
     # салон создаётся в статусе pending (модель по умолчанию) — виден только
     # владельцу для настройки, публично не показывается и запись закрыта, пока
     # платформа не подтвердит договор (см. модерацию в админ-панели).
-    if offer_accepted != "1":
+    error = _acceptance_error(offer_accepted, pd_consent, offer_version, consent_version)
+    if error:
         from app.web.pages.register_salon import render_register_salon_page
-        return HTMLResponse(
-            content=render_register_salon_page(user, error="Нужно принять условия оферты."),
-            status_code=400,
-        )
-    # Согласие на ПДн проверяется отдельно от оферты: склеивать их нельзя.
-    if pd_consent != "1":
-        from app.web.pages.register_salon import render_register_salon_page
-        return HTMLResponse(
-            content=render_register_salon_page(
-                user, error="Отметьте согласие на обработку персональных данных."),
-            status_code=400,
-        )
+        return HTMLResponse(content=render_register_salon_page(user, error=error), status_code=400)
 
     from app.web.cities import normalize_city
     canonical_city = normalize_city(city) if city and city.strip() else None
@@ -287,21 +297,13 @@ async def create_or_update_salon(
         permissions=dict(OWNER_DEFAULT_PERMISSIONS),
         is_active=True,
     ))
+    _add_business_consents(db, user, request, "register_salon")
     await db.commit()
     await db.refresh(salon)
 
     from app.services.notifications import notify_admins
     await notify_admins(db, "Новая заявка на подключение салона",
                         f"«{salon.name}», тел. {salon.phone}. Одобрить/отклонить — админ-панель → Заявки.")
-    # Значения читаем до записи журнала: её commit сбрасывает состояние сессии,
-    # и обращение к user.id после него уходит в ленивую подгрузку.
-    _uid, _uphone = user.id, getattr(user, "phone", None)
-    await record_consents(
-        db, documents=(ConsentDocument.OFFER, ConsentDocument.PD_CONSENT),
-        version=consent_version, source="register_salon",
-        user_id=_uid, phone=_uphone, request=request,
-    )
-
     return RedirectResponse(
         url=f"/business/dashboard?success=1&salon_id={salon.id}",
         status_code=302,
@@ -318,6 +320,7 @@ async def apply_business(
     experience: str = Form(""),
     plan: str = Form("business"),
     offer_accepted: str = Form(""),
+    offer_version: str = Form(""),
     pd_consent: str = Form(""),
     consent_version: str = Form(""),
     for_master: str = Form(""),
@@ -350,8 +353,9 @@ async def apply_business(
     user = await get_current_user_from_cookie(request, db)
     if not user:
         raise HTTPException(status_code=401, detail="Войдите или зарегистрируйтесь, чтобы подать заявку.")
-    if offer_accepted != "1":
-        raise HTTPException(status_code=400, detail="Нужно принять условия использования.")
+    error = _acceptance_error(offer_accepted, pd_consent, offer_version, consent_version)
+    if error:
+        raise HTTPException(status_code=400, detail=error)
 
     # Частный мастер с лендинга — всегда «работаю один», что бы ни пришло в
     # форме: там этот вопрос не задаётся. В остальных случаях верим ответу, а
@@ -391,20 +395,13 @@ async def apply_business(
     # салон, молча терял доступ в админку (роль одна на пользователя).
     if user.role not in (UserRole.BUSINESS, UserRole.ADMIN):
         user.role = UserRole.BUSINESS
+    _add_business_consents(db, user, request, "master_checkout" if for_master == "1" else "business_checkout")
+    _uid, _salon_id = user.id, salon.id
     await db.commit()
 
     from app.services.notifications import notify_admins
     await notify_admins(db, "Новая заявка на подключение салона",
                         f"«{salon.name}», тел. {salon.phone}. Одобрить/отклонить — админ-панель → Заявки.")
-    # Значения читаем до записи журнала: её commit сбрасывает состояние сессии,
-    # и обращение к user.id после него уходит в ленивую подгрузку.
-    _uid, _uphone = user.id, getattr(user, "phone", None)
-    _salon_id = salon.id
-    await record_consents(
-        db, documents=(ConsentDocument.OFFER, ConsentDocument.PD_CONSENT),
-        version=consent_version, source="master_checkout" if for_master == "1" else "business_checkout",
-        user_id=_uid, phone=_uphone, request=request,
-    )
     from app.services import ad_attribution
     form = await request.form()
     await ad_attribution.record(db, user_id=_uid, salon_id=_salon_id, params=form)
