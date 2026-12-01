@@ -151,6 +151,12 @@ async def sport_business_page(request: Request, submitted: str = "", success: st
     return HTMLResponse(content=render_sport_business_page(user, organizations, success=show_success))
 
 
+@router.get("/sport/business/demo", response_class=HTMLResponse, include_in_schema=False)
+async def sport_business_demo():
+    from app.web.pages.sport_business import render_sport_business_demo
+    return HTMLResponse(content=render_sport_business_demo())
+
+
 @router.get("/sport/business/register-gym", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/sport/register-gym", response_class=HTMLResponse, include_in_schema=False)
 async def register_gym_page(request: Request, db: AsyncSession = Depends(get_db)):

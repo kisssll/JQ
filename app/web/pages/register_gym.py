@@ -60,6 +60,7 @@ def render_register_gym_page(user=None, error: str = "") -> str:
                 <h1 class="text-display" style="font-size: 1.75rem; margin-bottom: 0.5rem;">Добавить спортивный клуб</h1>
                 <p class="text-muted" style="margin-bottom: 2rem;">Заполните информацию о вашем клубе или зале. После проверки он появится в каталоге, и вы сможете настраивать расписание, залы и тренеров.</p>
 
+                <p><a href="/sport/business/demo">Посмотреть демо кабинета клуба</a></p>
                 {error_banner}
                 <form action="/api/v1/sport/business/apply" method="post">
                     <label style="display: block; font-weight: 500; margin-bottom: 0.5rem; color: var(--color-heading);">Название клуба или зала *</label>

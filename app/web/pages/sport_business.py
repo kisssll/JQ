@@ -31,6 +31,7 @@ def render_sport_business_page(
             <a href="/sport/business/register-gym" class="btn-primary" style="display:inline-block;padding:0.75rem 1.5rem;text-decoration:none;border-radius:var(--radius-16);font-weight:600;">
                 + Заполнить анкету и добавить клуб
             </a>
+            <a href="/sport/business/demo" class="btn-outline">Посмотреть демо кабинета</a>
         </div>"""
 
     if user:
@@ -190,5 +191,37 @@ def render_sport_business_dashboard_page(
         <a class="sport-business-dashboard__add" href="/sport/business/register-gym">Подключить ещё один клуб</a>
     </main>
     {render_footer(user, sport=True)}
+</body>
+</html>"""
+
+def render_sport_business_demo() -> str:
+    """Преддоговорный показ на вымышленных данных без чтения записей клубов."""
+    return f"""<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Демо кабинета клуба | Руми Спорт</title>
+    {get_base_styles()}
+</head>
+<body class="sport-directory rumi-sport">
+    <main class="sport-business">
+        <a href="/sport/business">← Руми Спорт для клубов</a>
+        <h1>Демо кабинета клуба</h1>
+        <p>Пример расписания и записей на вымышленных данных. Доступен только просмотр.</p>
+        <section class="sport-business__application">
+            <h2>Расписание на среду</h2>
+            <ul>
+                <li>10:00–11:00 · Функциональная тренировка · Зал 1 · 8 из 12 мест занято</li>
+                <li>18:30–19:30 · Йога для начинающих · Зал 2 · 6 из 10 мест занято</li>
+            </ul>
+        </section>
+        <section class="sport-business__application">
+            <h2>Записи на занятия</h2>
+            <ul>
+                <li>Участник 1 · Функциональная тренировка · Заявка получена</li>
+                <li>Участник 2 · Йога для начинающих · Запись подтверждена</li>
+            </ul>
+        </section>
+    </main>
 </body>
 </html>"""
