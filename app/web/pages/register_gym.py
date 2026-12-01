@@ -58,7 +58,7 @@ def render_register_gym_page(user=None, error: str = "") -> str:
             <div class="card" style="max-width: 600px; margin: 0 auto;">
                 <p class="sport-page-eyebrow" style="margin-bottom: 0.5rem;">Руми Спорт · для бизнеса</p>
                 <h1 class="text-display" style="font-size: 1.75rem; margin-bottom: 0.5rem;">Добавить спортивный клуб</h1>
-                <p class="text-muted" style="margin-bottom: 2rem;">Заполните информацию о вашем клубе или зале. После проверки он появится в каталоге, и вы сможете настраивать расписание, залы и тренеров.</p>
+                <p class="text-muted" style="margin-bottom: 2rem;">Заполните информацию о вашем клубе или зале. Мы свяжемся с вами для согласования заказа.</p>
 
                 <p><a href="/sport/business/demo">Посмотреть демо кабинета клуба</a></p>
                 {error_banner}
@@ -83,23 +83,19 @@ def render_register_gym_page(user=None, error: str = "") -> str:
                     <label style="display: block; font-weight: 500; margin-bottom: 0.5rem; color: var(--color-heading);">Телефон для связи *</label>
                     <input type="tel" name="phone" value="+7" required placeholder="+7XXXXXXXXXX" style="width: 100%; padding: 0.75rem; border: 1px solid var(--color-border); border-radius: var(--radius-16); font-size: 0.95rem; margin-bottom: 1.5rem;">
 
-                    <label style="display: block; font-weight: 500; margin-bottom: 0.5rem; color: var(--color-heading);">Почта клуба</label>
-                    <input type="email" name="email" placeholder="club@example.com (необязательно)" style="width: 100%; padding: 0.75rem; border: 1px solid var(--color-border); border-radius: var(--radius-16); font-size: 0.95rem; margin-bottom: 0.4rem;">
-                    <p class="text-muted" style="font-size: 0.8rem; margin: 0 0 1.5rem;">На неё будут приходить уведомления о новых заявках клиентов и данные доступа сотрудников.</p>
+                    <label style="display: block; font-weight: 500; margin-bottom: 0.5rem; color: var(--color-heading);">Почта для согласования заказа *</label>
+                    <input type="email" name="email" required placeholder="club@example.com" style="width: 100%; padding: 0.75rem; border: 1px solid var(--color-border); border-radius: var(--radius-16); font-size: 0.95rem; margin-bottom: 0.4rem;">
+                    <p class="text-muted" style="font-size: 0.8rem; margin: 0 0 1.5rem;">На этот адрес придут условия подключения и сервисные уведомления.</p>
 
                     <div class="consent-block">
-                        <label class="consent-check">
-                            <input type="checkbox" name="offer_accepted" value="1" class="consent-check-input" required>
-                            <span class="consent-check-text">Я принимаю условия оферты и договора-присоединения, изложенные в
-                                <a href="/sport/legal/license" target="_blank" rel="noopener">Условиях для спортивных клубов</a>.</span>
-                        </label>
+                        <p>Посмотрите <a href="/sport/legal/license">лицензионную оферту</a>. После заявки мы пришлём индивидуальный заказ на почту клуба. В нём будут функции, лимиты, цена, срок и продление. Рабочий кабинет открывается после подтверждения условий и применимого поручения на обработку данных.</p>
                         <label class="consent-check" style="margin-top: 0.6rem;">
                             <input type="checkbox" name="pd_consent" value="1" class="consent-check-input" required>
                             <span class="consent-check-text">Я даю согласие на обработку персональных данных на условиях
                                 <a href="/sport/legal/consent" target="_blank" rel="noopener">Согласия</a>.</span>
                         </label>
                         <input type="hidden" name="consent_version" value="{LEGAL_VERSION}">
-                        <p class="consent-note">Доступ к работе открывается после подтверждения заявки платформой.
+                        <p class="consent-note">
                             Как мы обрабатываем данные — в
                             <a href="/sport/legal/privacy" target="_blank" rel="noopener">Политике</a>.</p>
                     </div>

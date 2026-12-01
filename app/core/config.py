@@ -159,6 +159,8 @@ class Settings(BaseSettings):
     EMAIL_FROM: str = "noreply@rrumi.ru"
     EMAIL_FROM_NAME: str = "Руми"
     # Ящик для алертов платформенным админам (новые заявки/жалобы и т.п.).
+    # Аккаунт ответственного за подтверждение индивидуальных заказов.
+    BUSINESS_ORDER_OPERATOR_ID: int = 0
     ADMIN_ALERT_EMAIL: str = "hello@rrumi.ru"
 
     # --- Вход через Яндекс (OAuth, стало возможно с доменом rrumi.ru) ---

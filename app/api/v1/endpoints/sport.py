@@ -29,6 +29,7 @@ from app.models.sport import (
     SportDiscipline,
     SportMembershipPlan,
     SportOrganization,
+    SportOrderRequest,
     SportPayment,
     SportReview,
     SportScheduleClosure,
@@ -138,7 +139,7 @@ def _sport_payment_card(payment: SportPayment) -> dict:
 
 
 async def _organization(db: AsyncSession, slug: str, *, published_only: bool = True):
-    statement = select(SportOrganization).where(SportOrganization.slug == slug)
+    statement = select(SportOrganization).where(SportOrganization.slug == slug, SportOrganization.order_access())
     if published_only:
         statement = statement.where(SportOrganization.is_published.is_(True))
     return (await db.execute(statement)).scalar_one_or_none()
@@ -211,7 +212,7 @@ async def list_sport_organizations(db: AsyncSession = Depends(get_db)):
     organizations = (
         await db.execute(
             select(SportOrganization)
-            .where(SportOrganization.is_published.is_(True))
+            .where(SportOrganization.is_published.is_(True), SportOrganization.order_access())
             .order_by(SportOrganization.sort_order, SportOrganization.name)
         )
     ).scalars().all()
@@ -224,7 +225,7 @@ async def get_sport_organization(slug: str, db: AsyncSession = Depends(get_db)):
         await db.execute(
             select(SportOrganization).where(
                 SportOrganization.slug == slug,
-                SportOrganization.is_published.is_(True),
+                SportOrganization.is_published.is_(True), SportOrganization.order_access(),
             )
         )
     ).scalar_one_or_none()
@@ -1784,7 +1785,7 @@ async def get_coach_services(
     db: AsyncSession = Depends(get_db),
 ):
     """Список услуг тренера."""
-    coach = (await db.execute(select(SportCoach).where(SportCoach.id == coach_id, SportCoach.is_active.is_(True)))).scalar_one_or_none()
+    coach = await _accessible_coach(db, coach_id)
     if coach is None:
         raise HTTPException(status_code=404, detail="Тренер не найден")
     services = (
@@ -1806,6 +1807,14 @@ async def get_coach_services(
         }
         for s in services
     ]
+
+
+async def _accessible_coach(db: AsyncSession, coach_id: int) -> SportCoach | None:
+    return await db.scalar(
+        select(SportCoach)
+        .join(SportOrganization, SportOrganization.id == SportCoach.organization_id)
+        .where(SportCoach.id == coach_id, SportCoach.is_active.is_(True), SportOrganization.order_access())
+    )
 
 
 @router.post("/organizations/{slug}/coaches/{coach_id}/schedule")
@@ -1866,6 +1875,8 @@ async def get_coach_available_slots(
 ):
     """Получить свободные окна тренера на указанную дату."""
     from app.services.sport_booking_service import SportBookingService
+    if await _accessible_coach(db, coach_id) is None:
+        raise HTTPException(status_code=404, detail="Тренер не найден")
     try:
         target_date = datetime.strptime(date_str, "%Y-%m-%d").date()
     except ValueError:
@@ -1933,7 +1944,7 @@ async def book_coach_slot(
         await db.execute(
             select(SportOrganization).where(
                 SportOrganization.slug == slug,
-                SportOrganization.is_published.is_(True),
+                SportOrganization.is_published.is_(True), SportOrganization.order_access(),
             )
         )
     ).scalar_one_or_none()
@@ -2518,7 +2529,7 @@ async def create_sport_booking(
         await db.execute(
             select(SportOrganization).where(
                 SportOrganization.slug == slug,
-                SportOrganization.is_published.is_(True),
+                SportOrganization.is_published.is_(True), SportOrganization.order_access(),
             )
         )
     ).scalar_one_or_none()
@@ -2648,22 +2659,6 @@ async def create_sport_booking(
     return {"booking_id": booking_id, "status": "pending"}
 
 
-_TRANSLIT_MAP = {
-    "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "yo",
-    "ж": "zh", "з": "z", "и": "i", "й": "y", "к": "k", "л": "l", "м": "m",
-    "н": "n", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u",
-    "ф": "f", "х": "kh", "ц": "ts", "ч": "ch", "ш": "sh", "щ": "shch",
-    "ъ": "", "ы": "y", "ь": "", "э": "e", "ю": "yu", "я": "ya",
-}
-
-
-def _slugify_sport(text: str) -> str:
-    lowered = text.lower()
-    translit = "".join(_TRANSLIT_MAP.get(ch, ch) for ch in lowered)
-    cleaned = re.sub(r"[^a-z0-9]+", "-", translit).strip("-")
-    return cleaned or "gym"
-
-
 @router.post("/business/apply")
 @router.post("/business/my-gym")
 async def apply_sport_business(
@@ -2674,7 +2669,6 @@ async def apply_sport_business(
     phone: str = Form(...),
     email: str = Form(""),
     description: str = Form(""),
-    offer_accepted: str = Form(""),
     pd_consent: str = Form(""),
     consent_version: str = Form(""),
     latitude: Optional[float] = Form(None),
@@ -2683,7 +2677,7 @@ async def apply_sport_business(
 ):
     from fastapi.responses import HTMLResponse, RedirectResponse
     from app.models.models import ConsentDocument
-    from app.services.consent_service import record_consents
+    from app.services.consent_service import add_consents
     from app.services.notifications import notify_admins
     from app.web.auth import get_current_user_from_cookie
     from app.web.cities import RUSSIAN_CITIES
@@ -2693,11 +2687,6 @@ async def apply_sport_business(
     if user is None:
         return RedirectResponse("/sport/login?redirect=%2Fsport%2Fbusiness%2Fregister-gym", status_code=303)
 
-    if offer_accepted != "1":
-        return HTMLResponse(
-            content=render_register_gym_page(user, error="Нужно принять условия оферты."),
-            status_code=400,
-        )
     if pd_consent != "1":
         return HTMLResponse(
             content=render_register_gym_page(
@@ -2749,7 +2738,7 @@ async def apply_sport_business(
             content=render_register_gym_page(user, error="Одно из полей заявки превышает допустимую длину."),
             status_code=400,
         )
-    if email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
         return HTMLResponse(
             content=render_register_gym_page(user, error="Проверьте адрес электронной почты."),
             status_code=400,
@@ -2764,81 +2753,17 @@ async def apply_sport_business(
                 status_code=400,
             )
 
-    base_slug = _slugify_sport(name)
-    slug = f"{base_slug[:65]}-{secrets.token_hex(3)}"
-    organization = SportOrganization(
-        slug=slug,
-        name=name,
-        city=city,
-        description=description,
-        address=address,
-        phone=normalized_phone,
-        email=email or None,
-        creator_id=user.id,
-        moderation_status="pending",
-        is_published=False,
-        sort_order=100,
+    application = SportOrderRequest(
+        applicant_id=user.id,
+        application={"name": name, "city": city, "address": address, "phone": normalized_phone,
+                     "email": email, "description": description},
     )
-    db.add(organization)
+    db.add(application)
+    add_consents(db, versions=[(ConsentDocument.PD_CONSENT, LEGAL_VERSION)],
+                 source="sport_business_apply", user_id=user.id, phone=user.phone, request=request)
     await db.flush()
-    # Права по умолчанию для создателя
-    db.add(SportGymMember(
-        organization_id=organization.id,
-        user_id=user.id,
-        role="owner",
-        permissions=SPORT_OWNER_PERMISSIONS,
-        is_creator=True,
-        is_active=True,
-    ))
-    db.add(SportVenue(
-        organization_id=organization.id,
-        name="Основной зал",
-        address=address,
-        description="",
-        hours="По расписанию групп",
-        sort_order=0,
-    ))
-    db.add_all([
-        SportMembershipPlan(
-            organization_id=organization.id,
-            code="trial",
-            name="Пробная тренировка",
-            price=0,
-            unit="первое занятие",
-            items=["Ознакомительная тренировка"],
-            sort_order=0,
-        ),
-        SportMembershipPlan(
-            organization_id=organization.id,
-            code="base",
-            name="Абонемент",
-            price=0,
-            unit="стоимость уточняется",
-            items=["Условия уточнит администратор клуба"],
-            sort_order=1,
-        ),
-    ])
-    if user.role != UserRole.ADMIN:
-        user.role = UserRole.BUSINESS
-    user_id, user_phone = user.id, user.phone
+    request_id = application.id
     await db.commit()
-    organization_id = organization.id
-
-    await notify_admins(
-        db,
-        "Новая заявка на подключение спортивного клуба",
-        f"«{name}», тел. {normalized_phone}. Одобрить заявку можно в админ-панели.",
-    )
-    await record_consents(
-        db,
-        documents=(ConsentDocument.OFFER, ConsentDocument.PD_CONSENT),
-        version=consent_version,
-        source="sport_business_apply",
-        user_id=user_id,
-        phone=user_phone,
-        request=request,
-    )
-    return RedirectResponse(
-        f"/sport/business?submitted={organization_id}",
-        status_code=303,
-    )
+    await notify_admins(db, "Заявка на индивидуальный заказ спортивного клуба",
+                        f"Заявка № {request_id}. Согласуйте условия с представителем клуба по почте.")
+    return RedirectResponse(f"/sport/business?submitted={request_id}", status_code=303)

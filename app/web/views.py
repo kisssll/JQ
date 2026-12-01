@@ -141,6 +141,7 @@ async def sport_business_page(request: Request, submitted: str = "", success: st
                 select(SportOrganization)
                 .join(SportGymMember, SportGymMember.organization_id == SportOrganization.id)
                 .where(
+                    SportOrganization.order_access(),
                     SportGymMember.user_id == user.id,
                     SportGymMember.is_active.is_(True),
                 )
@@ -261,6 +262,7 @@ async def sport_business_dashboard_page(
         select(SportGymMember, SportOrganization)
         .join(SportOrganization, SportOrganization.id == SportGymMember.organization_id)
         .where(
+            SportOrganization.order_access(),
             SportGymMember.user_id == user.id,
             SportGymMember.is_active.is_(True),
         )
@@ -274,6 +276,7 @@ async def sport_business_dashboard_page(
         select(SportCoach, SportOrganization)
         .join(SportOrganization, SportOrganization.id == SportCoach.organization_id)
         .where(
+            SportOrganization.order_access(),
             SportCoach.user_id == user.id,
             SportCoach.is_active.is_(True),
         )
@@ -310,7 +313,7 @@ async def sparta_sport_page(db: AsyncSession = Depends(get_db)):
         await db.execute(
             select(SportOrganization).where(
                 SportOrganization.slug == "sparta",
-                SportOrganization.is_published.is_(True),
+                SportOrganization.is_published.is_(True), SportOrganization.order_access(),
             )
         )
     ).scalar_one_or_none()
@@ -395,7 +398,7 @@ async def sport_organization_page(
     organization = (
         await db.execute(
             select(SportOrganization).where(
-                SportOrganization.slug == slug,
+                SportOrganization.slug == slug, SportOrganization.order_access(),
             )
         )
     ).scalar_one_or_none()
@@ -1368,7 +1371,7 @@ async def sitemap_xml(db: AsyncSession = Depends(get_db)):
 
     sport_slugs = (await db.execute(
         select(SportOrganization.slug)
-        .where(SportOrganization.is_published.is_(True))
+        .where(SportOrganization.is_published.is_(True), SportOrganization.order_access())
         .order_by(SportOrganization.sort_order, SportOrganization.name)
     )).scalars().all()
     urls += [

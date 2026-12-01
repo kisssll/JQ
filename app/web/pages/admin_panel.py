@@ -126,6 +126,48 @@ def _reject_form(action, confirm, label=f"{ICON_X} Отклонить"):
 
 
 # ── ВКЛАДКА: ЗАЯВКИ (модерация регистрации бизнеса) ──────────────────────────
+def _sport_order_form(inquiry):
+    from app.web.pages.legal import BUSINESS_OFFER_VERSION, PROCESSING_TERMS_VERSION
+
+    details = inquiry.application
+    fields = [
+        ("representative", "Представитель клуба"), ("authority", "Основание полномочий"),
+        ("reference", "Номер или ссылка на письмо с подтверждением"),
+        ("limits", "Согласованные лимиты"), ("renewal", "Условия продления"),
+        ("starts_at", "Начало доступа"), ("ends_at", "Конец доступа"),
+        ("accepted_at", "Время подтверждения в переписке"), ("timezone", "Часовой пояс заказа"),
+        ("processing_basis", "Основание применения или неприменимости поручения"),
+    ]
+    inputs = "".join(
+        f'<label>{label}<input required name="{name}" maxlength="2000"></label>'
+        for name, label in fields
+    )
+    return f"""
+    <details class="r-card adm-app">
+        <summary>Заявка № {inquiry.id} · {_esc(details["name"])} · {_esc(details["email"])}</summary>
+        <p>{_esc(details["city"])} · {_esc(details["address"])} · {_esc(details["phone"])}</p>
+        <form class="adm-form" method="post" action="/api/v1/admin/sport/orders/{inquiry.id}/confirm">
+            <label>Почта, с которой подтверждён заказ<input type="email" name="order_email" required></label>
+            <label>Кабинет при продлении<input name="organization_id" type="number" min="1"></label>
+            <label>Цена в рублях<input required type="number" name="price_rub" min="0" step="0.01"></label>
+            <label>Согласованные функции, каждая с новой строки<textarea required name="functions"></textarea></label>
+            <label>Ключевые функции, каждая с новой строки<textarea required name="key_functions"></textarea></label>
+            <p>Даты укажите с часовым поясом, например 2026-12-10T12:00:00+07:00. Название пояса для Томска — Asia/Tomsk.</p>
+            {inputs}
+            <input type="hidden" name="offer_version" value="{BUSINESS_OFFER_VERSION}">
+            <input type="hidden" name="processing_version" value="{PROCESSING_TERMS_VERSION}">
+            <label><input required type="checkbox" name="offer_confirmed" value="1">Представитель подтвердил оферту {BUSINESS_OFFER_VERSION}</label>
+            <label><input required type="checkbox" name="order_confirmed" value="1">Представитель подтвердил перечисленные условия заказа</label>
+            <label>Поручение на обработку данных<select required name="processing">
+                <option value="">Выберите по документам заказа</option>
+                <option value="accepted">Подтверждена редакция {PROCESSING_TERMS_VERSION}</option>
+                <option value="not_applicable">Стороны установили неприменимость</option>
+            </select></label>
+            {_btn("Зафиксировать заказ и открыть доступ на согласованный срок", "primary")}
+        </form>
+    </details>"""
+
+
 def _applications_tab(pending, owner_phone_by_id, extra_by_id, sport_pending=()):
     """extra_by_id[salon.id] = {"photo": url|None, "services": [(name, price), ...]}"""
     cards = ""
@@ -1134,6 +1176,16 @@ async def render_admin_panel(db: AsyncSession, user, q) -> str:
         })
 
     applications_tab = _applications_tab(pending, phone_by_id, extra_by_id, sport_pending)
+    from app.core.config import settings
+    from app.models.sport import SportOrderRequest
+    if user.id == settings.BUSINESS_ORDER_OPERATOR_ID:
+        inquiries = (await db.scalars(select(SportOrderRequest).where(
+            SportOrderRequest.recorded_at.is_(None)
+        ).order_by(SportOrderRequest.created_at))).all()
+        if inquiries:
+            applications_tab += '<h2 class="adm-tab-title">Индивидуальные заказы клубов</h2>'
+            applications_tab += "".join(_sport_order_form(item) for item in inquiries)
+
     reports_tab = _reports_tab(reports_data)
 
     pending_models = [

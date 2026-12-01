@@ -50,7 +50,7 @@ async def _available_cities(db: AsyncSession) -> list[str]:
     result = await db.execute(
         select(SportOrganization.city)
         .where(
-            SportOrganization.is_published.is_(True),
+            SportOrganization.order_access(), SportOrganization.is_published.is_(True),
             SportOrganization.city != "",
         )
         .distinct()
@@ -61,7 +61,7 @@ async def _available_cities(db: AsyncSession) -> list[str]:
 
 async def _load_page(db: AsyncSession, query: GymQuery):
     statement = select(SportOrganization).where(
-        SportOrganization.is_published.is_(True)
+        SportOrganization.order_access(), SportOrganization.is_published.is_(True)
     )
     if query.city:
         statement = statement.where(SportOrganization.city == query.city)
