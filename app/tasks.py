@@ -1066,7 +1066,7 @@ async def finalize_tkassa_verification(
     from decimal import Decimal
 
     from app.db.session import AsyncSessionLocal
-    from app.models.models import Salon, User
+    from app.models.models import Payment, Salon, User
     from app.services.tkassa import TKassaClient, TKassaError
 
     try:
@@ -1107,10 +1107,19 @@ async def finalize_tkassa_verification(
         return "model_billing_disabled"
 
     async with AsyncSessionLocal() as db:
-        target = await db.get(Salon, target_id)
+        target = await db.get(Salon, target_id, with_for_update=True)
         if target is None:
             logger.error("finalize_tkassa_verification: %s %s не найден", kind, target_id)
             return "rejected"
+        payment = await db.get(Payment, payment_id)
+        last_verification = (target.renewal_agreement or {}).get("verification_payment_id", 0)
+        if payment and payment.id < last_verification:
+            return "superseded"
+        if payment and payment.order_terms and target.auto_renew:
+            target.renewal_agreement = {
+                **payment.order_terms, "key": f"payment:{payment.id}", "verification_payment_id": payment.id,
+            }
+            target.renewal_review_at = None
         target.recurring_token = rebill_id
         target.subscription_amount = target_amount
         await db.commit()
@@ -1123,19 +1132,13 @@ async def _charge_due(db, client, kind: str, targets: list, notification_url: st
     """Общий проход по должникам-салонам — см.
     charge_due_subscriptions. Возвращает число успешно продлённых.
 
-    Для салонов (kind='business') тариф на КАЖДОЕ автосписание пересчитывается
-    заново по фактическому числу активных мастеров (см.
-    resolve_plan_for_employee_count в app/services/tariffs.py) — так тариф сам
-    «дорастает»/«сжимается» вместе со штатом, без ручного переключения
-    владельцем."""
+    Для салона используется сохранённая цена и подтверждённое уведомление при её изменении."""
     import uuid
     from datetime import datetime, timedelta, timezone
-    from decimal import Decimal
+    from sqlalchemy import select
 
-    from sqlalchemy import func, select
-
-    from app.models.models import Master, Payment, PaymentKind, PaymentStatus, SalonSubscriptionStatus
-    from app.services.tariffs import TariffError, compute_amount, resolve_plan_for_employee_count
+    from app.models.models import Payment, PaymentKind, PaymentStatus, Salon, SalonSubscriptionStatus
+    from app.services.business_renewals import renewal_price
     from app.services.tkassa import TKassaError
 
     if kind != "business":
@@ -1143,40 +1146,42 @@ async def _charge_due(db, client, kind: str, targets: list, notification_url: st
         return 0
 
     processed = 0
-    for target in targets:
-        if kind == "business":
-            active_masters = (await db.execute(
-                select(func.count(Master.id)).where(
-                    Master.salon_id == target.id, Master.is_active == True,  # noqa: E712
-                )
-            )).scalar() or 0
-            plan = resolve_plan_for_employee_count(active_masters)
+    for candidate in targets:
+        target = await db.get(Salon, candidate.id, populate_existing=True, with_for_update=True)
+        if (not target or not target.auto_renew or not target.recurring_token or target.renewal_review_at
+                or not target.subscription_expires_at or target.subscription_expires_at > now
+                or target.subscription_status == SalonSubscriptionStatus.CANCELED):
+            await db.commit()
+            continue
+        pending = await db.scalar(select(Payment.id).where(
+            Payment.salon_id == target.id, Payment.kind == PaymentKind.RECURRENT,
+            Payment.status == PaymentStatus.PENDING,
+        ).limit(1))
+        if pending is not None:
+            await db.commit()
+            continue
+        priced = await renewal_price(db, target, now)
+        if priced is None:
+            target.renewal_review_at = now
+            await db.commit()
+            from app.services.notifications import notify_admins
             try:
-                amount = compute_amount(plan, active_masters)
-            except TariffError as exc:
-                logger.error(
-                    "charge_due_subscriptions: salon %s — тариф не определить (%s), пропуск",
-                    target.id, exc,
-                )
-                continue
-            target.business_tier = plan
-            # Доплата за рост штата внутри оплаченного месяца — в этот счёт
-            from app.services.subscription import settle_proration
-            monthly = amount  # до доплаты — отдельной строкой в чеке
-            amount = (amount + Decimal(str(settle_proration(target)))).quantize(Decimal("0.01"))
-            target.subscription_amount = float(amount)
-        else:
-            amount = Decimal(str(target.subscription_amount or 0))
-            if amount <= 0:
-                logger.error("charge_due_subscriptions: %s %s без subscription_amount, пропуск", kind, target.id)
-                continue
-            plan = target.subscription_tier.value if target.subscription_tier else ""
-            monthly = amount
+                await notify_admins(db, "Ручная сверка цены автопродления",
+                                    f"Салон № {target.id}. Списание приостановлено до сверки цены заказа.")
+            except Exception:
+                logger.exception("Сигнал о сверке цены салона № %s не отправлен", target.id)
+            continue
+        amount, agreement, notice = priced
+        plan = agreement["plan"]
+        if not target.renewal_agreement:
+            target.renewal_agreement = agreement
+        order_terms = {**agreement, "action": "automatic_renewal", "monthly_rub": f"{amount:.2f}",
+                       "total_rub": f"{amount:.2f}", "extra_rub": "0.00", "months": 1, "paid_days": 30,
+                       "renewal_notice_id": notice.id if notice else None}
 
         payment = Payment(
             plan=plan or "", kind=PaymentKind.RECURRENT, amount=float(amount),
-            invoice_id=uuid.uuid4().hex,
-            **({"salon_id": target.id} if kind == "business" else {"user_id": target.id}),
+            invoice_id=uuid.uuid4().hex, salon_id=target.id, order_terms=order_terms,
         )
         db.add(payment)
         await db.flush()
@@ -1193,37 +1198,49 @@ async def _charge_due(db, client, kind: str, targets: list, notification_url: st
                 description=f"Автопродление тарифа «{plan_title}» — Руми",
                 notification_url=notification_url, success_url=return_url, fail_url=return_url,
                 receipt=subscription_receipt(
-                    total_rub=amount, monthly_rub=monthly, months=1,
+                    total_rub=amount, monthly_rub=amount, months=1,
                     plan_title=plan_title, email=email, phone=phone,
                 ),
             )
             payment.provider_transaction_id = init_result.payment_id
+            payment_id = payment.id
+            target_id = target.id
+            await db.commit()
+            # Уведомление кассы может прийти уже во время Charge, поэтому
+            # счёт сначала сохраняется, а затем проверяется отказ от продления.
+            payment = await db.get(Payment, payment_id, populate_existing=True, with_for_update=True)
+            target = await db.get(Salon, target_id, populate_existing=True, with_for_update=True)
+            if not payment or not target or payment.status != PaymentStatus.PENDING:
+                await db.commit()
+                continue
+            if (not target.auto_renew or not target.recurring_token or not target.subscription_expires_at
+                    or target.subscription_expires_at > now):
+                payment.status = PaymentStatus.FAILED
+                await db.commit()
+                continue
             charge_result = await client.charge(
                 payment_id=init_result.payment_id, rebill_id=target.recurring_token,
             )
         except TKassaError as exc:
             logger.error("charge_due_subscriptions: %s %s — списание не удалось: %s", kind, target.id, exc)
-            payment.status = PaymentStatus.FAILED
+            if not payment.provider_transaction_id:
+                payment.status = PaymentStatus.FAILED
             target.subscription_status = SalonSubscriptionStatus.PAST_DUE
             await db.commit()
             try:
-                from app.services.notifications import notify_model_subscription, notify_subscription
+                from app.services.notifications import notify_subscription
                 fail_text = (
                     "не удалось списать оплату по карте. Продлите тариф вручную в кабинете, "
                     "иначе доступ закончится и карточка пропадёт из каталога."
                 )
-                if kind == "business":
-                    await notify_subscription(db, target, fail_text)
-                else:
-                    await notify_model_subscription(db, target, fail_text)
+                await notify_subscription(db, target, fail_text)
             except Exception:
                 logger.exception("charge_due_subscriptions: владелец не уведомлён")
             try:
                 from app.services.notifications import notify_admins
-                label = f"Салон «{target.name}» (id={target.id})" if kind == "business" else f"Модель id={target.id}"
                 await notify_admins(
                     db, "Не удалось списать автопродление подписки",
-                    f"{label}, тариф «{plan}»: {exc}",
+                    f"Салон № {target.id}, платёж № {payment.id}. Сверьте результат в Т-Кассе.",
                 )
             except Exception:
                 logger.exception("charge_due_subscriptions: не удалось отправить алерт")
@@ -1232,11 +1249,16 @@ async def _charge_due(db, client, kind: str, targets: list, notification_url: st
         if charge_result.status == "CONFIRMED":
             payment.status = PaymentStatus.SUCCEEDED
             payment.paid_at = datetime.now(timezone.utc)
+            payment.licensed_from = payment.paid_at
+            payment.licensed_until = payment.paid_at + timedelta(days=30)
             from app.services.subscription import apply_successful_payment
+            pending_proration, proration_from = target.pending_proration, target.proration_from
+            target.business_tier = plan
+            target.subscription_amount = float(amount)
             apply_successful_payment(
-                target, now + timedelta(days=30),
-                active_masters=active_masters if kind == "business" else None,
+                target, payment.licensed_until, active_masters=agreement.get("active_masters"),
             )
+            target.pending_proration, target.proration_from = pending_proration, proration_from
             target.subscription_status = SalonSubscriptionStatus.ACTIVE
             if kind == "business" and target.hidden_reason == "billing":
                 # Страховка на случай салонов, скрытых за неоплату старым
@@ -1278,6 +1300,7 @@ async def charge_due_subscriptions(ctx: dict[str, Any]) -> str:
             select(Salon).where(
                 Salon.auto_renew == True,  # noqa: E712
                 Salon.recurring_token.isnot(None),
+                Salon.renewal_review_at.is_(None),
                 Salon.subscription_status.in_(due_statuses),
                 Salon.subscription_expires_at <= now,
             )

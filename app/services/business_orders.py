@@ -45,7 +45,7 @@ def build_terms(*, salon, action, plan, masters, months, monthly, extra, contact
         "renewal": (
             "Разовая оплата. Действующая настройка автопродления сохраняется."
             if action == "manual" else
-            "Каждые 30 дней после предыдущего периода. Отключается во вкладке «Тариф»."
+            "Каждые 30 дней по согласованной цене. Доплаты подтверждаются отдельно. Отключается во вкладке «Тариф»."
         ),
         "offer_version": BUSINESS_OFFER_VERSION,
         "processing_version": (salon.booking_agreement or {}).get("processing_version"),

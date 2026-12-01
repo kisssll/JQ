@@ -46,6 +46,15 @@ async def _get_admin(request: Request, db: AsyncSession):
     return user
 
 
+async def _get_business_order_operator(request: Request, db: AsyncSession):
+    from app.core.config import settings
+
+    actor = await _get_admin(request, db)
+    if not actor or actor.id != settings.BUSINESS_ORDER_OPERATOR_ID:
+        raise HTTPException(status_code=403, detail="Доступно ответственному за заказы.")
+    return actor
+
+
 async def _get_senior_admin(request: Request, db: AsyncSession):
     """Только старший модератор — пользователи, блокировка салонов, отзывы, аудит."""
     user = await _get_admin(request, db)
@@ -934,12 +943,9 @@ async def sport_organization_remove_owner(
 @router.post("/sport/orders/{request_id}/confirm")
 async def confirm_sport_order(request_id: int, request: Request, db: AsyncSession = Depends(get_db)):
     from pydantic import ValidationError
-    from app.core.config import settings
     from app.services.sport_orders import ConfirmedSportOrder, activate_sport_order
 
-    actor = await _get_admin(request, db)
-    if not actor or actor.id != settings.BUSINESS_ORDER_OPERATOR_ID:
-        raise HTTPException(status_code=403, detail="Доступно ответственному за заказы.")
+    actor = await _get_business_order_operator(request, db)
     form = await request.form()
     fields = dict(form)
     fields["application_id"] = request_id
@@ -962,6 +968,38 @@ async def confirm_sport_order(request_id: int, request: Request, db: AsyncSessio
     except ValueError as exc:
         return _back("applications", err=str(exc))
     return _back("applications", ok=f"Заказ подтверждён. Кабинет клуба № {org_id}.")
+
+
+@router.post("/business/renewal/{action}")
+async def record_business_renewal(action: str, request: Request, db: AsyncSession = Depends(get_db)):
+    from pydantic import ValidationError
+    from app.services.business_renewals import LegacyRenewalTerms, PriceNotice, confirm_legacy_renewal, record_price_notice
+
+    actor = await _get_business_order_operator(request, db)
+    form = await request.form()
+    try:
+        if action == "confirm":
+            data = LegacyRenewalTerms.model_validate(dict(form))
+        elif action == "notice":
+            data = PriceNotice.model_validate(dict(form))
+        else:
+            raise HTTPException(status_code=404, detail="Операция не найдена.")
+        salon = await db.get(Salon, data.salon_id, with_for_update=True)
+        if not salon:
+            raise ValueError("Салон не найден.")
+        if action == "confirm":
+            confirm_legacy_renewal(salon, data, actor.id)
+        else:
+            await record_price_notice(db, salon, data, actor.id)
+        await db.commit()
+    except ValidationError as exc:
+        names = ", ".join(str(err["loc"][0]) for err in exc.errors(include_input=False))
+        return _back("support", err=f"Проверьте поля: {names}.")
+    except ValueError as exc:
+        return _back("support", err=str(exc))
+    except IntegrityError:
+        return _back("support", err="Запись с таким подтверждением или датой уже сохранена.")
+    return _back("support", ok=f"Условия автопродления салона № {data.salon_id} сохранены.")
 
 
 @router.post("/sport/organizations/{organization_id}/approve")

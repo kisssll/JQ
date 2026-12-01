@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.models.models import Payment, PaymentKind, PaymentStatus, Salon, SalonSubscriptionStatus
+from app.services.business_renewals import renewal_price
 from app.services.subscription import (
     downgrade_available_at, has_access, suggested_downgrade,
 )
@@ -122,8 +123,15 @@ async def _payments_history(db: AsyncSession, salon_id: int) -> str:
     </div>"""
 
 
-def _next_charge_block(salon: Salon, active_masters: int) -> str:
+def _next_charge_block(salon: Salon, active_masters: int, scheduled_price=None) -> str:
     """Сколько и когда спишется: тариф по текущему штату + накопленная доплата."""
+    if salon.auto_renew and salon.recurring_token:
+        if salon.renewal_review_at or scheduled_price is None:
+            return '<p class="billing-muted">Автосписание ожидает сверки согласованной цены.</p>'
+        when = salon.subscription_expires_at
+        when_str = f" · {e(format_access_deadline(when, salon.timezone))}" if when else ""
+        price = f"{scheduled_price:,.2f}".replace(",", " ").replace(".", ",")
+        return f'<p class="billing-muted">Следующее списание <strong>{price} ₽</strong>{when_str}</p>'
     custom_price = getattr(salon, "custom_subscription_price", None)
     if custom_price is not None:
         when = salon.subscription_expires_at
@@ -307,6 +315,10 @@ async def render_billing_tab(
     plan_name = (TARIFF_CATALOG.get(salon.business_tier).name
                  if salon.business_tier in TARIFF_CATALOG else (salon.business_tier or "не выбран"))
     history = await _payments_history(db, salon.id)
+    priced = None
+    if salon.auto_renew and salon.recurring_token and not salon.renewal_review_at:
+        now = datetime.now(timezone.utc)
+        priced = await renewal_price(db, salon, max(salon.subscription_expires_at or now, now))
 
     return f"""
     <div id="tab-billing" class="tab-content">
@@ -327,7 +339,7 @@ async def render_billing_tab(
                     <h3 class="billing-card-title">Тариф «{plan_name}»</h3>
                     <p class="billing-status-line">{status_line}</p>
                     {renew_line}
-                    {_next_charge_block(salon, active_masters)}
+                    {_next_charge_block(salon, active_masters, priced[0] if priced else None)}
                     <p class="billing-muted">Активных мастеров: {active_masters}. При найме
                         разница доплачивается за оставшиеся дни месяца и попадает в
                         следующий счёт.</p>
