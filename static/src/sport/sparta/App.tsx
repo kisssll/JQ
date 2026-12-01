@@ -107,6 +107,7 @@ function clubDateTime() {
   return `${value("year")}-${value("month")}-${value("day")}T${value("hour")}:${value("minute")}`;
 }
 const rub = (n: number) => `${n.toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ₽`;
+const venueCount = (count: number) => `${count} ${count % 100 >= 11 && count % 100 <= 14 ? "площадок" : count % 10 === 1 ? "площадка" : count % 10 >= 2 && count % 10 <= 4 ? "площадки" : "площадок"}`;
 const fmtDate = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString("ru-RU");
 const fmtDueDate = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString("ru-RU", { day: "numeric", month: "long", year: "numeric" });
 const shortCoach = (name: string) => {
@@ -788,8 +789,8 @@ function Home({ go, book, trial, onTrial, onIndividual, organization, gyms, gall
           {!IS_SPARTA && <p className="tag">Первая тренировка</p>}
           <h3>{IS_SPARTA ? <>Начать проще, чем<br />кажется</> : <>Начать проще,<br />чем кажется.</>}</h3>
           <ol>
-            <li><span>01</span><div><b>Выберите удобный зал</b><p>{GYM_SLUG === "sparta" ? "Три площадки и вечерние занятия по расписанию." : `${gyms.length} ${gyms.length === 1 ? "площадка клуба" : "площадок клуба"} с расписанием занятий.`}</p></div></li>
-            <li><span>02</span><div><b>Оставьте имя и телефон</b><p>{IS_SPARTA ? "С вами свяжутся для подтверждения записи" : "Администратор свяжется с вами и подтвердит запись."}</p></div></li>
+            <li><span>01</span><div><b>Выберите удобный зал</b><p>{GYM_SLUG === "sparta" ? "Три площадки и вечерние занятия по расписанию." : `${venueCount(gyms.length)} клуба с расписанием занятий.`}</p></div></li>
+            <li><span>02</span><div><b>Оставьте имя и телефон</b><p>{IS_SPARTA ? "С вами свяжутся для подтверждения записи." : "Администратор свяжется с вами и подтвердит запись."}</p></div></li>
             <li><span>03</span><div><b>Приходите попробовать</b><p>Спортивная форма, вода и желание начать. Пробное занятие бесплатно.</p></div></li>
           </ol>
           <button className="btn btn-red" onClick={() => book()}>Выбрать тренировку <Arrow /></button>
@@ -823,7 +824,7 @@ function Home({ go, book, trial, onTrial, onIndividual, organization, gyms, gall
       <section className="tiles" aria-labelledby={IS_SPARTA ? "sparta-info-title" : undefined} aria-label={IS_SPARTA ? undefined : "О клубе"}>
         {(
           [
-            [IS_SPARTA ? "Наши залы" : "Залы", `${gyms.length} ${gyms.length === 1 ? "площадка" : "площадок"}`, "/gyms", "gym_irk", "gyms"],
+            [IS_SPARTA ? "Наши залы" : "Залы", venueCount(gyms.length), "/gyms", "gym_irk", "gyms"],
             ["Тренеры", "Команда клуба", "/coaches", "coach_0", "coaches"],
             ["Направления", "Чему мы учим", "/disciplines", "disc_0", "disciplines"],
           ] as [string, string, Page, string, string][]
@@ -850,7 +851,7 @@ function Home({ go, book, trial, onTrial, onIndividual, organization, gyms, gall
           <button className="btn btn-red" onClick={() => go("/schedule")}>Записаться на тренировку <Arrow /></button>
           <button className="btn btn-black" onClick={onIndividual}>Записаться индивидуально</button>
           {trial && <button className="btn btn-black" onClick={() => onTrial(trial)}>
-            Попробовать пробную тренировку · {trial.price === 0 ? "бесплатно" : rub(trial.price)}
+            Записаться на пробную тренировку · {trial.price === 0 ? "бесплатно" : rub(trial.price)}
           </button>}
           <a className="btn btn-black" href={`/sport/register?redirect=${encodeURIComponent(clubCabinet("/"))}`}>Зарегистрироваться</a>
         </div>
@@ -923,7 +924,7 @@ function SpartaGyms({ book, gyms, city }: { book: Book; gyms: Gym[]; city: strin
     <p>{openGym.address}</p>
     {openGym.address.includes("Иркутский") ? <div className="sparta-venue-equipment">
       <h3>Три зоны с татами</h3>
-      <ul><li>Мягкое татами для отработки бросков</li><li>Татами для борьбы в партере и стойке</li><li>Зона самообороны</li></ul>
+      <ul><li>Мягкое татами для отработки бросков</li><li>Татами для борьбы в партере и в стойке</li><li>Зона самообороны</li></ul>
       <p>Зона с грушами для отработки ударной техники</p>
       <h3>Инвентарь</h3>
       <ul><li>Макивары</li><li>Палки для самообороны</li><li>Манекены для отработки бросков</li></ul>
@@ -1180,12 +1181,12 @@ function Prices({ choose, individual, plans }: { choose: (p: Plan) => void; indi
             </details>
           </div>}
           <button className={planKind(plan) === "trial" ? "btn btn-red" : "btn btn-black"} onClick={() => choose(plan)}>
-            {planKind(plan) === "trial" ? "Попробовать пробную тренировку" : planKind(plan) === "individual" ? "Записаться индивидуально" : "Выбрать абонемент"} <Arrow />
+            {planKind(plan) === "trial" ? "Записаться на пробную тренировку" : planKind(plan) === "individual" ? "Записаться индивидуально" : "Выбрать абонемент"} <Arrow />
           </button>
         </article>})}
       </section>
       {!plans.some((plan) => planKind(plan) === "individual") && <button className="btn btn-black" onClick={individual}>Записаться индивидуально <Arrow /></button>}
-      <div className="membership-help"><span>Не знаете, с чего начать?</span><p>Оставьте заявку на пробное. Администратор поможет выбрать зал и подходящую тренировку.</p>{plans.find((plan) => planKind(plan) === "trial") && <button className="link" onClick={() => { const trial = plans.find((plan) => planKind(plan) === "trial"); if (trial) choose(trial); }}>Попробовать пробную тренировку <Arrow /></button>}</div>
+      <div className="membership-help"><span>Не знаете, с чего начать?</span><p>Оставьте заявку на пробное занятие. Администратор поможет выбрать зал и подходящую тренировку.</p>{plans.find((plan) => planKind(plan) === "trial") && <button className="link" onClick={() => { const trial = plans.find((plan) => planKind(plan) === "trial"); if (trial) choose(trial); }}>Записаться на пробную тренировку <Arrow /></button>}</div>
       <section className="membership-faq"><div>{!IS_SPARTA && <p className="tag">Перед первым визитом</p>}<h2>{IS_SPARTA ? "Вопросы и ответы" : <>Ещё пара<br />вопросов.</>}</h2></div><div>{[
         ["Что взять с собой?", "Удобную спортивную форму и воду. Если понадобится специальная экипировка, тренер расскажет о ней заранее."],
         ["Можно записать ребёнка?", "Да. Выберите «Мой ребёнок» в форме, укажите его имя и возраст, а также свой телефон для связи."],
@@ -1609,7 +1610,7 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
               return <div className="sport-membership-record" key={membership.id}>
                 <b>{membership.plan} · {membership.club}</b>
                 <span>{participant?.name}</span>
-                <span>Действует до {membership.endsOn ? `${fmtDate(membership.endsOn)} включительно` : "Не указана"}</span>
+                <span>{membership.endsOn ? `Действует до ${fmtDate(membership.endsOn)} включительно` : "Срок действия не указан"}</span>
                 {payment && <>
                   <span>{payment.status === "paid" ? `${priceRub(payment.amount)} · Оплачено` : payment.reviewRequestedAt ? "Ожидает проверки" : "Ожидает оплаты"}</span>
                   {payment.dueDate && <small>Оплатить до {fmtDueDate(payment.dueDate)} включительно</small>}
@@ -1983,7 +1984,7 @@ function BookingModal({
         {agreement && <div className="booking-legal-agreement full" key={agreement.version}>
           <label className="booking-consent">
             <input type="checkbox" required checked={statementConsent} onChange={(event) => setAcceptedStatementVersion(event.target.checked ? agreement.version : "")} />
-            <span>Подтверждаю, что прочитал(а) и принимаю согласие на посещение тренировок.</span>
+            <span>Подтверждаю, что прочитал(а) текст и даю согласие на посещение тренировок.</span>
           </label>
           <button type="button" className="booking-agreement-open" onClick={() => setAgreementOpen(true)}>
             Ознакомиться: {agreement.title}

@@ -1336,7 +1336,9 @@ body:has(.sparta-header) .modal-box:has(.sport-booking-form) > .m-title {
 .sparta-prices .membership-option ul { padding: 0; margin: 12px 0; }
 .sparta-prices .membership-option li { padding: 7px 0; border-color: #d4d3cf; font-size: 12px; line-height: 1.35; }
 .sparta-prices .membership-terms { margin-top: auto; padding: 10px 0 4px; font-size: 12px; line-height: 1.35; }
-.sparta-prices .membership-option > .btn { display: flex; justify-content: space-between; align-items: center; min-height: 48px; margin-top: 12px; padding: 9px 12px; font-size: 12px; line-height: 1.25; text-align: left; white-space: normal; }
+.sparta-prices .membership-option > .btn { display: flex; justify-content: space-between; align-items: center; min-height: 48px; margin-top: auto; padding: 9px 12px; font-size: 12px; line-height: 1.25; text-align: left; white-space: normal; }
+.sparta-prices .membership-option ul { margin-bottom: 12px; }
+.sparta-prices .membership-terms { padding-bottom: 12px; }
 .sparta-prices .membership-option > .btn svg { flex: 0 0 auto; transition: transform .18s ease; }
 .sparta-prices .membership-option > .btn:hover svg { transform: translateX(3px); }
 .sparta-prices .membership-option :is(button, summary):focus-visible { outline: 3px solid #d91d18; outline-offset: 3px; }
