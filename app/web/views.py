@@ -129,27 +129,39 @@ async def gyms_page(request: Request, db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/sport/business", response_class=HTMLResponse, include_in_schema=False)
-async def sport_business_page(request: Request, submitted: str = "", success: str = "", db: AsyncSession = Depends(get_db)):
-    from app.models.sport import SportGymMember, SportOrganization
-    from app.web.pages.sport_business import render_sport_business_page
+@router.get("/sport/business/features", response_class=HTMLResponse, include_in_schema=False)
+@router.get("/sport/business/pricing", response_class=HTMLResponse, include_in_schema=False)
+@router.get("/sport/business/partners", response_class=HTMLResponse, include_in_schema=False)
+@router.get("/sport/business/faq", response_class=HTMLResponse, include_in_schema=False)
+async def sport_business_page(
+    request: Request,
+    submitted: str = "",
+    module: str = "",
+    estimate: str = "",
+    db: AsyncSession = Depends(get_db),
+):
+    from app.models.sport import SportOrderRequest
+    from app.web.pages.sport_business_public import render_sport_business_page
 
     user = await get_current_user_from_cookie(request, db)
-    organizations = []
-    if user:
-        organizations = (
-            await db.execute(
-                select(SportOrganization)
-                .join(SportGymMember, SportGymMember.organization_id == SportOrganization.id)
-                .where(
-                    SportOrganization.order_access(),
-                    SportGymMember.user_id == user.id,
-                    SportGymMember.is_active.is_(True),
+    page = request.url.path.rsplit("/", 1)[-1]
+    if page != "business":
+        return HTMLResponse(content=render_sport_business_page(user, page=page, module=module, estimate=estimate))
+
+    # Параметр сам по себе не подтверждает заявку. Проверяем запись текущего пользователя.
+    received = False
+    if user and submitted.isascii() and submitted.isdecimal() and len(submitted) <= 10:
+        request_id = int(submitted)
+        if 0 < request_id <= 2_147_483_647:
+            received = (await db.scalar(
+                select(SportOrderRequest.id).where(
+                    SportOrderRequest.id == request_id, SportOrderRequest.applicant_id == user.id,
                 )
-                .order_by(SportOrganization.created_at.desc())
-            )
-        ).scalars().all()
-    show_success = bool(submitted or success == "1")
-    return HTMLResponse(content=render_sport_business_page(user, organizations, success=show_success))
+            )) is not None
+    response = HTMLResponse(content=render_sport_business_page(user, success=received))
+    if submitted:
+        response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 @router.get("/sport/business/demo", response_class=HTMLResponse, include_in_schema=False)
@@ -332,8 +344,6 @@ async def sport_admin_redirect():
 @router.get("/sport/business/dashboard", response_class=HTMLResponse, include_in_schema=False)
 async def sport_business_dashboard_page(
     request: Request,
-    submitted: str = "",
-    success: str = "",
     db: AsyncSession = Depends(get_db),
 ):
     from app.models.sport import SportCoach, SportGymMember, SportOrganization
@@ -371,15 +381,14 @@ async def sport_business_dashboard_page(
     )).all()
     for _, organization in coaches:
         organizations_by_id.setdefault(organization.id, (organization, "trainer"))
-    show_success = bool(submitted or success == "1")
-    if len(organizations_by_id) == 1 and not show_success:
+    if len(organizations_by_id) == 1:
         organization, _ = next(iter(organizations_by_id.values()))
         return RedirectResponse(
             f"/sport/{organization.slug}/admin",
             status_code=303,
         )
     return HTMLResponse(content=render_sport_business_dashboard_page(
-        user, list(organizations_by_id.values()), success=show_success
+        user, list(organizations_by_id.values())
     ))
 
 

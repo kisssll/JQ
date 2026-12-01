@@ -253,20 +253,38 @@ async def test_my_gym_alias_endpoint(client, db_session):
     assert response.headers["location"].startswith("/sport/business?submitted=")
 
 
-async def test_sport_business_page_shows_success_banner_and_register_cta(client, db_session):
+async def test_sport_business_shows_success_only_for_saved_application_of_current_user(client, db_session):
     phone = "+79998881126"
     await _auth_user(db_session, client, phone=phone, full_name="Ольга Спорт")
+    notice = "Заявка на подключение клуба принята!"
 
-    # Normal page has CTA
-    resp = await client.get("/sport/business")
-    assert resp.status_code == 200
-    assert "/sport/business/register-gym" in resp.text
-    assert "Заполнить анкету и добавить клуб" in resp.text
+    for query in ("", "?submitted=999", "?success=1", "?submitted=9999999999"):
+        page = await client.get(f"/sport/business{query}")
+        assert page.status_code == 200
+        assert 'href="/sport/business/register-gym"' in page.text
+        assert notice not in page.text
 
-    # After submission has success banner
-    submitted_resp = await client.get("/sport/business?submitted=999")
-    assert submitted_resp.status_code == 200
-    assert "Заявка на подключение клуба принята!" in submitted_resp.text
+    form = {
+        "name": "Клуб Руми", "city": "Томск", "address": "ул. Спортивная, 15",
+        "phone": phone, "email": "club@example.com",
+        "pd_consent": "1", "consent_version": LEGAL_VERSION,
+    }
+    rejected = await client.post("/api/v1/sport/business/apply", data={**form, "pd_consent": ""})
+    assert rejected.status_code == 400
+    assert notice not in rejected.text
+
+    accepted = await client.post("/api/v1/sport/business/apply", data=form)
+    assert accepted.status_code == 303
+    location = accepted.headers["location"]
+    page = await client.get(location)
+    assert notice in page.text
+    assert page.headers["cache-control"] == "private, no-store"
+
+    client.cookies.clear()
+    assert notice not in (await client.get(location)).text
+    await _auth_user(db_session, client, phone="+79998881127", full_name="Другой пользователь")
+    assert notice not in (await client.get(location)).text
+    assert notice not in (await client.get("/sport/business/dashboard?success=1")).text
 
 
 async def test_sport_business_demo_is_public_and_read_only(client):
