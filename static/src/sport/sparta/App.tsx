@@ -404,7 +404,7 @@ export default function App() {
         }
         const data = await response.json() as Omit<SiteCatalog, "venues" | "disciplines" | "plans"> & {
           bookings: Booking[]; bookingCounts: { new: number; needsTime: number }; attention: { unmarked: number; unconverted: number; renewals: number }; payments: Payment[]; trainings: Training[]; exceptions: Record<string, boolean>;
-          today: string; role: string; permissions: SportPermissions; canAssignPermissions: boolean;
+          today: string; role: string; viewerName?: string; permissions: SportPermissions; canAssignPermissions: boolean;
           agreements?: TrainingAgreements | null;
           team: StaffMember[]; coaches: Coach[]; organization: typeof organization;
           venues: { id: number; name: string; address: string; description: string; hours: string; photo_url?: string | null }[];
@@ -419,6 +419,7 @@ export default function App() {
         setExceptions(data.exceptions);
         if (refresh) return;
         setManagementRole(data.role);
+        setManagementViewer(data.viewerName || "Сотрудник клуба");
         setManagementPermissions(data.permissions);
         setCanAssignPermissions(data.canAssignPermissions);
         setManagementTeam(data.team ?? []);
@@ -452,6 +453,7 @@ export default function App() {
     return () => { clearInterval(timer); controller.abort(); };
   }, [page, managementRetry]);
   const [managementRole, setManagementRole] = useState("");
+  const [managementViewer, setManagementViewer] = useState("");
   const [managementPermissions, setManagementPermissions] = useState<SportPermissions>({});
   const [canAssignPermissions, setCanAssignPermissions] = useState(false);
   const [managementTeam, setManagementTeam] = useState<StaffMember[]>([]);
@@ -553,7 +555,7 @@ export default function App() {
       exceptions={exceptions} setExceptions={setExceptions}
       gyms={gyms} coaches={coaches} disciplines={disciplines} plans={plans}
       setCoaches={setCoaches}
-      role={managementRole} slug={GYM_SLUG} team={managementTeam}
+      role={managementRole} viewerName={managementViewer} slug={GYM_SLUG} team={managementTeam}
       permissions={managementPermissions} canAssignPermissions={canAssignPermissions}
       setTeam={setManagementTeam} organization={organization} clubLogo={clubLogo} onProfileSaved={setOrganization}
       agreements={agreements} onAgreementsSaved={(data) => { setAgreements(data.agreements); setDocuments(data.documents.filter((item) => item.published !== false)); }}
@@ -2291,6 +2293,7 @@ function Admin({
   disciplines,
   plans,
   role,
+  viewerName,
   permissions,
   canAssignPermissions,
   slug,
@@ -2320,6 +2323,7 @@ function Admin({
   disciplines: Discipline[];
   plans: Plan[];
   role: string;
+  viewerName: string;
   permissions: SportPermissions;
   canAssignPermissions: boolean;
   slug: string;
@@ -2591,7 +2595,6 @@ function Admin({
           </div>
         </div>
         <button type="button" className="adm-menu-toggle" aria-label={menuOpen ? "Закрыть меню" : "Открыть меню"} aria-expanded={menuOpen} aria-controls="club-navigation" onClick={() => setMenuOpen((open) => !open)}><span aria-hidden="true">{menuOpen ? "×" : "☰"}</span></button></div>
-        <button type="button" className="adm-site-link" onClick={onExit}>Открыть сайт клуба ↗</button>
         <nav id="club-navigation" aria-label="Разделы кабинета">
           {!trainer && <button className={tab === "overview" ? "on" : ""} onClick={() => openTab("overview")}>
             Сводка
@@ -2612,9 +2615,16 @@ function Admin({
           {permissions.manage_reviews && <button className={tab === "reviews" ? "on" : ""} onClick={() => openTab("reviews")}>Отзывы</button>}
           {canSeePayroll && <button className={tab === "payroll" ? "on" : ""} onClick={() => openTab("payroll")}>{trainer ? "Моё вознаграждение" : "Вознаграждения"}</button>}
         </nav>
+        <div className="adm-account">
+          <div className="adm-account-person">
+            <span className="adm-account-avatar" aria-hidden="true">{viewerName.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</span>
+            <span><strong>{viewerName}</strong><small>{({ owner: "Владелец", manager: "Управляющий", admin: "Администратор", trainer: "Тренер" } as Record<string, string>)[role] || "Сотрудник клуба"}</small></span>
+          </div>
+          <button type="button" className="adm-site-link" onClick={onExit}>Открыть сайт клуба ↗</button>
+        </div>
       </aside>
 
-      <main className={tab === "overview" ? "adm-main club-overview-panel" : "adm-main"}>
+      <main className={`adm-main ${tab === "overview" ? "club-overview-panel" : tab === "payments" ? "adm-payments" : ""}`}>
         <p className="admin-context">Кабинет клуба / {tabLabels[tab]}</p>
         {actionError && <p className="sport-admin-alert" role="alert">{actionError}</p>}
         {tab === "overview" && (
@@ -2777,15 +2787,14 @@ function Admin({
           <>
             <div className="adm-top"><div><h1 className="adm-h">Оплаты</h1><p className="admin-hint">Месяц абонемента и фактические поступления учитываются отдельно</p></div></div>
             <div className="payment-month-nav" aria-label="Месяц журнала оплат">
-              <button type="button" className="admin-secondary" onClick={() => shiftPaymentMonth(-1)}>← Назад</button>
+              <button type="button" className="admin-secondary" onClick={() => shiftPaymentMonth(-1)}>Назад</button>
               <label>Месяц абонемента<input type="month" value={payMonth} onChange={(e) => { setPaymentPage(1); setPayMonth(e.target.value); }} /></label>
-              <button type="button" className="admin-secondary" onClick={() => shiftPaymentMonth(1)}>Вперёд →</button>
+              <button type="button" className="admin-secondary" onClick={() => shiftPaymentMonth(1)}>Вперёд</button>
               <button type="button" className="admin-secondary" onClick={() => { setPayMonth(today().slice(0, 7)); setPaymentPage(1); }}>Текущий месяц</button>
             </div>
-            {(canIssueMemberships || linkPayment) && <form className="admin-editor" onSubmit={addPayment}>
-              <fieldset disabled={paymentBusy}>
+            {(canIssueMemberships || linkPayment) && <form className="admin-editor payment-entry" onSubmit={addPayment}>
+              <fieldset disabled={paymentBusy} className="admin-editor-grid">
                 {linkPayment && <p>Привязка записи об оплате: {linkPayment.name} · {linkPayment.plan} · {linkPayment.month}</p>}
-                <div className="admin-editor-grid">
                   <label>Участник<input aria-label="Имя участника" placeholder="Введите имя или телефон для поиска" maxLength={100} value={newMember} onChange={(event) => {
                     setNewMember(event.target.value); setPaymentParticipant(undefined);
                   }} required /></label>
@@ -2804,8 +2813,7 @@ function Admin({
                       {trainings.filter((item) => item.active).map((item) => <option key={item.id} value={item.id}>{item.discipline} · {item.gym} · {item.coach} · {item.time}</option>)}
                     </select></label>}
                   </>}
-                </div>
-                <button className="btn btn-black" disabled={!!linkPayment && !paymentParticipant}>{linkPayment ? "Привязать оплату" : paymentParticipant ? "Оформить абонемент" : "Добавить в журнал по ФИО"}</button>
+                <button className="btn btn-black payment-entry-submit" disabled={!!linkPayment && !paymentParticipant}>{linkPayment ? "Привязать оплату" : paymentParticipant ? "Оформить абонемент" : "Добавить в журнал по ФИО"}</button>
                 {linkPayment && <button type="button" className="admin-secondary" onClick={() => {
                   setLinkPayment(undefined); setNewMember(""); setPaymentParticipant(undefined);
                 }}>Отмена</button>}

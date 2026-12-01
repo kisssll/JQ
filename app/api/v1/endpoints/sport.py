@@ -724,6 +724,7 @@ async def get_sport_management(
     )).scalars().all()
     return {
         "role": membership.role if membership else "trainer",
+        "viewerName": user.full_name or (membership.display_name if membership else coach.name) or "Сотрудник клуба",
         "permissions": permissions,
         "bookingCounts": {"new": counts[0], "needsTime": counts[1]},
         "attention": attention,

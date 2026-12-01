@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import AdminPagination from "./AdminPagination";
 import { ADMIN_PAGE_SIZE, calendarDate, dateKey, sportRequest, WEEKDAYS } from "./admin-api";
 
 type Client = {
@@ -114,18 +115,19 @@ export default function AdminClients({ slug, current }: { slug: string; current:
   );
   return <section aria-labelledby="admin-clients-title">
     <h1 id="admin-clients-title" className="adm-h">Клиенты</h1>
-    <details className="admin-editor">
+    <details className="admin-editor admin-active-members">
       <summary>Активные участники</summary>
+      <div className="admin-active-toolbar">
       <label>Дата проверки <input type="date" value={activeDate || active.data?.asOf || current} onChange={(event) => {
         setActiveDate(event.target.value); setActivePage(1);
       }} /></label>
       {activeDate && <button className="admin-secondary" type="button" onClick={() => { setActiveDate(""); setActivePage(1); }}>Сегодня</button>}
-      {active.data && <p>Дата проверки: <time dateTime={active.data.asOf}>{shortDate(active.data.asOf)}</time> · Уникальных участников: {active.data.total}</p>}
+      {active.data && <p>Уникальных участников: <strong>{active.data.total}</strong></p>}
+      </div>
       {active.error && <p role="alert">{active.error}</p>}
       {active.data?.members.map((member) => <p key={member.id}>{member.name} · {member.phone}{member.representative && member.representative !== member.name ? ` · ${member.representative}` : ""}</p>)}
-      {active.data?.total === 0 && <p>На эту дату нет участников с оплаченным действующим абонементом.</p>}
-      <button className="admin-secondary" disabled={activePage === 1} onClick={() => setActivePage(activePage - 1)}>Назад</button>
-      <button className="admin-secondary" disabled={!active.data?.has_more} onClick={() => setActivePage(activePage + 1)}>Далее</button>
+      {active.data?.total === 0 && <p>На эту дату нет активных участников.</p>}
+      {active.data && <AdminPagination page={activePage} total={active.data.total} onChange={setActivePage} />}
     </details>
     <div className="admin-clients-layout">
       <div className="admin-calendar-pane">

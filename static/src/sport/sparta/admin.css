@@ -1003,3 +1003,43 @@
   .adm .adm-main { padding: 1rem 1rem 2rem; }
   .adm .sport-admin-state { min-height: calc(100vh - 8rem); }
 }
+
+.adm-account { flex: none; margin-top: auto; padding-top: .75rem; border-top: 1px solid #ffffff38; }
+.adm-account-person { display: flex; align-items: center; gap: .6rem; padding: 0 .25rem; }
+.adm-account-person > span:last-child { display: grid; min-width: 0; gap: .15rem; overflow-wrap: anywhere; }
+.adm-account-person strong { font-size: .85rem; }
+.adm-account-person small { color: #c5d1e4; font-size: .75rem; }
+.adm-account-avatar { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 50%; background: var(--sport-accent); font-size: .75rem; font-weight: 800; }
+.adm .adm-account .adm-site-link { width: 100%; margin-top: .65rem; }
+.adm .adm-payments .adm-top { margin-bottom: .5rem; }
+.adm .adm-payments .adm-top .admin-hint { margin: .25rem 0 0; }
+.adm .adm-payments .payment-month-nav { align-items: center; gap: .45rem; margin: .5rem 0; padding: .5rem .65rem; }
+.adm .adm-payments .payment-month-nav label { display: flex; flex-wrap: wrap; align-items: center; }
+.adm .adm-payments .payment-month-nav input, .adm .adm-payments .payment-month-nav button { min-height: 36px; }
+.adm .adm-payments .payment-month-nav input { height: 36px; min-width: 0; padding-block: .2rem; }
+.adm .adm-payments .payment-entry { margin: .5rem 0; padding: .65rem; }
+.adm .payment-entry fieldset { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: end; gap: .6rem; padding: 0; min-width: 0; }
+.adm .payment-entry fieldset > :is(p, ul) { grid-column: 1 / -1; margin: 0; }
+.adm .payment-entry-submit { min-height: 42px; white-space: normal; }
+.adm .adm-payments .kpis { margin: .65rem 0; }
+.adm .adm-payments .kpi { min-height: 0; gap: .35rem; padding: .65rem .75rem; }
+.adm .adm-payments .filters { align-items: end; gap: .5rem; margin: .65rem 0; }
+.adm .adm-payments .filters > label { display: grid; gap: .2rem; font-size: .85rem; }
+.adm .admin-active-members { padding: .65rem .8rem; }
+.admin-active-members summary { cursor: pointer; font-weight: 700; }
+.admin-active-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .8rem; margin-top: .5rem; }
+.admin-active-toolbar label { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
+.admin-active-toolbar p, .admin-active-members > p { margin: .25rem 0; }
+.admin-active-toolbar input { min-height: 36px; padding: .25rem .4rem; border: 1px solid var(--sport-border-strong); border-radius: 8px; }
+@media (max-width: 860px) {
+  .adm-account { grid-column: 1 / -1; grid-row: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem .8rem; min-width: 0; padding-top: .45rem; }
+  .adm-account-person { flex: 1 1 130px; }
+  .adm .adm-account .adm-site-link { width: auto; margin: 0; }
+  .adm .payment-entry fieldset { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .adm .payment-entry fieldset { grid-template-columns: 1fr; }
+  .adm .adm-payments .payment-month-nav { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.4fr); }
+  .adm .adm-payments .payment-month-nav label { grid-column: 1 / -1; grid-row: 1; display: grid; grid-template-columns: auto minmax(0, 1fr); }
+  .adm .adm-payments .payment-month-nav button { width: 100%; padding-inline: .2rem; white-space: normal; font-size: .75rem; }
+}
