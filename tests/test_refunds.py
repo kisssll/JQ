@@ -137,6 +137,7 @@ async def _salon_with_paid_month(db):
 
 
 async def test_settled_downtime_compensation_is_counted_once_and_preserves_paid_access(client, db_session, monkeypatch):
+    import app.core.config as config_module
     from app.models.sport import SportOrderRequest
 
     now = datetime.now(timezone.utc)
@@ -152,7 +153,8 @@ async def test_settled_downtime_compensation_is_counted_once_and_preserves_paid_
                                        starts_at=start, ends_at=end)
         db.add_all([operator, sport_order])
         await db.commit()
-        monkeypatch.setattr(settings, "BUSINESS_ORDER_OPERATOR_ID", operator.id)
+        # Guard-тесты создают новый объект settings, который читает админский маршрут.
+        monkeypatch.setattr(config_module.settings, "BUSINESS_ORDER_OPERATOR_ID", operator.id)
         salon_id, payment_id, operator_id, sport_order_id = salon.id, payment.id, operator.id, sport_order.id
     route = "/api/v1/admin/business/downtime-compensations"
     data = {"source_kind": "beauty", "source_id": payment_id, "case_reference": "тест-простой-1",
@@ -160,7 +162,9 @@ async def test_settled_downtime_compensation_is_counted_once_and_preserves_paid_
             "period_price": "1200.00", "outage_seconds": 172800, "amount": "80.00", "settled_at": now.isoformat()}
     assert (await client.post(route, data=data)).status_code == 403
     client.cookies.set("access_token", create_access_token(operator_id))
-    assert "&err=" in (await client.post(route, data={**data, "amount": "81.00"})).headers["location"]
+    wrong_amount = await client.post(route, data={**data, "amount": "81.00"})
+    assert wrong_amount.status_code == 302, wrong_amount.text
+    assert "&err=" in wrong_amount.headers["location"]
     first = await client.post(route, data=data)
     assert "&ok=" in first.headers["location"]
     assert (await client.post(route, data=data)).headers["location"] == first.headers["location"]

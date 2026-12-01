@@ -4,7 +4,6 @@ from unittest.mock import AsyncMock
 
 from sqlalchemy import select
 
-from app.core.config import settings
 from app.core.security import create_access_token
 from app.models.models import Payment, PaymentKind, PaymentStatus, Salon, SalonSubscriptionStatus, User, UserRole
 from app.services.business_renewals import renewal_price
@@ -24,10 +23,12 @@ async def _salon(db, now, price):
 
 
 async def _operator(db, client, monkeypatch):
+    import app.core.config as config_module
+
     actor = User(phone="+79995551051", role=UserRole.ADMIN, full_name="Оператор тестов", hashed_password="test")
     db.add(actor)
     await db.flush()
-    monkeypatch.setattr(settings, "BUSINESS_ORDER_OPERATOR_ID", actor.id)
+    monkeypatch.setattr(config_module.settings, "BUSINESS_ORDER_OPERATOR_ID", actor.id)
     client.cookies.set("access_token", create_access_token(actor.id))
 
 
