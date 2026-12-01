@@ -105,6 +105,12 @@
     --rumi-sport-panel: #f2f5fa;
     --rumi-sport-muted: #62718a;
     --rumi-sport-line: #e1e7f0;
+    /* Палитра публичного раздела «Для клубов». */
+    --sport-business-ink: #042d5a;
+    --sport-business-muted: #496983;
+    --sport-business-blue: #0b66ac;
+    --sport-business-panel: #eef6fb;
+    --sport-business-line: #d7e6ef;
     --sport-background: #fff8e7;
     --sport-surface: #ffffff;
     --sport-surface-alt: #eaf2f8;

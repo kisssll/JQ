@@ -16,7 +16,7 @@ from app.web.pages.password_reset import (
 )
 from app.web.pages.register import render_register_page
 from app.web.pages.sport_business import render_sport_business_dashboard_page
-from app.web.pages.sport_business import render_sport_business_page
+from app.web.pages.sport_business_public import render_sport_business_page
 from app.web.pages.sport_home import render_sport_home_page
 from app.web.pages.sport_tariffs import render_sport_tariffs_page
 from app.web.components.header import render_account_tag, render_header
@@ -169,6 +169,22 @@ def test_sport_public_pages_only_link_to_sport_internal_routes():
     assert internal_links
     assert "/directions/beauty" in internal_links
     assert all(href in {"/sport", "/directions/beauty"} or href.startswith("/sport/") for href in internal_links)
+
+
+async def test_sport_business_screens_reuse_the_club_application(client):
+    screens = {
+        "/sport/business": "Больше спорта.",
+        "/sport/business/features?module=schedule": "Расписание по залам",
+        "/sport/business/pricing?estimate=3": "8 500 ₽",
+        "/sport/business/partners": "Растём вместе",
+        "/sport/business/faq": "Что важно знать до старта",
+    }
+    for path, heading in screens.items():
+        page = await client.get(path)
+        assert page.status_code == 200
+        assert heading in page.text
+        assert 'href="/sport/business/register-gym">Подключить клуб' in page.text
+        assert 'href="/directions/beauty"' in page.text
 
 
 def test_sport_password_recovery_stays_in_sport_flow():
