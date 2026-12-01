@@ -120,6 +120,9 @@ body.rumi-dialog-open {
     font-size: 0.9rem;
     line-height: 1.5;
     color: var(--color-body);
+    white-space: pre-line;
+    max-height: 48vh;
+    overflow-y: auto;
 }
 
 .rumi-dialog-actions {

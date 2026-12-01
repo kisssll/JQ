@@ -11,6 +11,7 @@ from app.core.config import settings
 from app.services.tariffs import compute_amount
 import json
 from app.web.pages.legal import BUSINESS_OFFER_VERSION, LEGAL_VERSION, PROCESSING_TERMS_VERSION
+from app.web.tariff_presentation import plan_view
 
 TARIFFS = {
     "lite": {
@@ -45,13 +46,8 @@ TARIFFS = {
         "description": "11–20 сотрудников",
         "price": "6 990 ₽",
         "period": "/мес",
-        "features": [
-            "Мульти-филиалы",
-            "VIP поддержка",
-            "Индивидуальные интеграции",
-            "Расширенная отчётность",
-            "Выделенный менеджер"
-        ]
+        "features": plan_view("corporate")["features"],
+        "separate_terms": plan_view("corporate")["separate_terms"],
     },
     "custom": {
         "id": "custom",
@@ -239,6 +235,7 @@ def render_business_checkout_page(plan: str = "business", user=None, for_master:
                             <ul class="tariff-card-features" id="tariff-features">
                                 {features_html}
                             </ul>
+                            <p id="tariff-separate-terms" class="consent-note">{e(active.get('separate_terms', ''))}</p>
                         </div>
                     </div>
                 </div>
@@ -313,6 +310,7 @@ def render_business_checkout_page(plan: str = "business", user=None, for_master:
             featuresList.innerHTML = tariff.features.map(f =>
                 `<li>${{checkIcon}}<span>${{f}}</span></li>`
             ).join('');
+            document.getElementById('tariff-separate-terms').textContent = tariff.separate_terms || '';
 
             document.getElementById('employee-count-wrap').style.display =
                 (planId === 'lite' && !forMaster && !panelModeIsSolo()) ? '' : 'none';
@@ -359,14 +357,23 @@ def render_business_checkout_page(plan: str = "business", user=None, for_master:
 
         async function startPayment(salonId, plan, autoRenew, employeeCount, btn) {{
             try {{
+                const receiptEmail = (document.getElementById('receipt-email') || {{}}).value || null;
+                const acceptance = autoRenew ? await window.confirmBusinessOrder({{
+                    salon_id: salonId, action: 'trial_renewal', plan: plan,
+                    employee_count: employeeCount, order_email: receiptEmail,
+                }}) : {{}};
+                if (!acceptance) {{
+                    btn.disabled = false; btn.style.opacity = '1';
+                    return;
+                }}
                 const res = await fetch('/api/v1/payments/business/init', {{
                     method: 'POST',
                     headers: {{ 'Content-Type': 'application/json' }},
                     body: JSON.stringify({{
                         salon_id: salonId, plan: plan, auto_renew: autoRenew,
                         employee_count: employeeCount,
-                        receipt_email: (document.getElementById('receipt-email')
-                            || {{}}).value || null,
+                        receipt_email: receiptEmail,
+                        ...acceptance,
                     }}),
                 }});
                 const data = await res.json().catch(() => ({{}}));

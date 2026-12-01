@@ -18,6 +18,7 @@ from typing import Optional
 
 from app.core.worker import get_arq_pool
 from app.services.email_templates import payment_success_email
+from app.utils.timezone import format_access_deadline
 
 logger = logging.getLogger(__name__)
 
@@ -54,13 +55,14 @@ async def notify_payment_success(
     db, target, kind: str, *, plan_title: str, monthly, months: int, total,
     access_until: Optional[datetime], receipt_to: Optional[str] = None,
     salon_email: Optional[str] = None,
+    order_timezone: Optional[str] = None,
 ) -> None:
     """Разослать уведомление об оплате. Ошибка доставки не должна ронять
     обработку платежа — деньги уже приняты, доступ уже продлён."""
     try:
         lines = build_lines(plan_title=plan_title, monthly=monthly,
                             months=months, total=total)
-        until = f"{access_until:%d.%m.%Y}" if access_until else "—"
+        until = format_access_deadline(access_until, order_timezone or getattr(target, "timezone", None)) if access_until else "—"
         title = f"Оплата прошла — {_rub(total)}"
 
         # 1. Короткое сообщение в личный канал владельца (TG/MAX/почта)

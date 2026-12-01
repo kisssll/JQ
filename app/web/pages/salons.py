@@ -123,7 +123,12 @@ _DOC = "(coalesce(s.name,'') || ' ' || coalesce(s.description,'') || ' ' || coal
 
 
 #: Тарифы, которые покупают приоритет в выдаче («Лайт» — нет).
-_PAID = "coalesce(s.business_tier, '') IN ('business', 'corporate', 'custom')"
+_PAID = """coalesce((
+    SELECT p.plan FROM payments p
+    WHERE p.salon_id = s.id AND p.status = 'SUCCEEDED'
+      AND p.licensed_from <= now() AND p.licensed_until > now()
+    ORDER BY p.licensed_from DESC, p.id DESC LIMIT 1
+), s.billed_plan, s.business_tier, '') IN ('business', 'corporate', 'custom')"""
 
 
 # Колонки, из которых собирается карточка салона. Вынесены в константу, потому

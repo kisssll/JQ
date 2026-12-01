@@ -49,12 +49,12 @@ PLAN_COPY: dict[str, dict] = {
         "name": "Корпоративный",
         "size": "11–20 сотрудников",
         "features": [
-            "Мульти-филиалы",
-            "VIP поддержка",
-            "Индивидуальные интеграции",
-            "Расширенная отчётность",
-            "Выделенный менеджер",
+            "Управление расписанием",
+            "Онлайн-запись клиентов",
+            "Акции и программы лояльности",
+            "Приоритет в выдаче",
         ],
+        "separate_terms": "Индивидуальные интеграции, расширенная отчётность и выделенный менеджер согласуются отдельно.",
     },
     CUSTOM_PLAN: {
         "name": "Индивидуальный",
@@ -119,6 +119,8 @@ def plan_view(plan: str) -> dict:
         "price": amount,
         "period": period,
         "features": features,
+        "order_functions": features[2:] if plan == "lite" else features,
+        "separate_terms": copy.get("separate_terms", ""),
     }
 
 

@@ -86,6 +86,7 @@ def _plan_card_html(plan: dict, cta_href: str, cta_label: str) -> str:
             <span class="period">{plan['period']}</span>
         </p>
         <ul class="plan-features">{features_html}</ul>
+        {f'<p class="plan-size">{plan["separate_terms"]}</p>' if plan["separate_terms"] else ""}
         <a href="{cta_href}" class="plan-btn">{cta_label} {ICON_ARROW_RIGHT}</a>
     </article>"""
 
