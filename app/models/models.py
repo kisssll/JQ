@@ -675,6 +675,30 @@ class BusinessRenewalNotice(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class BusinessDowntimeCompensation(Base):
+    __tablename__ = "business_downtime_compensations"
+    __table_args__ = (
+        CheckConstraint("source_kind IN ('beauty', 'sport')", name="ck_business_downtime_source"),
+        CheckConstraint("period_end > period_start AND period_price > 0 AND amount > 0",
+                        name="ck_business_downtime_terms"),
+        UniqueConstraint("source_kind", "source_id", "case_reference", name="uq_business_downtime_case"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    actor_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    source_kind: Mapped[str] = mapped_column(String(10))
+    source_id: Mapped[int] = mapped_column(Integer)
+    case_reference: Mapped[str] = mapped_column(String(255))
+    transfer_reference: Mapped[str] = mapped_column(String(255), unique=True)
+    period_start: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    period_end: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    period_price: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    outage_seconds: Mapped[int] = mapped_column(Integer)
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    settled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class SalonPhoto(Base):
     __tablename__ = "salon_photos"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

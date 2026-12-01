@@ -12,9 +12,9 @@ import pytest
 from sqlalchemy import select
 
 from app.core.config import settings
-from app.core.security import get_password_hash
+from app.core.security import create_access_token, get_password_hash
 from app.models.models import (
-    Payment, PaymentKind, PaymentStatus, Salon, SalonModerationStatus,
+    BusinessDowntimeCompensation, Payment, PaymentKind, PaymentStatus, Salon, SalonModerationStatus,
     SalonSubscriptionStatus, User, UserRole,
 )
 from app.services.subscription import has_access, revoke_paid_period
@@ -134,6 +134,46 @@ async def _salon_with_paid_month(db):
     db.add(payment)
     await db.commit()
     return salon, payment
+
+
+async def test_settled_downtime_compensation_is_counted_once_and_preserves_paid_access(client, db_session, monkeypatch):
+    from app.models.sport import SportOrderRequest
+
+    now = datetime.now(timezone.utc)
+    start, end = now - timedelta(days=5), now + timedelta(days=25)
+    async with db_session() as db:
+        salon, payment = await _salon_with_paid_month(db)
+        assert payment.order_terms is None
+        payment.order_terms = {"monthly_rub": "1200.00"}
+        payment.licensed_from, payment.licensed_until = start, end
+        salon.subscription_expires_at = salon.access_until = end
+        operator = User(phone="+79995551060", role=UserRole.ADMIN, full_name="Оператор тестов", hashed_password="test")
+        sport_order = SportOrderRequest(application={}, order={"terms": {"price_rub": "3000.00"}}, recorded_at=now,
+                                       starts_at=start, ends_at=end)
+        db.add_all([operator, sport_order])
+        await db.commit()
+        monkeypatch.setattr(settings, "BUSINESS_ORDER_OPERATOR_ID", operator.id)
+        salon_id, payment_id, operator_id, sport_order_id = salon.id, payment.id, operator.id, sport_order.id
+    route = "/api/v1/admin/business/downtime-compensations"
+    data = {"source_kind": "beauty", "source_id": payment_id, "case_reference": "тест-простой-1",
+            "transfer_reference": "тест-банк-1", "period_start": start.isoformat(), "period_end": end.isoformat(),
+            "period_price": "1200.00", "outage_seconds": 172800, "amount": "80.00", "settled_at": now.isoformat()}
+    assert (await client.post(route, data=data)).status_code == 403
+    client.cookies.set("access_token", create_access_token(operator_id))
+    assert "&err=" in (await client.post(route, data={**data, "amount": "81.00"})).headers["location"]
+    first = await client.post(route, data=data)
+    assert "&ok=" in first.headers["location"]
+    assert (await client.post(route, data=data)).headers["location"] == first.headers["location"]
+    assert "&err=" in (await client.post(route, data={**data, "transfer_reference": "тест-банк-2"})).headers["location"]
+    sport_payment = {**data, "source_kind": "sport", "source_id": sport_order_id,
+                     "transfer_reference": "тест-банк-спорт-1", "period_price": "3000.00", "amount": "200.00"}
+    assert "&ok=" in (await client.post(route, data=sport_payment)).headers["location"]
+    async with db_session() as db:
+        salon, payment = await db.get(Salon, salon_id), await db.get(Payment, payment_id)
+        assert salon.access_until == salon.subscription_expires_at == end and salon.auto_renew
+        assert payment.status == PaymentStatus.SUCCEEDED and payment.amount == 1250.0
+        rows = (await db.scalars(select(BusinessDowntimeCompensation).order_by(BusinessDowntimeCompensation.id))).all()
+        assert len(rows) == 2 and rows[0].actor_id == operator_id
 
 
 async def test_webhook_refund_revokes_access(client, db_session, tkassa_creds):

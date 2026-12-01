@@ -1002,6 +1002,28 @@ async def record_business_renewal(action: str, request: Request, db: AsyncSessio
     return _back("support", ok=f"Условия автопродления салона № {data.salon_id} сохранены.")
 
 
+@router.post("/business/downtime-compensations")
+async def record_business_downtime_compensation(request: Request, db: AsyncSession = Depends(get_db)):
+    from pydantic import ValidationError
+
+    from app.services.downtime_compensation import SettledDowntimeCompensation, record_downtime_compensation
+
+    actor = await _get_business_order_operator(request, db)
+    form = await request.form()
+    try:
+        data = SettledDowntimeCompensation.model_validate(dict(form))
+        record_id = await record_downtime_compensation(db, data, actor.id)
+        await db.commit()
+    except ValidationError as exc:
+        names = ", ".join(str(err["loc"][0]) for err in exc.errors(include_input=False))
+        return _back("support", err=f"Проверьте поля: {names}.")
+    except ValueError as exc:
+        return _back("support", err=str(exc))
+    except IntegrityError:
+        return _back("support", err="Компенсация с таким подтверждением уже учтена.")
+    return _back("support", ok=f"Компенсация простоя № {record_id} учтена.")
+
+
 @router.post("/sport/organizations/{organization_id}/approve")
 async def sport_organization_approve(
     organization_id: int,
