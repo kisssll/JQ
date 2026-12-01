@@ -68,11 +68,14 @@ export default function AdminDocuments({ slug, onSaved }: { slug: string; onSave
         </fieldset>
       </form>
       <div className="admin-editor">
-        <h2 className="adm-sub">Файлы клуба</h2>
+        <div className="admin-document-header">
+          <h2 className="adm-sub">Файлы клуба</h2>
+          <a href={`/sport/${encodeURIComponent(slug)}/documents`} target="_blank" rel="noopener noreferrer">Открыть страницу на сайте ↗</a>
+        </div>
         {!data.documents.length && <p>Файлы пока не добавлены.</p>}
-        {data.documents.map((document) => <div className="admin-site-item" key={document.id}>
+        {data.documents.map((document) => <div className="admin-site-item admin-document-row" key={document.id}>
           <a href={document.url} target="_blank" rel="noreferrer">{document.title}</a>
-          <span>{document.published === false ? "Черновик" : "Опубликован"}</span>
+          <span className="admin-document-status">{document.published === false ? "Черновик" : "Опубликован"}</span>
           <div className="admin-form-actions">
             <button className="admin-secondary" disabled={busy} onClick={() => setEditing(document)}>Изменить</button>
             <button className="admin-text-button" disabled={busy} onClick={() => {

@@ -330,6 +330,9 @@ body:has(.sparta-header) {
 .sparta-home .tiles {
   gap: 0;
 }
+@media (min-width: 861px) {
+  .sparta-home .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
 
 .sparta-home .tile-ph {
   aspect-ratio: 739 / 800;
@@ -994,7 +997,7 @@ body:has(.sparta-header) .discipline-copy h2 {
 
 .sparta-documents {
   min-height: 65svh;
-  padding: calc(var(--sparta-header-height) + 40px) var(--px) 80px;
+  padding: calc(var(--sparta-header-height, 66px) + 40px) var(--px) 80px;
   background: #000;
   color: #fff;
 }
@@ -1017,6 +1020,8 @@ body:has(.sparta-header) .discipline-copy h2 {
 }
 .sparta-document-grid a:hover,
 .sparta-document-grid a:focus-visible { border-color: var(--red); color: #ff6258; }
+.sparta-document-grid a > span:first-child { overflow-wrap: anywhere; }
+.sparta-document-grid a > span:last-child { flex: none; }
 
 body:has(.sparta-header) .sport-booking-form :is(input, select, button) {
   font-family: Inter, Arial, sans-serif;

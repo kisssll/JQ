@@ -303,7 +303,7 @@ export default function App() {
   const [organization, setOrganization] = useState<ClubProfile>({ name: GYM_NAME, city: "", description: "", phone: "" });
   const [siteCatalog, setSiteCatalog] = useState<SiteCatalog>(EMPTY_SITE_CATALOG);
   const [documents, setDocuments] = useState<ClubDocument[]>([]);
-  const clubNav: [string, Page][] = documents.length ? [...NAV, ["Документы", "/documents"]] : NAV;
+  const clubNav: [string, Page][] = IS_SPARTA || documents.length ? [...NAV, ["Документы", "/documents"]] : NAV;
   const [agreements, setAgreements] = useState<TrainingAgreements | null>(null);
   const [accountLoginRequired, setAccountLoginRequired] = useState(false);
   const [account, setAccount] = useState<ClientAccount>();
@@ -610,7 +610,7 @@ export default function App() {
       {page === "/disciplines" && <Disciplines book={book} disciplines={disciplines} />}
       {page === "/schedule" && <Schedule book={book} gyms={gyms} coaches={coaches} trainings={trainings} exceptions={exceptions} scheduleLoading={scheduleLoading} scheduleError={scheduleError} />}
       {page === "/gallery" && <Gallery gallery={publicGallery} organization={publicOrganization.name} />}
-      {page === "/documents" && <SpartaDocuments documents={documents} />}
+      {page === "/documents" && <SpartaDocuments documents={documents} loading={scheduleLoading} error={scheduleError} />}
       {page === "/prices" && <Prices choose={choosePlan} individual={() => setIndividual({})} plans={plans} />}
       {page === "/book" && scheduleLoading && <main className="sport-public-flow"><p>Загружаем занятия…</p></main>}
       {page === "/buy" && <BuyPage plans={plans} account={account} refresh={async () => setAccount(await sportRequest<ClientAccount>(GYM_SLUG, "/account"))} loginRequired={accountLoginRequired} error={scheduleError} exceptions={exceptions} book={book} />}
@@ -827,6 +827,7 @@ function Home({ go, book, trial, onTrial, onIndividual, organization, gyms, gall
             [IS_SPARTA ? "Наши залы" : "Залы", venueCount(gyms.length), "/gyms", "gym_irk", "gyms"],
             ["Тренеры", "Команда клуба", "/coaches", "coach_0", "coaches"],
             ["Направления", "Чему мы учим", "/disciplines", "disc_0", "disciplines"],
+            ...(IS_SPARTA ? [["Документы", "", "/documents", "documents", "team"]] : []),
           ] as [string, string, Page, string, string][]
         ).map(([t, s, p, id, photo]) => (
           <button key={p} className="tile" onClick={() => go(p)}>
@@ -1272,15 +1273,17 @@ function Gallery({ gallery, organization }: { gallery: GalleryPhoto[]; organizat
   </main>;
 }
 
-function SpartaDocuments({ documents }: { documents: ClubDocument[] }) {
+function SpartaDocuments({ documents, loading, error }: { documents: ClubDocument[]; loading: boolean; error: string }) {
   return <main className="sparta-documents">
     <h1>Документы клуба</h1>
-    {!documents.length && <p>Документы пока не опубликованы.</p>}
-    <div className="sparta-document-grid">{documents.map((document) =>
+    {loading && !documents.length && <p role="status">Загружаем документы…</p>}
+    {!loading && error && <p role="alert">Не удалось загрузить документы клуба. Обновите страницу, чтобы повторить попытку.</p>}
+    {!loading && !error && !documents.length && <p>Документы пока не опубликованы.</p>}
+    {!!documents.length && <div className="sparta-document-grid">{documents.map((document) =>
       <a key={document.id} href={document.url} target="_blank" rel="noopener noreferrer">
         <span>{document.title}</span><span aria-hidden="true">↗</span>
       </a>
-    )}</div>
+    )}</div>}
   </main>;
 }
 
