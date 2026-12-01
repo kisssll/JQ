@@ -81,3 +81,18 @@ async def test_privacy_uses_the_new_wording(client):
     # незаполненную заглушку даты из файла юриста на сайт не тащим
     assert "Дата публикации" not in r.text
     assert "20__" not in r.text
+
+
+@pytest.mark.parametrize("prefix", ["/", "/sport/legal/"])
+async def test_business_documents_link_to_processing_terms(client, prefix):
+    for slug in ("license", "privacy"):
+        page = await client.get(f"{prefix}{slug}")
+        assert page.status_code == 200
+        body = page.text.split('<div class="legal-body">', 1)[1].split("</div>", 1)[0]
+        assert f'href="{prefix}processing"' in body
+        assert "редакция 2" in page.text
+
+    appendix = await client.get(f"{prefix}processing")
+    assert appendix.status_code == 200
+    assert "редакция 1" in appendix.text
+    assert "Состав данных, цели и операции" in appendix.text

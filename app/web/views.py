@@ -1081,6 +1081,12 @@ async def offer_page(request: Request, db: AsyncSession = Depends(get_db)):
     return HTMLResponse(content=render_legal_page("offer", user))
 
 
+@router.get("/processing", response_class=HTMLResponse)
+async def processing_page(request: Request, db: AsyncSession = Depends(get_db)):
+    user = await get_current_user_from_cookie(request, db)
+    return HTMLResponse(content=render_legal_page("processing", user))
+
+
 @router.get("/license", response_class=HTMLResponse)
 async def license_page(request: Request, db: AsyncSession = Depends(get_db)):
     """Лицензионная оферта для салонов и мастеров."""
