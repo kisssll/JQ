@@ -6,10 +6,12 @@ from calendar import monthrange
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import Literal, Optional
+from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel, Field
 from sqlalchemy import Date, Numeric, String, Time, case, cast, exists, func, or_, select, true, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
@@ -33,6 +35,7 @@ from app.models.sport import (
     SportCoachPayroll,
     SportCoachSchedule,
     SportGalleryImage,
+    SportGiftOrder,
     SportGymMember,
     SportDiscipline,
     SportMembershipPlan,
@@ -647,6 +650,10 @@ async def get_sport_management(
     payments = (await db.execute(
         payments_query.order_by(SportPayment.review_requested_at.desc().nulls_last(), SportPayment.payment_date.desc(), SportPayment.id.desc()).limit(500)
     )).scalars().all() if include_payments else []
+    payment_ids = {payment.id for payment in payments}
+    gift_orders = {order.payment_id: order for order in (await db.scalars(
+        select(SportGiftOrder).where(SportGiftOrder.payment_id.in_(payment_ids))
+    )).all()} if payment_ids else {}
     membership_ids = {payment.membership_id for payment in payments if payment.membership_id is not None}
     membership_starts = dict((await db.execute(select(SportClientMembership.id, SportClientMembership.starts_on)
                          .where(SportClientMembership.id.in_(membership_ids)))).all()) if membership_ids else {}
@@ -777,7 +784,9 @@ async def get_sport_management(
             {**_sport_payment_card(item, organization), **(
                 {"representative": representatives.get(item.client_id), "startsOn": membership_starts.get(item.membership_id)}
                 if item.membership_id else {}
-            )}
+            ), **({"buyerName": gift_orders[item.id].buyer_name, "buyerPhone": gift_orders[item.id].buyer_phone,
+                  "giverName": gift_orders[item.id].giver_name, "anonymous": gift_orders[item.id].anonymous}
+                 if item.id in gift_orders else {})}
             for item in payments
         ],
         "team": ([
@@ -1723,13 +1732,24 @@ async def _monthly_checkout_quote(db, club, plan_code, person_id=None):
         SportMembershipPlan.organization_id == club.id, SportMembershipPlan.code == plan_code,
         SportMembershipPlan.is_active.is_(True),
     ).with_for_update(read=True))
-    if plan is None or not _sport_plan_monthly(plan) or _sport_plan_kind(plan) != "group":
-        raise HTTPException(404, "Месячный абонемент недоступен")
+    if plan is None or _sport_plan_kind(plan) != "group" or "сертификат" in plan.name.lower():
+        raise HTTPException(404, "Абонемент недоступен")
     config = _sport_payment_settings(club)
     today = datetime.now(sport_club_timezone(club)).date()
-    parts = membership_checkout_parts(plan.price, today, config)
+    parts = membership_checkout_parts(plan.price, today, config) if _sport_plan_monthly(plan) else {
+        today.strftime("%Y-%m"): {
+            "kind": "single", "amount": f"{plan.price:.2f}", "startsOn": today.isoformat(),
+            "endsOn": None, "dueDate": None,
+        }
+    }
     if person_id is not None:
-        existing_payments = _sport_participant_month_payments(club.id, person_id, plan.id, min(parts), max(parts))
+        existing_payments = (_sport_participant_month_payments(club.id, person_id, plan.id, min(parts), max(parts))
+            if _sport_plan_monthly(plan) else
+            select(SportPayment, SportClientMembership.starts_on)
+            .join(SportClientMembership, SportClientMembership.id == SportPayment.membership_id)
+            .where(SportPayment.organization_id == club.id, SportPayment.plan_id == plan.id,
+                   SportClientMembership.participant_id == person_id,
+                   SportPayment.month == today.strftime("%Y-%m"), SportPayment.status.in_(("pending", "paid"))))
         payments = (await db.execute(existing_payments.order_by(SportPayment.id))).all()
         for payment, _ in payments:
             if payment.status == "paid":
@@ -1742,7 +1762,7 @@ async def _monthly_checkout_quote(db, club, plan_code, person_id=None):
                 raise HTTPException(409, "На этот период уже выставлена оплата другого абонемента")
             return plan, today, {
                 "amount": f"{payment.amount:.2f}", "startsOn": starts.isoformat(),
-                "endsOn": (payment.valid_until or starts).isoformat(),
+                "endsOn": payment.valid_until.isoformat() if payment.valid_until else None,
                 "dueDate": payment.due_date.isoformat() if payment.due_date else None,
                 "paymentId": str(payment.id),
                 "parts": _sport_checkout_parts_payload(payment.period_parts or {}),
@@ -1793,7 +1813,8 @@ async def checkout_sport_membership(request: Request, slug: str, data: SportMemb
         return {"payment": _sport_payment_card(existing, club)}
     if data.expected != quote:
         raise HTTPException(409, {"message": "Сумма или период изменились", "quote": quote})
-    starts_on, ends_on = date.fromisoformat(quote["startsOn"]), date.fromisoformat(quote["endsOn"])
+    starts_on = date.fromisoformat(quote["startsOn"])
+    ends_on = date.fromisoformat(quote["endsOn"]) if quote["endsOn"] else None
     due_date = date.fromisoformat(quote["dueDate"]) if quote["dueDate"] else None
     membership = SportClientMembership(participant_id=person.id, plan_id=plan.id, plan_name=plan.name,
                                       starts_on=starts_on, ends_on=ends_on)
@@ -1808,6 +1829,95 @@ async def checkout_sport_membership(request: Request, slug: str, data: SportMemb
     db.add(payment)
     await db.commit()
     return {"payment": _sport_payment_card(payment, club)}
+
+
+class SportGiftCheckout(BaseModel):
+    plan_code: str = Field(min_length=1, max_length=64)
+    request_key: UUID
+    buyer_name: str = Field(min_length=2, max_length=100)
+    buyer_phone: str = Field(min_length=10, max_length=24)
+    giver_name: str = Field(min_length=2, max_length=100)
+    recipient_name: str = Field(min_length=2, max_length=100)
+    anonymous: bool = False
+    pd_consent: bool
+
+
+def _gift_order_card(order: SportGiftOrder, payment: SportPayment, club: SportOrganization) -> dict:
+    return {
+        "payment": _sport_payment_card(payment, club),
+        "gift": {"recipient": order.recipient_name, "anonymous": order.anonymous,
+                 "giver": None if order.anonymous else order.giver_name},
+        "paymentSettings": _sport_payment_settings(club),
+    }
+
+
+@router.post("/organizations/{slug}/account/gifts")
+async def checkout_sport_gift(request: Request, slug: str, data: SportGiftCheckout,
+                              db: AsyncSession = Depends(get_db)):
+    club, user = await _checkout_club(request, db, slug)
+    existing = await db.scalar(select(SportGiftOrder).where(SportGiftOrder.request_key == str(data.request_key)))
+    if existing is not None:
+        if existing.buyer_id != user.id:
+            raise HTTPException(409, "Заказ уже существует")
+        return _gift_order_card(existing, await db.get(SportPayment, existing.payment_id), club)
+    plan = await db.scalar(select(SportMembershipPlan).where(
+        SportMembershipPlan.organization_id == club.id,
+        SportMembershipPlan.code == data.plan_code,
+        SportMembershipPlan.is_active.is_(True),
+    ))
+    if plan is None or "сертификат" not in plan.name.lower():
+        raise HTTPException(404, "Подарочный сертификат не найден")
+    if not data.pd_consent:
+        raise HTTPException(400, "Нужно согласие на обработку контактных данных")
+    buyer_phone = try_normalize_phone(data.buyer_phone)
+    if buyer_phone is None:
+        raise HTTPException(400, "Проверьте контактный телефон")
+    today = datetime.now(sport_club_timezone(club)).date()
+    payment = SportPayment(
+        organization_id=club.id, client_id=user.id, plan_id=plan.id,
+        member_name=data.recipient_name.strip(), plan_name=plan.name,
+        amount=plan.price, payment_date=today, month=today.strftime("%Y-%m"),
+        status="pending", method="gift",
+    )
+    db.add(payment)
+    await db.flush()
+    order = SportGiftOrder(
+        payment_id=payment.id, request_key=str(data.request_key), buyer_id=user.id,
+        buyer_name=data.buyer_name.strip(), buyer_phone=buyer_phone,
+        giver_name=data.giver_name.strip(), recipient_name=data.recipient_name.strip(),
+        anonymous=data.anonymous,
+    )
+    db.add(order)
+    await db.commit()
+    return _gift_order_card(order, payment, club)
+
+
+@router.get("/organizations/{slug}/account/gifts/{payment_id}")
+async def get_sport_gift(request: Request, slug: str, payment_id: int,
+                         db: AsyncSession = Depends(get_db)):
+    club, user = await _checkout_club(request, db, slug)
+    order = await db.scalar(select(SportGiftOrder).join(SportPayment, SportPayment.id == SportGiftOrder.payment_id)
+        .where(SportGiftOrder.payment_id == payment_id, SportGiftOrder.buyer_id == user.id,
+               SportPayment.organization_id == club.id))
+    if order is None:
+        raise HTTPException(404, "Заказ не найден")
+    return _gift_order_card(order, await db.get(SportPayment, payment_id), club)
+
+
+@router.post("/organizations/{slug}/account/gifts/{payment_id}/review")
+async def review_sport_gift(request: Request, slug: str, payment_id: int,
+                            db: AsyncSession = Depends(get_db)):
+    club, user = await _checkout_club(request, db, slug)
+    order = await db.scalar(select(SportGiftOrder).join(SportPayment, SportPayment.id == SportGiftOrder.payment_id)
+        .where(SportGiftOrder.payment_id == payment_id, SportGiftOrder.buyer_id == user.id,
+               SportPayment.organization_id == club.id))
+    if order is None:
+        raise HTTPException(404, "Заказ не найден")
+    payment = await db.get(SportPayment, payment_id, with_for_update=True)
+    if payment.status == "pending" and payment.review_requested_at is None:
+        payment.review_requested_at = datetime.now(timezone.utc)
+        await db.commit()
+    return _gift_order_card(order, payment, club)
 
 
 @router.post("/organizations/{slug}/account/payments/{payment_id}/review")
@@ -1945,6 +2055,8 @@ async def link_sport_payment(
     ).with_for_update())
     if participant is None or payment is None:
         raise HTTPException(404, "Оплата или участник не найдены")
+    if await db.scalar(select(SportGiftOrder.id).where(SportGiftOrder.payment_id == payment.id)) is not None:
+        raise HTTPException(409, "Подарочный сертификат нельзя привязать как абонемент")
     if payment.membership_id is not None:
         raise HTTPException(409, "Оплата уже привязана")
     if payment.valid_until is not None:
@@ -2134,8 +2246,15 @@ async def sport_payment_journal(
         .outerjoin(SportClientMembership, SportClientMembership.id == SportPayment.membership_id)
         .outerjoin(User, User.id == SportPayment.client_id)
         .where(in_club, condition).order_by(ordering, SportPayment.id.desc()).limit(30).offset((page - 1) * 30))).all()
+    gift_ids = [item.id for item, _, _ in rows]
+    gifts = {item.payment_id: item for item in (await db.scalars(
+        select(SportGiftOrder).where(SportGiftOrder.payment_id.in_(gift_ids))
+    )).all()} if gift_ids else {}
     return {
-        "payments": [{**_sport_payment_card(item, club), "startsOn": start, "representative": contact}
+        "payments": [{**_sport_payment_card(item, club), "startsOn": start, "representative": contact,
+                      **({"buyerName": gifts[item.id].buyer_name, "buyerPhone": gifts[item.id].buyer_phone,
+                          "giverName": gifts[item.id].giver_name, "anonymous": gifts[item.id].anonymous}
+                         if item.id in gifts else {})}
                      for item, start, contact in rows],
         "total": total,
         "summary": {"received": float(received), "paidForMonth": float(paid_month), "pending": float(pending),

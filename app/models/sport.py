@@ -356,6 +356,20 @@ class SportPayment(Base):
     )
 
 
+class SportGiftOrder(Base):
+    __tablename__ = "sport_gift_orders"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    payment_id: Mapped[int] = mapped_column(ForeignKey("sport_payments.id", ondelete="CASCADE"), unique=True, nullable=False)
+    request_key: Mapped[str] = mapped_column(String(36), unique=True, nullable=False)
+    buyer_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True)
+    buyer_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    buyer_phone: Mapped[str] = mapped_column(String(24), nullable=False)
+    giver_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    recipient_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    anonymous: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+
+
 class SportTraining(Base):
     __tablename__ = "sport_trainings"
     __table_args__ = (

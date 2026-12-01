@@ -1082,6 +1082,43 @@ body:has(.sparta-header) .modal-box:has(.sport-booking-form) > .m-title {
   .sparta-gallery .gallery-open .ph-over { padding: 16px; }
 }
 
+.sport-public-flow {
+  min-height: 65vh;
+  padding: clamp(90px, 9vw, 130px) var(--px) 72px;
+  background: #f2f2f0;
+  color: #111;
+}
+.sport-public-back { display: inline-block; margin-bottom: 20px; color: #111; font-weight: 700; }
+.sport-public-card {
+  max-width: 900px;
+  margin-inline: auto;
+  padding: clamp(20px, 4vw, 48px);
+  background: #fff;
+  border: 1px solid #ddd;
+}
+.sport-public-card h1 { margin: 0 0 20px; font-size: clamp(30px, 5vw, 52px); line-height: 1.08; }
+.sport-public-card .m-title { margin-top: 0; }
+.sport-public-card .sport-booking-form { max-width: none; }
+.sport-public-tariffs { display: grid; gap: 12px; }
+.sport-public-tariffs a {
+  display: flex; justify-content: space-between; gap: 15px; flex-wrap: wrap;
+  padding: 18px; border: 1px solid #ddd; color: #111; text-decoration: none;
+}
+.sport-public-tariffs a:hover { border-color: #e31810; }
+.sport-public-price { font-size: clamp(28px, 4vw, 42px); font-weight: 900; }
+.sport-public-checkout { padding-top: 70px; }
+.sport-gift-form { margin-top: 25px; }
+.sport-gift-form label:has(input[type="checkbox"]) { display: flex; align-items: center; gap: 10px; }
+.sport-gift-form input[type="checkbox"] { width: auto; }
+.sport-gift-payment { display: grid; justify-items: start; gap: 14px; }
+.sport-gift-payment img { max-width: 100%; height: auto; }
+.sport-gift-payment h2 { color: #c81912; }
+@media (max-width: 700px) {
+  .sport-public-flow { padding-inline: 14px; }
+  .sport-public-card { padding: 18px; }
+  .sport-public-card .btn { width: 100%; }
+}
+
 .sparta-header .sport-club-account-menu { color: #fff; }
 .sparta-cabinet-header { padding: 16px var(--px); background: #000; color: #fff; }
 .sparta-cabinet-header nav { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; }

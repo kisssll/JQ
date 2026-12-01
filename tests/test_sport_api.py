@@ -1,5 +1,6 @@
 from datetime import datetime, time, timedelta
 from io import BytesIO
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -1196,6 +1197,53 @@ def test_sport_membership_weekly_bands_end_at_short_month_boundary():
     assert membership_quote(3000, date(2027, 1, 1), date(2027, 1, 1), config).payload()["amount"] == "3000.00"
     with pytest.raises(ValidationError):
         SportPaymentSettings(proration_method="weekly", proration_bands=config["proration_bands"][:1])
+
+
+async def test_public_booking_and_buy_links_and_anonymous_gift_order(client, db_session):
+    base, club_id = await _sport_owner_panel(client, db_session, slug="gift-route-club")
+    async with db_session() as db:
+        db.add(SportMembershipPlan(organization_id=club_id, code="gift-test", name="Подарочный сертификат", price=1500, monthly=False))
+        db.add(SportMembershipPlan(organization_id=club_id, code="single-test", name="Разовый абонемент", price=5000, monthly=False))
+        await db.commit()
+    for path in ("book", "book?sessionId=training-1&date=2029-12-15", "buy", "buy?tariff=gift-test"):
+        page = await client.get(f"/sport/gift-route-club/{path}")
+        assert page.status_code == 200
+        assert 'data-gym-slug="gift-route-club"' in page.text
+
+    body = {"plan_code": "gift-test", "request_key": str(uuid4()), "buyer_name": "Покупатель",
+            "buyer_phone": "+79993334455", "giver_name": "Даритель", "recipient_name": "Получатель",
+            "anonymous": True, "pd_consent": True}
+    created = await client.post(f"{base}/account/gifts", json=body)
+    assert created.status_code == 200, created.text
+    payment = created.json()["payment"]
+    assert payment["amount"] == 1500
+    assert created.json()["gift"] == {"recipient": "Получатель", "giver": None, "anonymous": True}
+    repeated = await client.post(f"{base}/account/gifts", json=body)
+    assert repeated.json()["payment"]["id"] == payment["id"]
+    reopened = await client.get(f"{base}/account/gifts/{payment['id']}")
+    assert reopened.json()["gift"]["giver"] is None
+    reviewed = await client.post(f"{base}/account/gifts/{payment['id']}/review")
+    assert reviewed.status_code == 200
+    assert reviewed.json()["payment"]["reviewRequestedAt"]
+    assert (await client.post(f"{base}/account/gifts/{payment['id']}/review")).status_code == 200
+    journal = await client.get(f"{base}/manage/payment-journal?status=review")
+    assert journal.status_code == 200, journal.text
+    gift_entry = next(item for item in journal.json()["payments"] if item["id"] == payment["id"])
+    assert gift_entry["buyerName"] == "Покупатель"
+    assert gift_entry["buyerPhone"] == "+79993334455"
+    confirmed = await client.post(f"{base}/payments/{payment['id']}/status", data={"status": "paid", "method": "qr"})
+    assert confirmed.status_code == 200, confirmed.text
+    assert (await client.get(f"{base}/account/gifts/{payment['id']}")).json()["gift"]["giver"] is None
+    person = await client.post(f"{base}/account/participants", json={"kind": "self", "name": "Покупатель"})
+    quote = (await client.get(f"{base}/membership-quote/single-test")).json()
+    assert quote["amount"] == "5000.00" and quote["endsOn"] is None
+    bought = await client.post(f"{base}/account/memberships", json={
+        "participant_id": person.json()["id"], "plan_code": "single-test", "expected": quote,
+    })
+    assert bought.status_code == 200, bought.text
+    assert bought.json()["payment"]["amount"] == 5000
+    async with db_session() as db:
+        assert await db.scalar(select(SportBooking.id).where(SportBooking.organization_id == club_id)) is None
 
 
 async def test_customer_checkout_freezes_payment_and_review_is_idempotent(client, db_session):
