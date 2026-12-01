@@ -296,8 +296,13 @@ class SportDatedCoachWindow(BaseModel):
     day: date
     start_time: time
     end_time: time
-    service_id: int = Field(ge=1)
+    service_id: int | None = Field(default=None, ge=1)
+    name: str | None = Field(default=None, min_length=1, max_length=120)
     venue_id: int | None = Field(default=None, ge=1)
+
+
+class SportDatedWindowName(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
 
 
 class SportCoachScheduleUpdate(BaseModel):

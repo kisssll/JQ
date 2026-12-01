@@ -60,27 +60,31 @@ function IndividualWindows({ slug, current, gyms }: { slug: string; current: str
       void change(() => sportRequest(slug, path, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ day: fields.get("day"), start_time: fields.get("start"), end_time: fields.get("end"),
-          service_id: Number(fields.get("service")), venue_id: Number(fields.get("gym")) || null }),
+          name: String(fields.get("name") ?? "").trim(), venue_id: Number(fields.get("gym")) || null }),
       }));
     }}>
       <fieldset disabled={busy} className="admin-editor-grid">
         <label>Дата<input name="day" type="date" min={current} required /></label>
         <label>Начало<input name="start" type="time" required /></label>
         <label>Окончание<input name="end" type="time" required /></label>
-        <label>Услуга<select name="service" required><option value="">Выберите услугу</option>{setup?.services.map((service) =>
-          <option key={service.id} value={service.id}>{service.name}</option>)}</select></label>
+        <label>Название или направление тренировки<input name="name" required maxLength={120} placeholder="Индивидуальная тренировка по грэпплингу" /></label>
         <label>Зал<select name="gym"><option value="">Без зала</option>{gyms.map((gym) =>
           <option key={gym.id} value={gym.id}>{gym.name}</option>)}</select></label>
-        <button className="btn btn-black" disabled={!setup?.services.length}>Сохранить окно</button>
+        <button className="btn btn-black">Сохранить окно</button>
       </fieldset>
-      {setup?.services.length === 0 && <p>Попросите администратора добавить индивидуальную услугу.</p>}
     </form>}
     {setup?.windows.map((window) => <div className="admin-site-item" key={window.id}>
       <span>{calendarDate(window.day).toLocaleDateString("ru-RU")} · {window.start}–{window.end} · {window.service}{window.gym ? ` · ${window.gym}` : ""}</span>
+      <button className="admin-secondary" disabled={busy} onClick={() => {
+        const name = windowPrompt(window.service);
+        if (name) void change(() => sportRequest(slug, `${path}/${window.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) }));
+      }}>Изменить название</button>
       <button className="admin-secondary" disabled={busy} onClick={() => void change(() => sportRequest(slug, `${path}/${window.id}`, { method: "DELETE" }))}>Убрать окно</button>
     </div>)}
   </section>;
 }
+
+function windowPrompt(name: string) { return globalThis.prompt("Название или направление тренировки", name)?.trim(); }
 
 function IndividualBookingActions({ slug, booking, current }: { slug: string; booking: Booking; current: string }) {
   const [message, setMessage] = useState("");
@@ -171,6 +175,7 @@ export default function AdminSchedule({ slug, current, role, gyms, coaches, disc
   }, [role, slug]);
   const [gym, setGym] = useState(ALL);
   const [coach, setCoach] = useState(ALL);
+  const [scheduleKind, setScheduleKind] = useState<"all" | "regular" | "individual">("all");
   const [editing, setEditing] = useState<{ item: Training; isNew: boolean } | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -272,6 +277,7 @@ export default function AdminSchedule({ slug, current, role, gyms, coaches, disc
         <button className="admin-secondary" onClick={() => setDate(current)}>Сегодня</button>
       </div>
       <div className="filters">
+        <div className="seg" aria-label="Вид тренировок">{([ ["all", "Все"], ["regular", "Регулярные"], ["individual", "Индивидуальные"] ] as const).map(([value, label]) => <button key={value} type="button" className={scheduleKind === value ? "on" : ""} aria-pressed={scheduleKind === value} onClick={() => setScheduleKind(value)}>{label}</button>)}</div>
         <select aria-label="Зал" value={gym} onChange={(event) => setGym(event.target.value)}>
           <option value={ALL}>Все залы</option>{gyms.map((item) => <option key={item.id}>{item.address}</option>)}
         </select>
@@ -287,17 +293,17 @@ export default function AdminSchedule({ slug, current, role, gyms, coaches, disc
     </div>
     <div className="admin-schedule-week">
       {dates.map((day, index) => {
-        const slots = shown.filter((item) => item.active && item.days.includes(DAYS[index])).sort((a, b) => a.time.localeCompare(b.time));
+        const slots = scheduleKind === "individual" ? [] : shown.filter((item) => item.active && item.days.includes(DAYS[index])).sort((a, b) => a.time.localeCompare(b.time));
         return <section className={`week-day${day === date ? " admin-schedule-selected" : ""}`} key={day} aria-label={`${WEEKDAYS[index]}, ${dateLabel(day)}`}>
           <div className="week-day-head"><b>{WEEKDAYS[index]}</b><strong>{dateLabel(day)}</strong>{day === current && <span>Сегодня</span>}</div>
-          {bookings.filter((booking) => booking.kind === "individual" && booking.date === day && (gym === ALL || booking.gym === gym)).map((booking) =>
+          {scheduleKind !== "regular" && bookings.filter((booking) => booking.kind === "individual" && booking.date === day && (gym === ALL || booking.gym === gym) && (coach === ALL || booking.coach === coach)).map((booking) =>
             <article className="week-class" key={booking.id}>
               <b>{booking.time} · Индивидуальная</b><strong>{booking.discipline}</strong><span>{booking.name} · {booking.gym}</span>
               <small>{booking.status === "new" ? "Ожидает подтверждения" : booking.status === "cancelled" ? "Отменена" : booking.status === "came" ? "Пришёл" : booking.status === "no_show" ? "Не пришёл" : "Подтверждена"}</small>
               {role === "trainer" && day >= current && (booking.status === "new" || booking.status === "confirmed") &&
                 <IndividualBookingActions slug={slug} booking={booking} current={current} />}
             </article>)}
-          {slots.length === 0 && !bookings.some((booking) => booking.kind === "individual" && booking.date === day) && <p className="week-empty">Нет занятий</p>}
+          {slots.length === 0 && (scheduleKind === "regular" || !bookings.some((booking) => booking.kind === "individual" && booking.date === day && (gym === ALL || booking.gym === gym) && (coach === ALL || booking.coach === coach))) && <p className="week-empty">Нет занятий</p>}
           {slots.map((item) => {
             const key = `${day}:${item.id}`;
             const cancelled = exceptions[key] === false || closures.some((closed) => closed.date === day && (closed.coach_id === null || closed.coach_id === item.coachId || coaches.find((coach) => coach.id === closed.coach_id)?.name === item.coach) && closed.venue_id === null);
@@ -310,7 +316,7 @@ export default function AdminSchedule({ slug, current, role, gyms, coaches, disc
               {participants.length > 0 && <details open={day === date && item.id === selectedTraining ? true : undefined}>
                 <summary>Участники</summary>
                 {participants.map((booking) => <div key={booking.id}>
-                  <strong>{booking.childName || booking.name}</strong>
+                  <strong>{booking.childName || booking.name}{booking.kind === "Пробное" && " · Пробное"}</strong>
                   <small>{booking.status === "cancelled" ? (booking.cancelledBy === "club" ? "Отменено клубом" : booking.cancelledBy === "client" ? "Отменено клиентом" : "Отменено")
                     : booking.status === "came" ? "Пришёл" : booking.status === "no_show" ? "Не пришёл"
                     : booking.status === "new" ? "Ожидает подтверждения · ещё не отмечено" : "Ещё не отмечено"}</small>
@@ -331,14 +337,14 @@ export default function AdminSchedule({ slug, current, role, gyms, coaches, disc
         </section>;
       })}
     </div>
-    <h2 className="adm-sub">Регулярные тренировки</h2>
+    {scheduleKind !== "individual" && <><h2 className="adm-sub">Регулярные тренировки</h2>
     {shown.length === 0 && <p className="admin-hint">Тренировок по выбранным фильтрам пока нет.</p>}
     <div className="admin-training-list">{shown.map((item) => <article className="admin-training" style={{ backgroundColor: trainingFill(item.color) }} key={item.id}>
       <div><b>{item.time}–{item.end}</b><strong>{item.discipline}</strong><span>{item.coach}</span><span>{item.gym}</span>
         <small>{WEEKDAYS.filter((_, index) => item.days.includes(DAYS[index])).join(", ")}</small></div>
       <div className="admin-training-actions"><button className="ghost" disabled={saving} onClick={() => editTraining(item)}>Изменить</button>
         <button disabled={saving || editing !== null} onClick={() => void persist(() => onTraining({ ...item, active: !item.active }))}>{item.active ? "Приостановить" : "Включить"}</button></div>
-    </article>)}</div>
+    </article>)}</div></>}
   </section>;
 }
 
@@ -378,9 +384,9 @@ function TrainingEditor({ item, isNew, gyms, coaches, disciplines, readOnlyCoach
     {(error || saveError) && <p className="sport-admin-alert" role="alert">{error || saveError}</p>}
     <fieldset disabled={saving}>
       <div className="admin-editor-grid">
-        <label>Тренер<select required value={draft.coach} disabled={readOnlyCoach} onChange={(event) => set("coach", event.target.value)}>
+        {!readOnlyCoach && <label>Тренер<select required value={draft.coach} onChange={(event) => set("coach", event.target.value)}>
           <option value="">Выберите тренера</option>{options(item.coach, coaches.map((row) => row.name)).map((name) => <option key={name}>{name}</option>)}
-        </select></label>
+        </select></label>}
         <label>Зал<select required value={draft.gym} onChange={(event) => set("gym", event.target.value)}>
           <option value="">Выберите зал</option>{options(item.gym, gyms.map((row) => row.address)).map((address) => <option key={address}>{address}</option>)}
         </select></label>

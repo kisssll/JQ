@@ -56,6 +56,7 @@ from app.schemas.sport import (
     SportCoachPayrollUpdate,
     SportCoachScheduleUpdate,
     SportDatedCoachWindow,
+    SportDatedWindowName,
     SportDisciplineCreate,
     SportGalleryCreate,
     SportOrganizationResponse,
@@ -2938,6 +2939,7 @@ async def get_coach_services(
             "description": s.description,
             "price": s.price,
             "duration_minutes": s.duration_minutes,
+            "dated_window": s.description == "dated-window",
         }
         for s in services
     ]
@@ -3076,19 +3078,24 @@ async def add_dated_coach_window(request: Request, slug: str, data: SportDatedCo
     from app.services.sport_booking_service import _coach_day
 
     club, coach = await _own_coach_windows(request, db, slug, lock=True)
-    service = await db.scalar(select(SportService).where(
-        SportService.id == data.service_id, SportService.organization_id == club.id, SportService.is_active.is_(True),
-        or_(SportService.coach_id == coach.id, SportService.coach_id.is_(None)),
-    ))
-    if service is None:
-        raise HTTPException(404, "Услуга не найдена")
+    service = None
+    if data.service_id:
+        service = await db.scalar(select(SportService).where(
+            SportService.id == data.service_id, SportService.organization_id == club.id, SportService.is_active.is_(True),
+            or_(SportService.coach_id == coach.id, SportService.coach_id.is_(None)),
+        ))
+        if service is None:
+            raise HTTPException(404, "Услуга не найдена")
+    elif not data.name or not data.name.strip():
+        raise HTTPException(400, "Укажите название тренировки")
     if data.venue_id is not None and not await db.scalar(select(SportVenue.id).where(
         SportVenue.id == data.venue_id, SportVenue.organization_id == club.id, SportVenue.is_active.is_(True),
     )):
         raise HTTPException(404, "Зал не найден")
     starts = datetime.combine(data.day, data.start_time)
     ends = datetime.combine(data.day, data.end_time)
-    if starts.tzinfo or ends.tzinfo or ends - starts < timedelta(minutes=service.duration_minutes):
+    duration = int((ends - starts).total_seconds() // 60)
+    if starts.tzinfo or ends.tzinfo or duration < 1 or duration > 240 or (service and duration < service.duration_minutes):
         raise HTTPException(400, "Окно должно вмещать выбранную услугу")
     context = await _coach_day(db, coach.id, data.day)
     if context is None or starts <= context[0] or any(data.start_time < end and data.end_time > start for start, end in context[1]):
@@ -3106,12 +3113,42 @@ async def add_dated_coach_window(request: Request, slug: str, data: SportDatedCo
         ).limit(1)
     ):
         raise HTTPException(409, "Время пересекается с другим окном или записью")
+    if service is None:
+        service = SportService(organization_id=club.id, coach_id=coach.id, name=data.name.strip(),
+                               description="dated-window", price=0, duration_minutes=duration)
+        db.add(service)
+        await db.flush()
     entry = SportCoachSchedule(coach_id=coach.id, window_date=data.day, day_of_week=data.day.weekday(),
                               start_time=data.start_time, end_time=data.end_time, service_id=service.id,
                               venue_id=data.venue_id, slot_duration_minutes=service.duration_minutes, break_minutes=0)
     db.add(entry)
     await db.commit()
     return {"id": entry.id}
+
+
+@router.patch("/organizations/{slug}/manage/individual-windows/{window_id}")
+async def rename_dated_coach_window(request: Request, slug: str, window_id: int, data: SportDatedWindowName,
+                                    db: AsyncSession = Depends(get_db)):
+    club, coach = await _own_coach_windows(request, db, slug, lock=True)
+    entry = await db.scalar(select(SportCoachSchedule).where(
+        SportCoachSchedule.id == window_id, SportCoachSchedule.coach_id == coach.id,
+        SportCoachSchedule.window_date.is_not(None), SportCoachSchedule.is_active.is_(True)))
+    if entry is None:
+        raise HTTPException(404, "Окно не найдено")
+    if not data.name.strip():
+        raise HTTPException(400, "Укажите название тренировки")
+    if await db.scalar(_window_bookings(coach.id, entry.window_date, entry.start_time, entry.end_time)):
+        raise HTTPException(409, "Нельзя изменить название окна с записью")
+    old = await db.get(SportService, entry.service_id)
+    service = SportService(organization_id=club.id, coach_id=coach.id, name=data.name.strip(),
+                           description="dated-window", price=old.price, duration_minutes=old.duration_minutes)
+    db.add(service)
+    await db.flush()
+    entry.service_id = service.id
+    if old.description == "dated-window":
+        old.is_active = False
+    await db.commit()
+    return {"ok": True}
 
 
 @router.delete("/organizations/{slug}/manage/individual-windows/{window_id}")
@@ -3260,7 +3297,7 @@ async def book_coach_slot(
             SportMembershipPlan.code == data.plan_code,
             SportMembershipPlan.is_active.is_(True),
         ))
-        if plan is None or _sport_plan_kind(plan) != "individual" or service.id not in plan.service_ids:
+        if plan is None or _sport_plan_kind(plan) != "individual" or (service.id not in plan.service_ids and service.description != "dated-window"):
             raise HTTPException(400, "Тариф не подходит для выбранной услуги")
         selected_plan = {"id": plan.code, "name": plan.name, "price": plan.price}
 

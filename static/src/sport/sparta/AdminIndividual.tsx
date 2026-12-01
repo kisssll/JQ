@@ -6,14 +6,14 @@ type Window = { day_of_week: number; start_time: string; end_time: string; slot_
 type Service = { id: number; name: string; price: number; duration_minutes: number };
 type Setup = { schedules: Window[]; services: Service[] };
 
-export default function AdminIndividual({ slug, coaches, canCreate }: { slug: string; coaches: Coach[]; canCreate: boolean }) {
+export default function AdminIndividual({ slug, coaches, canCreate, trainer }: { slug: string; coaches: Coach[]; canCreate: boolean; trainer: boolean }) {
   const [coach, setCoach] = useState(coaches[0]?.id ?? 0);
   return <section className="admin-individual">
     <h1 className="adm-h">Индивидуальные тренировки</h1>
     {!coach ? <p className="admin-hint">Добавьте тренера клуба.</p> : <>
-      <label className="admin-field">Тренер<select value={coach} onChange={(event) => setCoach(Number(event.target.value))}>
+      {!trainer && <label className="admin-field">Тренер<select value={coach} onChange={(event) => setCoach(Number(event.target.value))}>
         {coaches.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-      </select></label>
+      </select></label>}
       <CoachSetup key={coach} slug={slug} coach={coach} canCreate={canCreate} />
     </>}
   </section>;

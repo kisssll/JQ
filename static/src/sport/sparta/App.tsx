@@ -1680,7 +1680,7 @@ function Modal({ onClose, children, centered = false, className = "", label = "�
   );
 }
 
-type IndividualService = { id: number; name: string; price: number; duration_minutes: number };
+type IndividualService = { id: number; name: string; price: number; duration_minutes: number; dated_window?: boolean };
 
 function IndividualBooking({ plan, coaches, agreements, onClose }: {
   plan?: Plan; coaches: Coach[]; agreements: TrainingAgreements | null; onClose: () => void;
@@ -1717,7 +1717,7 @@ function IndividualBooking({ plan, coaches, agreements, onClose }: {
       .then(async (response) => {
         if (!response.ok) throw new Error("Не удалось загрузить услуги тренера.");
         const items: IndividualService[] = await response.json();
-        if (!controller.signal.aborted) setServices(plan ? items.filter((item) => plan.service_ids?.includes(item.id)) : items);
+        if (!controller.signal.aborted) setServices(plan ? items.filter((item) => item.dated_window || plan.service_ids?.includes(item.id)) : items);
       })
       .catch((reason: Error) => { if (!controller.signal.aborted) setError(reason.message); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
@@ -1778,7 +1778,7 @@ function IndividualBooking({ plan, coaches, agreements, onClose }: {
         }}><option value="">Выберите тренера</option>{coaches.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
         <label>Услуга<select required value={serviceId} disabled={!services.length} onChange={(event) => {
           setServiceId(event.target.value); setSlots([]); setSlot(""); setError("");
-        }}><option value="">Выберите услугу</option>{services.map((item) => <option key={item.id} value={item.id}>{item.name} · {rub(plan?.price ?? item.price)}</option>)}</select></label>
+        }}><option value="">Выберите услугу</option>{services.map((item) => <option key={item.id} value={item.id}>{item.name} · {plan || item.price ? rub(plan?.price ?? item.price) : "стоимость уточняется"}</option>)}</select></label>
         {coach && !loading && !services.length && !error && <p className="full">Для этого тренера нет подходящих услуг.</p>}
         <label>Дата<input type="date" required value={date} min={today()} disabled={!service} onChange={(event) => {
           setDate(event.target.value); setSlots([]); setSlot(""); setError("");
@@ -2379,7 +2379,7 @@ function Admin({
 
         {tab === "clients" && canManageBookings && <AdminClients slug={slug} current={current} />}
 
-        {tab === "individual" && (canManageSchedule || trainer) && <AdminIndividual slug={slug} coaches={coaches} canCreate={permissions.manage_coaches === true} />}
+        {tab === "individual" && (canManageSchedule || trainer) && <AdminIndividual slug={slug} coaches={coaches} canCreate={permissions.manage_coaches === true} trainer={trainer} />}
         {tab === "schedule" && (canManageSchedule || trainer) && <AdminSchedule slug={slug} current={current} role={role} gyms={gyms} coaches={coaches}
           disciplines={disciplines} bookings={bookings} trainings={trainings} exceptions={exceptions}
           onTraining={saveTraining} onException={saveException} onAttendance={setB} />}

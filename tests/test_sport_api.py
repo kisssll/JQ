@@ -1428,11 +1428,44 @@ async def test_coach_dated_window_is_scoped_to_service_and_becomes_unavailable(c
     assert wrong.status_code == 400, wrong.text
     booked = await client.post(f"{base}/book-coach", json=payload)
     assert booked.status_code == 201, booked.text
+    journal = await client.get(f"{base}/manage/bookings", params={"query": "Первый клиент"})
+    assert journal.status_code == 200 and any(item["name"] == "Первый клиент" for item in journal.json()["bookings"])
     assert booked.json()["price"] == 1700
     assert (await client.get(slots, params=params)).json()["slots"] == []
     busy = await client.post(f"{base}/book-coach", json={**payload, "phone": "+79990007712"})
     assert busy.status_code == 409, busy.text
     assert (await client.delete(f"{base}/manage/individual-windows/{window}")).status_code == 409
+
+
+async def test_named_coach_window_booking(client, db_session):
+    base, club_id = await _sport_owner_panel(client, db_session)
+    async with db_session() as db:
+        club = await db.get(SportOrganization, club_id)
+        coach = SportCoach(organization_id=club_id, user_id=club.creator_id, name="Тренер")
+        db.add(coach)
+        await db.flush()
+        coach_id = coach.id
+        await db.commit()
+    day = _booking_date().isoformat()
+    response = await client.post(f"{base}/manage/individual-windows", json={
+        "day": day, "start_time": "10:00", "end_time": "11:00", "name": "Грэпплинг"})
+    assert response.status_code == 201, response.text
+    window_id = response.json()["id"]
+    renamed = await client.patch(f"{base}/manage/individual-windows/{window_id}", json={"name": "Индивидуальный грэпплинг"})
+    assert renamed.status_code == 200, renamed.text
+    services = (await client.get(f"/api/v1/sport/coaches/{coach_id}/services")).json()
+    service = next(item for item in services if item["name"] == "Индивидуальный грэпплинг")
+    slots = f"/api/v1/sport/coaches/{coach_id}/available-slots"
+    params = {"date": day, "service_id": service["id"]}
+    assert (await client.get(slots, params=params)).json()["slots"] == ["10:00"]
+    payload = {"coach_id": coach_id, "service_id": service["id"], "start_time": f"{day}T10:00:00",
+               "name": "Первый клиент", "phone": "+79990007711"}
+    booked = await client.post(f"{base}/book-coach", json=payload)
+    assert booked.status_code == 201, booked.text
+    assert (await client.get(slots, params=params)).json()["slots"] == []
+    assert (await client.post(f"{base}/book-coach", json={**payload, "phone": "+79990007712"})).status_code == 409
+    windows = (await client.get(f"{base}/manage/individual-windows")).json()["windows"]
+    assert any(item["service"] == "Индивидуальный грэпплинг" for item in windows)
 
 
 async def test_sparta_cabinet_keeps_guest_booking_and_schedule_context_after_registration(client, db_session):
