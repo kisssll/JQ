@@ -90,8 +90,7 @@ async def test_every_document_link_answers_200_and_has_its_date(client):
     for h in hrefs:
         assert (await client.get(h)).status_code == 200, h
     assert html.count("Редакция от ") == 6
-    assert "5 сентября 2026" in html          # у cookie своя дата
-    assert html.count("18 августа 2026") == 5
+    assert html.count("1 декабря 2026") == 6
 
 
 async def test_no_moderation_deadline_is_promised(client):
