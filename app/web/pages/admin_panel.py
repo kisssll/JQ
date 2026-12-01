@@ -957,6 +957,27 @@ def _renewal_operations(salons):
     </details>"""
 
 
+def _downtime_compensation_operation():
+    return f"""
+    <details class="r-card adm-app">
+        <summary>Учесть подтверждённую выплату за простой</summary>
+        <form class="adm-form" method="post" action="/api/v1/admin/business/downtime-compensations">
+            <label>Направление <select name="source_kind" required><option value="beauty">Бьюти</option>
+                <option value="sport">Спорт</option></select></label>
+            <label>Номер платежа бьюти или заказа спорт <input required name="source_id" type="number" min="1"></label>
+            <label>Номер карточки происшествия <input required name="case_reference" maxlength="255"></label>
+            <label>Номер банковского подтверждения <input required name="transfer_reference" maxlength="255"></label>
+            <label>Начало оплаченного периода <input required name="period_start" placeholder="2026-12-01T10:00:00+07:00"></label>
+            <label>Конец оплаченного периода <input required name="period_end" placeholder="2026-12-31T10:00:00+07:00"></label>
+            <label>Сумма за оплаченный период, ₽ <input required name="period_price" type="number" min="0.01" step="0.01"></label>
+            <label>Суммарный компенсируемый простой, секунд <input required name="outage_seconds" type="number" min="86400"></label>
+            <label>Сумма выплаты, ₽ <input required name="amount" type="number" min="0.01" step="0.01"></label>
+            <label>Время подтверждённого перечисления <input required name="settled_at" placeholder="2026-12-03T10:00:00+07:00"></label>
+            {_btn("Учесть выплату", "primary")}
+        </form>
+    </details>"""
+
+
 def _support_tab(requests, phone_by_id, order_controls=""):
     """Обращения из ботов и сайта."""
     from app.services.support import STATUS_LABELS, TOPIC_LABELS, source_label
@@ -1162,7 +1183,9 @@ async def render_admin_panel(db: AsyncSession, user, q) -> str:
     )).scalars().all()
     support_new = [r for r in support_requests if r.status == SupportStatus.NEW]
     from app.core.config import settings
-    order_controls = _renewal_operations(salons) if user.id == settings.BUSINESS_ORDER_OPERATOR_ID else ""
+    order_controls = ""
+    if user.id == settings.BUSINESS_ORDER_OPERATOR_ID:
+        order_controls = _renewal_operations(salons) + _downtime_compensation_operation()
     support_tab = _support_tab(support_requests, phone_by_id, order_controls)
 
     from app.models.models import ContestEntry
