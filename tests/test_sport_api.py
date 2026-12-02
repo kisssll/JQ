@@ -983,6 +983,14 @@ async def test_sport_booking_search_and_assignment_include_early_pending_request
     assert result.json()["total"] == 1
     assert result.json()["bookings"][0]["id"] == str(early_id)
 
+    trials = await client.get(f"{base}/manage/bookings", params={"kind": "trial", "status": "new"})
+    assert trials.status_code == 200, trials.text
+    assert trials.json()["total"] == 0
+    history = await client.get(f"{base}/manage/bookings", params={"kind": "all", "status": "all", "page": 17})
+    assert history.status_code == 200, history.text
+    assert history.json()["total"] == 502
+    assert str(early_id) in {item["id"] for item in history.json()["bookings"]}
+
     scheduled = await client.put(f"{base}/bookings/{early_id}/training", data={
         "training_id": "test-session", "booking_date": _booking_date().isoformat(),
     })

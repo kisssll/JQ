@@ -869,6 +869,10 @@ async def list_sport_bookings(
     request: Request, slug: str,
     query: str = Query("", max_length=120), gym: str = Query("", max_length=200),
     status: Literal["all", "new", "confirmed", "came", "no_show", "cancelled"] = "all",
+    kind: Literal["all", "trial", "group", "individual"] = "all",
+    coach_name: str = Query("", max_length=120),
+    date_from: date | None = None, date_to: date | None = None,
+    no_gym: bool = False,
     needs_time: bool = False, page: int = Query(1, ge=1), per_page: int = Query(30, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
 ):
@@ -896,6 +900,10 @@ async def list_sport_bookings(
         .where(*scope)
     )
     new_states = SportBooking.status.in_(["pending", "new"])
+    if kind == "group":
+        statement = statement.where(SportBooking.kind.not_in(["Пробное", "individual"]))
+    elif kind != "all":
+        statement = statement.where(SportBooking.kind == ("Пробное" if kind == "trial" else "individual"))
     if query.strip():
         term = query.strip()
         statement = statement.where(or_(
@@ -905,6 +913,16 @@ async def list_sport_bookings(
         ))
     if gym:
         statement = statement.where(SportBooking.requested_gym == gym)
+    if no_gym:
+        statement = statement.where(func.trim(SportBooking.requested_gym) == "")
+    if coach_name.strip():
+        statement = statement.where(func.coalesce(SportTraining.coach, SportCoach.name).icontains(coach_name.strip(), autoescape=True))
+    if date_from is not None and date_to is not None and date_from > date_to:
+        raise HTTPException(422, "Дата начала периода должна быть раньше даты окончания или совпадать с ней")
+    if date_from is not None:
+        statement = statement.where(SportBooking.requested_date >= date_from)
+    if date_to is not None:
+        statement = statement.where(SportBooking.requested_date <= date_to)
     if status != "all":
         statement = statement.where(new_states if status == "new" else SportBooking.status == status)
     if needs_time:

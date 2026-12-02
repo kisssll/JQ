@@ -11,6 +11,9 @@ export default defineConfig({
   // то есть в 404, и страница тихо оставалась на системном шрифте.
   base: '/static/dist/',
   build: {
+    // The site's CSP allows fonts from the same origin. Keep even small WOFF2
+    // subsets as files so the browser can load them under that policy.
+    assetsInlineLimit: (filePath) => filePath.endsWith('.woff2') ? false : undefined,
     // Папка, куда Vite сложит собранные файлы
     outDir: 'static/dist',
     // Очищать папку перед сборкой

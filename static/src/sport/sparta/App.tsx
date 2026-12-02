@@ -1648,6 +1648,9 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
       </button>)}
   </nav>;
 
+  const loginPath = checkoutOnly ? `${APP_BASE_PATH}/buy` : CABINET_RETURN ? "/sport/bookings" : `${APP_BASE_PATH}/account`;
+  const loginReturn = encodeURIComponent(`${loginPath}${location.search}`);
+
   return <><main className={`sport-cabinet ${IS_SPARTA ? "sparta-account" : ""} ${checkoutOnly ? "sport-public-checkout" : ""} ${dashboard ? "sparta-dashboard" : ""}`}>
     <section className="account-page">
       <div className="account-card">
@@ -1658,9 +1661,11 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
           {checkoutOnly && selectedPlan && <p className="sport-public-selected">{selectedPlan.name}</p>}
         </div>
         {error && <p className="sport-app-alert" role="alert">{error}</p>}
-        {loginRequired && <><p>Войдите с номером телефона, который указали при записи.</p>
-          <a className="btn btn-black" href={`/sport/login?redirect=${encodeURIComponent(checkoutOnly ? `${APP_BASE_PATH}/buy${location.search}` : CABINET_RETURN ? `/sport/bookings${location.search}` : `${APP_BASE_PATH}/account${location.search}`)}`}>Войти</a>
-          <a className="btn btn-black" href={`/sport/register?redirect=${encodeURIComponent(checkoutOnly ? `${APP_BASE_PATH}/buy${location.search}` : CABINET_RETURN ? `/sport/bookings${location.search}` : `${APP_BASE_PATH}/account${location.search}`)}`}>Зарегистрироваться</a></>}
+        {loginRequired && <><p>{IS_SPARTA && checkoutOnly ? "Войдите или зарегистрируйтесь, чтобы оформить абонемент." : "Войдите с номером телефона, который указали при записи."}</p>
+          <div className="sport-account-auth-actions">
+            <a className={`btn ${IS_SPARTA && checkoutOnly ? "btn-red" : "btn-black"}`} href={`/sport/login?redirect=${loginReturn}`}>Войти</a>
+            <a className="btn btn-black" href={`/sport/register?redirect=${loginReturn}`}>Зарегистрироваться</a>
+          </div></>}
         {dashboard ? <aside className="sport-cabinet-sidebar">{picker}{sections}
           {contactUrl && <div className="sport-cabinet-help"><strong>Нужна помощь?</strong><a href={contactUrl} target="_blank" rel="noreferrer">Написать клубу <Arrow /></a></div>}
         </aside> : picker}
@@ -2377,8 +2382,12 @@ function Admin({
     reports: "Отчёты", documents: "Документы", reviews: "Отзывы", payroll: trainer ? "Моё вознаграждение" : "Вознаграждения",
   };
   const [gym, setGym] = useState("all");
-  const [status, setStatus] = useState<"all" | BookingStatus>("all");
+  const [bookingKind, setBookingKind] = useState<"all" | "trial" | "group" | "individual">(trainer ? "all" : "trial");
+  const [status, setStatus] = useState<"all" | BookingStatus>(trainer ? "all" : "new");
   const [search, setSearch] = useState("");
+  const [bookingStart, setBookingStart] = useState("");
+  const [bookingEnd, setBookingEnd] = useState("");
+  const [bookingCoach, setBookingCoach] = useState("");
   const [reportKind, setReportKind] = useState<"payments" | "attendance" | "trials" | "memberships">();
   const [payFilter, setPayFilter] = useState<"all" | "paid" | "pending" | "review">("all");
   const [payMonth, setPayMonth] = useState(current.slice(0, 7));
@@ -2455,7 +2464,10 @@ function Admin({
   useEffect(() => {
     if (tab !== "bookings") return;
     const controller = new AbortController();
-    const params = new URLSearchParams({ query: search, gym: gym === "all" ? "" : gym, status, page: String(bookingPage), needs_time: String(needsTime) });
+    const params = new URLSearchParams({ query: search, gym: gym === "all" || gym === "unassigned" ? "" : gym, kind: bookingKind, status, page: String(bookingPage), needs_time: String(needsTime), no_gym: String(gym === "unassigned"), coach_name: bookingCoach });
+    if (bookingStart) params.set("date_from", bookingStart);
+    if (bookingEnd) params.set("date_to", bookingEnd);
+    setBookingResults(undefined);
     setBookingListError("");
     let loading = false;
     const refresh = () => {
@@ -2468,8 +2480,9 @@ function Admin({
     };
     const debounce = window.setTimeout(refresh, 180);
     const timer = window.setInterval(refresh, 20000);
-    return () => { clearTimeout(debounce); clearInterval(timer); controller.abort(); };
-  }, [bookingPage, bookingRevision, gym, needsTime, search, slug, status, tab]);
+    document.addEventListener("visibilitychange", refresh);
+    return () => { clearTimeout(debounce); clearInterval(timer); document.removeEventListener("visibilitychange", refresh); controller.abort(); };
+  }, [bookingPage, bookingRevision, bookingStart, bookingEnd, bookingCoach, bookingKind, gym, needsTime, search, slug, status, tab]);
   const newCount = bookingCounts.new;
   const [paymentPage, setPaymentPage] = useState(1);
   const [deletingPayment, setDeletingPayment] = useState<string>();
@@ -2504,6 +2517,8 @@ function Admin({
     setBookingPage(1);
     setGym("all");
     setSearch("");
+    setBookingStart(""); setBookingEnd(""); setBookingCoach("");
+    setBookingKind("all");
     setStatus("new");
     openTab("bookings");
   };
@@ -2724,19 +2739,30 @@ function Admin({
               </button>}
             </div>
             <div className="filters">
+              <button type="button" className="admin-secondary" onClick={() => {
+                setBookingKind("all"); setStatus("all"); setSearch(""); setGym("all"); setBookingStart(""); setBookingEnd(""); setBookingCoach(""); setNeedsTime(false); setBookingPage(1);
+              }}>Все записи</button>
+              <label>Тип записи <select value={bookingKind} onChange={(e) => { setBookingPage(1); setBookingKind(e.target.value as typeof bookingKind); }}>
+                <option value="all">Все типы</option><option value="trial">Пробные</option><option value="group">Групповые</option><option value="individual">Индивидуальные</option>
+              </select></label>
               <input className="record-search" aria-label="Поиск записи" placeholder="Имя, ребёнок или телефон" value={search} maxLength={120} onChange={(e) => { setBookingPage(1); setSearch(e.target.value); }} />
-              <select value={gym} onChange={(e) => { setBookingPage(1); setGym(e.target.value); }}>
+              <select aria-label="Зал" value={gym} onChange={(e) => { setBookingPage(1); setGym(e.target.value); }}>
                 <option value="all">Все залы</option>
+                <option value="unassigned">Без зала</option>
                 {gyms.map((g) => (
                   <option key={g.id} value={g.address}>
                     {g.address}
                   </option>
                 ))}
               </select>
+              <label>С <input type="date" value={bookingStart} onChange={(e) => { setBookingPage(1); setBookingStart(e.target.value); }} /></label>
+              <label>По <input type="date" value={bookingEnd} onChange={(e) => { setBookingPage(1); setBookingEnd(e.target.value); }} /></label>
+              <label>Тренер <input type="search" value={bookingCoach} maxLength={120} onChange={(e) => { setBookingPage(1); setBookingCoach(e.target.value); }} /></label>
+              <label><input type="checkbox" checked={needsTime} onChange={(e) => { setBookingPage(1); setNeedsTime(e.target.checked); }} /> Нужно согласовать время</label>
               <div className="seg">
                 {(["all", "new", "confirmed", "came", "no_show", "cancelled"] as const).map((s) => (
-                  <button key={s} className={status === s ? "on" : ""} onClick={() => { setBookingPage(1); setNeedsTime(false); setStatus(s); }}>
-                    {s === "all" ? "Все" : STATUS[s]}
+                  <button key={s} className={status === s ? "on" : ""} aria-pressed={status === s} onClick={() => { setBookingPage(1); setStatus(s); }}>
+                    {s === "all" ? "Все статусы" : STATUS[s]}
                   </button>
                 ))}
               </div>
@@ -2747,9 +2773,10 @@ function Admin({
                 <span>Направление · зал</span>
                 <span>Дата</span>
                 <span>Статус</span>
-                <span />
+                <span>Действия</span>
               </div>
               {bookingListError && <p role="alert">{bookingListError}</p>}
+              {!bookingResults && !bookingListError && <p role="status">Загружаем записи…</p>}
               {needsTime && <p>Заявки без назначенного времени</p>}
               {bookingResults?.total === 0 && <div className="empty">Нет записей по фильтру</div>}
               {bookingResults?.bookings.map((b) => (
@@ -2767,7 +2794,7 @@ function Admin({
                   </span>
                   <span>
                     {b.date ? fmtDate(b.date) : "Дата по согласованию"}
-                    <small>{b.time || "Время по согласованию"}</small>
+                    <small>{b.time && b.time !== "По согласованию" ? b.time : "Нужно согласовать время"}</small>
                     {b.coach && <small>{b.coach}</small>}
                   </span>
                   <span>
