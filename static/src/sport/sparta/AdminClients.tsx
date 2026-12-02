@@ -156,8 +156,25 @@ function ManualClient({ slug, onOpen }: { slug: string; onOpen: (id: number, nam
   </details>;
 }
 
-export default function AdminClients({ slug, current, gyms, initialClient, onPayment, onBookingPayment }: {
-  slug: string; current: string; gyms: { id: string; address: string }[]; initialClient?: SportClientSelection;
+export function AdminVisits({ slug, current, gyms }: { slug: string; current: string; gyms: { id: string; address: string }[] }) {
+  const [filters, setFilters] = useState({ start: current.slice(0, 7) + "-01", end: current, name: "", gym: "", coach: "" });
+  const [offset, setOffset] = useState(0);
+  const change = (key: keyof typeof filters, value: string) => { setFilters({ ...filters, [key]: value }); setOffset(0); };
+  const page = useSportPage<VisitPage>(slug, "/manage/visits?" + new URLSearchParams({ ...filters, offset: String(offset) }));
+  return <section><h1 className="adm-h">Посещения</h1><div className="admin-active-toolbar">
+    <label>С<input type="date" value={filters.start} onChange={e => change("start", e.target.value)} /></label>
+    <label>По<input type="date" value={filters.end} onChange={e => change("end", e.target.value)} /></label>
+    <label>ФИО<input value={filters.name} onChange={e => change("name", e.target.value)}/></label>
+    <label>Зал<select value={filters.gym} onChange={e => change("gym", e.target.value)}><option value="">Все</option>{gyms.map(g => <option key={g.id}>{g.address}</option>)}</select></label>
+    <label>Тренер<input value={filters.coach} onChange={e => change("coach", e.target.value)}/></label>
+    </div>{page.error && <p role="alert">{page.error}</p>}{page.data?.visits.map(v => <p key={v.id}><b>{v.name}</b> · {shortDate(v.date)} {v.time} · {v.gym} · {v.coach}</p>)}
+    {page.data?.visits.length === 0 && <p>Посещений за период нет.</p>}
+    <div className="admin-form-actions"><button disabled={!offset} onClick={() => setOffset(offset - 40)}>Назад</button>
+    <button disabled={!page.data?.has_more} onClick={() => setOffset(offset + 40)}>Далее</button></div></section>;
+}
+
+export default function AdminClients({ slug, current, gyms, initialClient, initialCohort, trackAttendance, onPayment, onBookingPayment }: {
+  initialCohort?: string; trackAttendance: boolean; slug: string; current: string; gyms: { id: string; address: string }[]; initialClient?: SportClientSelection;
   onPayment?: (client: SportClientSelection) => void; onBookingPayment?: (booking: ClientBooking) => void;
 }) {
   const [month, setMonth] = useState(`${current.slice(0, 7)}-01`);
@@ -167,7 +184,7 @@ export default function AdminClients({ slug, current, gyms, initialClient, onPay
   const [offset, setOffset] = useState(0);
   const [historyPage, setHistoryPage] = useState(1);
   const pagination = `offset=${offset}&limit=${ADMIN_PAGE_SIZE}`;
-  const [cohort, setCohort] = useState(slug === "sparta" ? "active" : "all");
+  const [cohort, setCohort] = useState(initialCohort || (slug === "sparta" ? "active" : "all"));
   const [clientMonth, setClientMonth] = useState(current.slice(0, 7));
   const clientFilters = new URLSearchParams({ cohort, search, month: clientMonth + "-01" });
   const selection = client ? `client=${client.id}` : day ? `day=${day}` : "";
@@ -176,7 +193,7 @@ export default function AdminClients({ slug, current, gyms, initialClient, onPay
   const historyFilter = client?.participantId ? `participant_id=${client.participantId}` : `client_booking=${client?.id}`;
   const history = useSportPage<{ bookings: ClientBooking[]; total: number }>(slug,
     client ? `/manage/bookings?${historyFilter}&page=${historyPage}` : null);
-  const calendar = useSportPage<{ counts: Record<string, number> }>(slug, `/manage/visits/calendar?month=${month}`);
+  const calendar = useSportPage<{ counts: Record<string, number> }>(slug, trackAttendance && slug !== "sparta" ? `/manage/visits/calendar?month=${month}` : null);
   const openClient = (id: number, name: string, participantId?: number, phone?: string) => { setClient({ id, name, participantId, phone }); setOffset(0); setHistoryPage(1); };
   const selectDay = (date: string) => { setDay(date); setClient(null); setOffset(0); };
 
@@ -225,12 +242,12 @@ export default function AdminClients({ slug, current, gyms, initialClient, onPay
       {active.data?.total === 0 && <p>На эту дату нет активных участников.</p>}
       {active.data && <AdminPagination page={activePage} total={active.data.total} onChange={setActivePage} />}
     </details>
-    <div className="admin-clients-layout">
-      <div className="admin-calendar-pane">
+    <div className="admin-clients-layout" style={slug === "sparta" || !trackAttendance ? { gridTemplateColumns: "1fr" } : undefined}>
+      {trackAttendance && slug !== "sparta" && <div className="admin-calendar-pane">
         <Calendar current={current} month={month} day={day} counts={calendar.data?.counts ?? {}}
           changeMonth={setMonth} selectDay={selectDay} />
         {calendar.error && <DataMessage error={calendar.error} retry={calendar.retry} />}
-      </div>
+      </div>}
       <section className="admin-data-panel" aria-label={client ? "История записей клиента" : day ? "Посещения за день" : "Список клиентов"}>
         <div className="admin-data-head">
           {(day || client) && <button className="admin-text-button" onClick={() => { setDay(""); setClient(null); setOffset(0); }}><span aria-hidden="true">← </span>К полному списку клиентов</button>}

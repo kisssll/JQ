@@ -2,14 +2,14 @@ import AdminIndividual from "./AdminIndividual";
 import AdminPagination from "./AdminPagination";
 import AdminReports from "./AdminReports";
 import { useEffect, useId, useRef, useState } from "react";
-import AdminClients, { type SportClientSelection } from "./AdminClients";
+import AdminClients, { AdminVisits, type SportClientSelection } from "./AdminClients";
 import AdminVacation from "./AdminVacation";
 import ReportLinks from "./ReportLinks";
 import AdminDocuments, { type ClubDocument, type TrainingAgreements } from "./AdminDocuments";
 import AdminSchedule from "./AdminSchedule";
 import AdminPromotions from "./AdminPromotions";
 import AdminStaff, { type SportPermissions, type StaffMember } from "./AdminStaff";
-import { ClubPaymentSettings, ClubReviews, ClubSettings, CoachPayroll, EMPTY_SITE_CATALOG, type ClubProfile, type SiteCatalog } from "./AdminClubTabs";
+import { ClubPaymentSettings, ClubReviews, ClubSettings, CoachPayroll, EMPTY_SITE_CATALOG, type PanelOptions, type ClubProfile, type SiteCatalog } from "./AdminClubTabs";
 import { sportRequest } from "./admin-api";
 
 /* ---------------- data ---------------- */
@@ -2497,26 +2497,29 @@ function Admin({
   const canManageTeam = canAssignPermissions || permissions.manage_coaches || permissions.manage_admins || permissions.manage_managers || permissions.manage_owners;
   const canManageSchedule = permissions.manage_schedule === true;
   const canSeePayroll = permissions.manage_payroll === true || trainer;
-  const [tab, setTab] = useState<"overview" | "bookings" | "schedule" | "individual" | "payments" | "team" | "clients" | "settings" | "promotions" | "panel" | "reports" | "documents" | "reviews">(trainer || new URLSearchParams(location.search).has("booking") ? "schedule" : "overview");
+  const defaults: PanelOptions = { order: [], hidden: [], trials: "new", payments: "review", clients: "active" };
+  const prefs = organization.panel_settings || defaults;
+  const [panelDraft, setPanelDraft] = useState<PanelOptions>(prefs);
+  const [tab, setTab] = useState<"overview" | "bookings" | "schedule" | "individual" | "payments" | "team" | "clients" | "settings" | "visits" | "promotions" | "panel" | "reports" | "documents" | "reviews">(trainer || new URLSearchParams(location.search).has("booking") ? "schedule" : "overview");
   const [settingsSection, setSettingsSection] = useState<"site" | "payment">(permissions.edit_site ? "site" : "payment");
   const [panelSaving, setPanelSaving] = useState(false);
   const [panelMessage, setPanelMessage] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const tabLabels: Record<typeof tab, string> = {
     overview: "Сводка", bookings: "Записи", schedule: trainer ? "Моё расписание" : "Расписание",
-    individual: "Индивидуальные", payments: "Оплаты", team: "Сотрудники", clients: "Клиенты", settings: "Настройки клуба", panel: "Настройки панели", promotions: "Акции и промокоды",
+    individual: "Индивидуальные", payments: "Оплаты", team: "Сотрудники", clients: "Клиенты", settings: "Настройки клуба", visits: "Посещения", panel: "Настройки панели", promotions: "Акции и промокоды",
     reports: "Отчёты", documents: "Документы", reviews: "Отзывы",
   };
   const [gym, setGym] = useState("all");
   const [bookingKind, setBookingKind] = useState<"all" | "trial" | "group" | "individual">(trainer ? "all" : "trial");
-  const [status, setStatus] = useState<"all" | BookingStatus>(trainer ? "all" : "new");
+  const [status, setStatus] = useState<"all" | BookingStatus>(trainer || prefs.trials === "all" ? "all" : "new");
   const [search, setSearch] = useState("");
   const [bookingStart, setBookingStart] = useState("");
   const [bookingEnd, setBookingEnd] = useState("");
   const [bookingCoach, setBookingCoach] = useState("");
   const [bookingPayment, setBookingPayment] = useState("all");
   const [reportKind, setReportKind] = useState<"payments" | "attendance" | "trials" | "memberships">();
-  const [payFilter, setPayFilter] = useState<"all" | "paid" | "pending" | "review" | "outstanding" | "received">(slug === "sparta" ? "review" : "all");
+  const [payFilter, setPayFilter] = useState<"all" | "paid" | "pending" | "review" | "outstanding" | "received">(slug === "sparta" ? prefs.payments : "all");
   const overviewKey = viewerId == null ? undefined : `sport:overview:${slug}:${viewerId}`;
   const panelDraftKey = overviewKey && `${overviewKey}:attendance-draft`;
   const [attendanceDraft, setAttendanceDraft] = useState<boolean | undefined>(() => {
@@ -2615,7 +2618,7 @@ function Admin({
   const [bookingPage, setBookingPage] = useState(1);
   const [bookingResults, setBookingResults] = useState<{ bookings: Booking[]; total: number }>();
   const [bookingListError, setBookingListError] = useState("");
-  const [needsTime, setNeedsTime] = useState(false);
+  const [needsTime, setNeedsTime] = useState(!trainer && prefs.trials === "unscheduled");
   const [bookingRevision, setBookingRevision] = useState(0);
   const bookingExport = new URLSearchParams({ query: search, gym: gym === "all" || gym === "unassigned" ? "" : gym,
     kind: bookingKind, status, needs_time: String(needsTime), no_gym: String(gym === "unassigned"), coach_name: bookingCoach });
@@ -2848,6 +2851,37 @@ function Admin({
     ] : []),
   ];
 
+  const menu: Record<string, React.ReactNode> = {
+    overview: !trainer && <button key="overview" className={tab === "overview" ? "on" : ""} onClick={() => openTab("overview")}>
+            Сводка
+          </button>,
+    bookings: (canManageBookings || trainer) && <button key="bookings" className={tab === "bookings" ? "on" : ""} onClick={() => openTab("bookings")}>
+            {trainer ? "Записи" : "Записи на пробное занятие"} {newCount > 0 && <i>{newCount}</i>}
+          </button>,
+    payments: canManagePayments && <button key="payments" className={tab === "payments" ? "on" : ""} onClick={() => openTab("payments")}>
+            Оплаты {!!journal?.summary.reviewCount && <i aria-label="Ожидают проверки">{journal.summary.reviewCount}</i>}
+          </button>,
+    promotions: slug === "sparta" && permissions.manage_promotions && <button key="promotions" className={tab === "promotions" ? "on" : ""} onClick={() => openTab("promotions")}>Акции и промокоды</button>,
+    clients: canManageBookings && <button key="clients" className={tab === "clients" ? "on" : ""} onClick={() => { setPaymentClient(undefined); openTab("clients"); }}>Клиенты</button>,
+    visits: trackAttendance && canManageBookings && slug === "sparta" && <button key="visits" className={tab === "visits" ? "on" : ""} onClick={() => openTab("visits")}>Посещения</button>,
+    schedule: (canManageSchedule || trainer) && <button key="schedule" className={tab === "schedule" ? "on" : ""} onClick={() => openTab("schedule")}>{trainer ? "Моё расписание" : "Расписание"}</button>,
+    individual: (canManageSchedule || trainer) && <button key="individual" className={tab === "individual" ? "on" : ""} onClick={() => openTab("individual")}>Индивидуальные тренировки</button>,
+    team: (canManageTeam || canManageSchedule || canSeePayroll) && <button key="team" className={tab === "team" ? "on" : ""} onClick={() => openTab("team")}>Сотрудники</button>,
+    settings: (permissions.edit_site || canAssignPermissions) && <button key="settings" className={tab === "settings" ? "on" : ""} onClick={() => openTab("settings")}>Настройки клуба</button>,
+    panel: permissions.edit_site && <button key="panel" className={tab === "panel" ? "on" : ""} onClick={() => openTab("panel")}>Настройки панели</button>,
+    reports: (canManageBookings || canManagePayments) && <button key="reports" className={tab === "reports" ? "on" : ""} onClick={() => openTab("reports")}>Отчёты</button>,
+    reviews: permissions.manage_reviews && <button key="reviews" className={tab === "reviews" ? "on" : ""} onClick={() => openTab("reviews")}>Отзывы</button>,
+  };
+  const allKeys = Object.keys(menu);
+  const ordered = (order: string[]) => [...new Set([...order, ...allKeys])].filter(key => key in menu);
+  const menuOrder = ordered(prefs.order);
+  const draftOrder = ordered(panelDraft.order);
+  function moveMenu(key: string, delta: number) {
+    const next = [...draftOrder];
+    const index = next.indexOf(key);
+    [next[index], next[index + delta]] = [next[index + delta], next[index]];
+    setPanelDraft({ ...panelDraft, order: next });
+  }
   return (
     <div className="adm">
       <aside className={`adm-side${menuOpen ? " adm-side-open" : ""}`}>
@@ -2859,24 +2893,7 @@ function Admin({
         </div>
         <button type="button" className="adm-menu-toggle" aria-label={menuOpen ? "Закрыть меню" : "Открыть меню"} aria-expanded={menuOpen} aria-controls="club-navigation" onClick={() => setMenuOpen((open) => !open)}><span aria-hidden="true">{menuOpen ? "×" : "☰"}</span></button></div>
         <nav id="club-navigation" aria-label="Разделы кабинета">
-          {!trainer && <button className={tab === "overview" ? "on" : ""} onClick={() => openTab("overview")}>
-            Сводка
-          </button>}
-          {(canManageBookings || trainer) && <button className={tab === "bookings" ? "on" : ""} onClick={() => openTab("bookings")}>
-            {trainer ? "Записи" : "Записи на пробное занятие"} {newCount > 0 && <i>{newCount}</i>}
-          </button>}
-          {canManagePayments && <button className={tab === "payments" ? "on" : ""} onClick={() => openTab("payments")}>
-            Оплаты {!!journal?.summary.reviewCount && <i aria-label="Ожидают проверки">{journal.summary.reviewCount}</i>}
-          </button>}
-          {slug === "sparta" && permissions.manage_promotions && <button className={tab === "promotions" ? "on" : ""} onClick={() => openTab("promotions")}>Акции и промокоды</button>}
-          {canManageBookings && <button className={tab === "clients" ? "on" : ""} onClick={() => { setPaymentClient(undefined); openTab("clients"); }}>Клиенты</button>}
-          {(canManageSchedule || trainer) && <button className={tab === "schedule" ? "on" : ""} onClick={() => openTab("schedule")}>{trainer ? "Моё расписание" : "Расписание"}</button>}
-          {(canManageSchedule || trainer) && <button className={tab === "individual" ? "on" : ""} onClick={() => openTab("individual")}>Индивидуальные тренировки</button>}
-          {(canManageTeam || canManageSchedule || canSeePayroll) && <button className={tab === "team" ? "on" : ""} onClick={() => openTab("team")}>Сотрудники</button>}
-          {(permissions.edit_site || canAssignPermissions) && <button className={tab === "settings" ? "on" : ""} onClick={() => openTab("settings")}>Настройки клуба</button>}
-          {permissions.edit_site && <button className={tab === "panel" ? "on" : ""} onClick={() => openTab("panel")}>Настройки панели</button>}
-          {(canManageBookings || canManagePayments) && <button className={tab === "reports" ? "on" : ""} onClick={() => openTab("reports")}>Отчёты</button>}
-          {permissions.manage_reviews && <button className={tab === "reviews" ? "on" : ""} onClick={() => openTab("reviews")}>Отзывы</button>}
+          {menuOrder.filter(key => !prefs.hidden.includes(key)).map(key => menu[key])}
         </nav>
         <div className="adm-account">
           <div className="adm-account-person">
@@ -2955,7 +2972,7 @@ function Admin({
             setPanelSaving(true);
             setPanelMessage("");
             try {
-              const result = await send<{ organization: ClubProfile }>("/manage/profile", "POST", { track_attendance: fields.has("track_attendance") });
+              const result = await send<{ organization: ClubProfile }>("/manage/profile", "POST", { track_attendance: fields.has("track_attendance"), ...(slug === "sparta" ? { panel_settings: panelDraft } : {}) });
               onProfileSaved(result.organization);
               setAttendanceDraft(undefined);
               try { if (panelDraftKey) sessionStorage.removeItem(panelDraftKey); } catch { /* Storage is optional. */ }
@@ -2965,6 +2982,23 @@ function Admin({
             } finally { setPanelSaving(false); }
           }}>
             <h1 className="adm-h">Настройки панели</h1>
+            {slug === "sparta" && <fieldset disabled={panelSaving}><legend>Разделы меню</legend>
+              {draftOrder.map((key, index) => <div key={key} className="admin-form-actions">
+                <strong>{tabLabels[key as keyof typeof tabLabels]}</strong>
+                <button type="button" disabled={!index} onClick={() => moveMenu(key, -1)}>Выше</button>
+                <button type="button" disabled={index === draftOrder.length - 1} onClick={() => moveMenu(key, 1)}>Ниже</button>
+                {["promotions", "individual", "reviews", "reports"].includes(key) && <label><input type="checkbox" checked={!panelDraft.hidden.includes(key)}
+                  onChange={e => setPanelDraft({ ...panelDraft, hidden: e.target.checked ? panelDraft.hidden.filter(k => k !== key) : [...panelDraft.hidden, key] })}/>В меню</label>}
+              </div>)}
+              <button type="button" onClick={() => setPanelDraft({ ...panelDraft, order: [], hidden: [] })}>Восстановить порядок по умолчанию</button>
+            </fieldset>}
+            {slug === "sparta" && role === "owner" && <fieldset disabled={panelSaving}><legend>Стартовые отборы</legend>
+              <label>Пробные<select value={panelDraft.trials} onChange={e => setPanelDraft({ ...panelDraft, trials: e.target.value as PanelOptions["trials"] })}>
+                <option value="new">Новые</option><option value="unscheduled">Без назначенного времени</option><option value="all">Все пробные</option></select></label>
+              <label>Оплаты<select value={panelDraft.payments} onChange={e => setPanelDraft({ ...panelDraft, payments: e.target.value as PanelOptions["payments"] })}>
+                {Object.entries({ review: "На проверке", all: "Все", paid: "Оплачено", pending: "Ожидают оплаты", outstanding: "Все неоплаченные", received: "Поступления" }).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</select></label>
+              <label>Клиенты<select value={panelDraft.clients} onChange={e => setPanelDraft({ ...panelDraft, clients: e.target.value as PanelOptions["clients"] })}>
+                <option value="active">Активные абонементы</option><option value="trial">Посетили пробное</option></select></label></fieldset>}
             <fieldset disabled={panelSaving}>
               <label><input type="checkbox" name="track_attendance" checked={attendanceDraft ?? trackAttendance} onChange={(event) => {
                 const checked = event.target.checked;
@@ -2981,7 +3015,8 @@ function Admin({
 
         {tab === "promotions" && permissions.manage_promotions && <AdminPromotions slug={slug} current={current}
           plans={plans.filter(plan => planKind(plan) === "group" && !/сертификат/i.test(plan.name))} />}
-        {tab === "clients" && canManageBookings && <AdminClients key={paymentClient?.id ?? "directory"} slug={slug} current={current} gyms={gyms} initialClient={paymentClient}
+        {tab === "visits" && trackAttendance && canManageBookings && <AdminVisits slug={slug} current={current} gyms={gyms} />}
+        {tab === "clients" && canManageBookings && <AdminClients trackAttendance={trackAttendance} initialCohort={slug === "sparta" ? prefs.clients : undefined} key={paymentClient?.id ?? "directory"} slug={slug} current={current} gyms={gyms} initialClient={paymentClient}
           onPayment={canIssueMemberships && canManagePayments ? openClientInvoice : undefined}
           onBookingPayment={canIssueMemberships && canManagePayments ? openIndividualPayment : undefined} />}
 
@@ -3002,7 +3037,7 @@ function Admin({
               <button type="button" className="admin-secondary" onClick={() => {
                 setBookingKind("all"); setStatus("all"); setSearch(""); setGym("all"); setBookingStart(""); setBookingEnd(""); setBookingCoach(""); setBookingPayment("all"); setNeedsTime(false); setBookingPage(1);
               }}>Все записи</button>
-              {!trainer && <button type="button" className="admin-secondary" onClick={() => openNewBookings(false, true)}>Сбросить фильтры</button>}
+              {!trainer && <button type="button" className="admin-secondary" onClick={() => { openNewBookings(prefs.trials === "unscheduled", true); if (prefs.trials === "all") setStatus("all"); }}>Сбросить фильтры</button>}
               <label>Тип записи <select value={bookingKind} onChange={(e) => { setBookingPage(1); setBookingKind(e.target.value as typeof bookingKind); }}>
                 <option value="all">Все типы</option><option value="trial">Пробные</option><option value="group">Групповые</option><option value="individual">Индивидуальные</option>
               </select></label>

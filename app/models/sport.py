@@ -65,6 +65,7 @@ class SportOrganization(Base):
     cover_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     allow_time_requests: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     track_attendance: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    panel_settings: Mapped[Optional[dict]] = mapped_column(JSONB(none_as_null=True))
     payment_settings: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     site_documents: Mapped[Optional[list[dict]]] = mapped_column(JSON, nullable=True)
     training_agreements: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)

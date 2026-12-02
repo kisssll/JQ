@@ -498,6 +498,7 @@ async def get_sport_catalog(
             "telegram_url": organization.telegram_url,
             "allow_time_requests": organization.allow_time_requests,
             "track_attendance": organization.track_attendance,
+            "panel_settings": organization.panel_settings,
         },
         "venues": [
             {"id": str(item.id), "name": item.name, "address": item.address,
@@ -795,6 +796,7 @@ async def get_sport_management(
             "telegram_url": organization.telegram_url,
             "allow_time_requests": organization.allow_time_requests,
             "track_attendance": organization.track_attendance,
+            "panel_settings": organization.panel_settings,
             "moderation_status": organization.moderation_status,
         },
         "venues": [
@@ -1294,6 +1296,8 @@ async def get_sport_visit_calendar(
     db: AsyncSession = Depends(get_db),
 ):
     organization = await _sport_clients_organization(request, db, slug)
+    if not organization.track_attendance:
+        raise HTTPException(409, "Общий журнал посещений отключён")
     start = month.replace(day=1)
     end = month.replace(day=monthrange(month.year, month.month)[1])
     rows = (await db.execute(
@@ -1312,20 +1316,34 @@ async def list_sport_visits(
     request: Request,
     slug: str,
     day: date | None = None,
+    start: date | None = None, end: date | None = None,
+    name: str = Query("", max_length=100), gym: str = Query("", max_length=200), coach: str = Query("", max_length=160),
     client: int | None = Query(None, ge=1),
     offset: int = Query(0, ge=0),
     limit: int = Query(40, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
 ):
     organization = await _sport_clients_organization(request, db, slug)
-    if (day is None) == (client is None):
+    if not organization.track_attendance:
+        raise HTTPException(409, "Общий журнал посещений отключён")
+    if sum((day is not None, client is not None, start is not None or end is not None)) != 1:
         raise HTTPException(400, "Выберите дату или клиента")
     query = select(SportBooking, SportTraining, SportCoach.name).outerjoin(
         SportTraining, SportTraining.id == SportBooking.training_id
     ).outerjoin(SportCoach, SportCoach.id == SportBooking.coach_id).where(
         SportBooking.organization_id == organization.id, SportBooking.status == "came"
     )
-    if day is not None:
+    if name:
+        query = query.where(_SPORT_PARTICIPANT_NAME.icontains(name, autoescape=True))
+    if gym:
+        query = query.where(SportBooking.requested_gym == gym)
+    if coach:
+        query = query.where(func.coalesce(SportTraining.coach, SportCoach.name).icontains(coach, autoescape=True))
+    if start or end:
+        if not start or not end or start > end:
+            raise HTTPException(422, "Проверьте границы периода")
+        query = query.where(SportBooking.requested_date.between(start, end)).order_by(SportBooking.requested_date.desc())
+    elif day is not None:
         query = query.where(SportBooking.requested_date == day).order_by(SportBooking.requested_gym)
     else:
         anchor = (await db.execute(
@@ -2705,6 +2723,15 @@ async def update_sport_profile(
         raise HTTPException(status_code=403, detail="Недостаточно прав для редактирования профиля")
     if data.allow_time_requests is not None:
         organization.allow_time_requests = data.allow_time_requests
+    if data.panel_settings is not None:
+        if organization.slug != "sparta":
+            raise HTTPException(422, "Эти настройки недоступны для клуба")
+        old = organization.panel_settings or {}
+        new = data.panel_settings.model_dump()
+        if membership.role != "owner" and any(new[k] != old.get(k, default) for k, default in
+                (("trials", "new"), ("payments", "review"), ("clients", "active"))):
+            raise HTTPException(403, "Стартовые отборы меняет владелец")
+        organization.panel_settings = new
     if data.track_attendance is not None:
         organization.track_attendance = data.track_attendance
     if data.name is not None:

@@ -3,11 +3,14 @@ import type { Coach } from "./App";
 import { sportRequest } from "./admin-api";
 import AdminDialog from "./AdminDialog";
 
+export type PanelOptions = { order: string[]; hidden: string[]; trials: "new" | "all" | "unscheduled";
+  payments: "all" | "paid" | "pending" | "review" | "outstanding" | "received"; clients: "active" | "trial" };
 export type ClubProfile = {
   name: string; city: string; description: string;
   phone: string | null; address?: string | null; email?: string | null;
   logo_url?: string | null; cover_url?: string | null;
   vk_url?: string | null; telegram_url?: string | null; allow_time_requests?: boolean;
+  panel_settings?: PanelOptions;
   track_attendance?: boolean;
 };
 

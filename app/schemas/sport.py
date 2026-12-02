@@ -8,6 +8,24 @@ from app.core.config import settings
 from app.web.pages.legal import LEGAL_VERSION
 
 
+MenuSection = Literal["overview", "bookings", "payments", "promotions", "clients", "visits", "schedule", "individual", "team", "settings", "panel", "reports", "reviews"]
+
+
+class SportPanelSettings(BaseModel):
+    order: list[MenuSection] = Field(default_factory=list, max_length=13)
+    hidden: list[Literal["individual", "promotions", "reports", "reviews"]] = Field(default_factory=list, max_length=4)
+    trials: Literal["new", "unscheduled", "all"] = "new"
+    payments: Literal["all", "paid", "pending", "review", "outstanding", "received"] = "review"
+    clients: Literal["active", "trial"] = "active"
+
+    @field_validator("order", "hidden")
+    @classmethod
+    def unique_sections(cls, value):
+        if len(set(value)) != len(value):
+            raise ValueError("Разделы не должны повторяться")
+        return value
+
+
 class SportOrganizationResponse(BaseModel):
     slug: str
     name: str
@@ -19,6 +37,7 @@ class SportOrganizationResponse(BaseModel):
     email: Optional[str] = None
     cover_url: Optional[str] = None
     allow_time_requests: bool = True
+    panel_settings: SportPanelSettings | None = None
     track_attendance: bool = True
     vk_url: Optional[str] = None
     telegram_url: Optional[str] = None
@@ -140,6 +159,7 @@ def _image_url(value: str | None) -> str | None:
 
 
 class SportProfileUpdate(BaseModel):
+    panel_settings: SportPanelSettings | None = None
     allow_time_requests: Optional[bool] = None
     track_attendance: Optional[bool] = None
     name: Optional[str] = Field(default=None, min_length=2, max_length=160)
