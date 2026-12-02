@@ -85,6 +85,7 @@ from app.schemas.user import try_normalize_phone
 from app.services.consent_service import record_consent
 from app.services.sport_clock import sport_club_timezone
 from app.services.sport_membership_pricing import membership_checkout_parts
+from app.services.sport_report_pdf import table_pdf
 from app.services.sport_report_xlsx import payment_workbook
 
 
@@ -94,6 +95,9 @@ def _sport_table_export(kind, title, rows):
         headers["Content-Disposition"] = 'attachment; filename="sport-report.xlsx"'
         return Response(payment_workbook(rows, title), headers=headers,
                         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    if kind == "pdf":
+        headers["Content-Disposition"] = 'attachment; filename="sport-report.pdf"'
+        return Response(table_pdf(title, rows), media_type="application/pdf", headers=headers)
     columns, *data = rows
     head = "".join(f"<th>{escape(str(value))}</th>" for value in columns)
     body = "".join("<tr>" + "".join(f"<td>{escape(str(value) if value is not None else '')}</td>" for value in row) + "</tr>" for row in data)
@@ -921,7 +925,7 @@ async def list_sport_bookings(
     no_gym: bool = False,
     participant_id: int | None = Query(None, ge=1), client_booking: int | None = Query(None, ge=1),
     payment_status: Literal["all", "paid", "pending", "none"] = "all",
-    format: Literal["json", "xlsx", "print"] = "json",
+    format: Literal["json", "xlsx", "print", "pdf"] = "json",
     needs_time: bool = False, page: int = Query(1, ge=1), per_page: int = Query(30, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
 ):
@@ -1135,7 +1139,7 @@ async def list_sport_clients(
     search: str = Query("", max_length=160),
     offset: int = Query(0, ge=0),
     limit: int = Query(40, ge=1, le=100),
-    format: Literal["json", "xlsx", "print"] = "json",
+    format: Literal["json", "xlsx", "print", "pdf"] = "json",
     db: AsyncSession = Depends(get_db),
 ):
     organization, membership = await _sport_clients_access(request, db, slug)
@@ -2637,7 +2641,7 @@ async def sport_payment_journal(
     method: Literal["all", "cash", "qr", "card", "link", "transfer"] = "all",
     purchase: Literal["all", "monthly", "single", "gift", "individual"] = "all",
     gym: str = Query("", max_length=200),
-    format: Literal["json", "xlsx", "print"] = "json",
+    format: Literal["json", "xlsx", "print", "pdf"] = "json",
     search: str = Query("", max_length=100),
     page: int = Query(1, ge=1), db: AsyncSession = Depends(get_db),
 ):
@@ -4010,7 +4014,7 @@ async def delete_sport_gallery_image(
 
 @router.get("/organizations/{slug}/manage/schedule/export", include_in_schema=False)
 async def export_sport_schedule(request: Request, slug: str, start: date, end: date,
-                                format: Literal["xlsx", "print"] = "xlsx",
+                                format: Literal["xlsx", "print", "pdf"] = "xlsx",
                                 gym: str = "", coach_name: str = "",
                                 kind: Literal["all", "regular", "individual"] = "all",
                                 db: AsyncSession = Depends(get_db)):
