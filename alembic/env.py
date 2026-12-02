@@ -1,4 +1,5 @@
 import asyncio
+import os
 from logging.config import fileConfig
 
 from sqlalchemy import pool
@@ -90,4 +91,12 @@ async def run_migrations_online() -> None:
 if context.is_offline_mode():
     run_migrations_offline()
 else:
+    command = getattr(config.cmd_opts, "cmd", None)
+    if (
+        os.getenv("STAGING_DATABASE_GUARD") == "1"
+        and command
+        and command[0].__name__ == "upgrade"
+        and os.getenv("STAGING_BACKUP_VERIFIED") != "1"
+    ):
+        raise SystemExit("Staging migrations require a verified backup. Run ./deploy.sh staging.")
     asyncio.run(run_migrations_online())

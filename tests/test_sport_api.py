@@ -463,6 +463,37 @@ async def test_only_senior_admin_can_assign_sport_club_owner(client, db_session)
         assert organization.creator_id is None
 
 
+async def test_sport_management_includes_bookings_older_than_latest_500(client, db_session):
+    await _seed_organization(db_session, _booking_date())
+    await register_user(client, "+79990001002", full_name="Владелец")
+    login = await client.post(
+        "/api/v1/auth/login",
+        json={"phone": "+79990001002", "password": "Testpass1"},
+    )
+    client.cookies.set("access_token", login.json()["access_token"])
+    async with db_session() as db:
+        owner = (await db.execute(select(User).where(User.phone == "+79990001002"))).scalar_one()
+        club = (await db.execute(select(SportOrganization).where(
+            SportOrganization.slug == "test-sport-club",
+        ))).scalar_one()
+        db.add(SportGymMember(organization_id=club.id, user_id=owner.id, role="owner", is_creator=True))
+        bookings = [
+            SportBooking(
+                organization_id=club.id, client_id=owner.id, contact_name="Тестовый клиент",
+                participant="self", kind="Пробное", requested_gym="", requested_discipline="",
+            )
+            for _ in range(501)
+        ]
+        db.add_all(bookings)
+        await db.flush()
+        expected_ids = [str(booking.id) for booking in reversed(bookings)]
+        await db.commit()
+
+    response = await client.get("/api/v1/sport/organizations/test-sport-club/manage")
+    assert response.status_code == 200, response.text
+    assert [booking["id"] for booking in response.json()["bookings"]] == expected_ids
+
+
 async def test_sport_management_is_scoped_and_owner_can_add_staff(client, db_session):
     await _seed_organization(db_session, _booking_date())
     await register_user(client, "+79990001002", full_name="Владелец")

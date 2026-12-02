@@ -52,11 +52,18 @@ docker compose -p rumi-prod -f docker-compose.prod.yml exec -T db \
 
 ### Запуск
 ```bash
-./deploy.sh staging     # свой Postgres поднимется сам; сиды по желанию:
+./deploy.sh staging     # использует существующий PostgreSQL и создаёт резервную копию
 # docker compose -p rumi-staging -f docker-compose.staging.yml --env-file .env.staging \
 #     run --rm app python -m app.scripts.seed_data
 ./deploy.sh prod
 ```
+
+Staging использует внешний Docker-том `rumi-staging_pgdata_staging`. При отсутствии тома,
+контейнера PostgreSQL или таблицы записей выкладка остановится. При восстановлении
+сначала подключите существующий том к контейнеру `rumi-staging-db` и проверьте его данные.
+Перед каждой выкладкой проверенный дамп сохраняется в `~/.rumi-staging-backups`.
+При первой выкладке защиты со старого серверного скрипта миграции могут остановиться
+с сообщением о недостающем бэкапе. Повторный запуск использует новый скрипт из staging.
 
 ### Бэкапы (блок 04)
 ```bash

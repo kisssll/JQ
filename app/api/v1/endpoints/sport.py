@@ -476,7 +476,7 @@ async def get_sport_management(
         payments_query = payments_query.where(False)
 
     bookings = (await db.execute(
-        bookings_query.order_by(SportBooking.created_at.desc()).limit(500)
+        bookings_query.order_by(SportBooking.created_at.desc(), SportBooking.id.desc())
     )).scalars().all()
     phones_by_user = {}
     if bookings:

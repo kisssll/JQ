@@ -1,6 +1,6 @@
 # Staging-стек: тот же состав, что прод, но БД — СВОЙ контейнер Postgres
 # (изоляция: эксперименты и миграции staging физически не могут задеть
-# управляемый прод-инстанс Timeweb; данные — сиды, терять не жалко).
+# управляемый прод-инстанс Timeweb; данные staging сохраняются между выкладками).
 # Конфиг — из .env.staging (см. .env.staging.example).
 # Вход снаружи — через edge-Caddy (хост {$STAGING_DOMAIN}, закрыт basic_auth).
 #
@@ -53,6 +53,7 @@ services:
       ENVIRONMENT: production
       TZ: Asia/Novosibirsk
       COOKIE_SECURE: "true"
+      STAGING_DATABASE_GUARD: "1"
       BEAUTY_HOST: ${STAGING_DOMAIN:-staging.201-24-60-247.sslip.io}
       SPORT_HOST: sport-staging.rrumi.ru
       POSTGRES_HOST: db
@@ -214,4 +215,6 @@ networks:
 
 volumes:
   pgdata_staging:
+    external: true
+    name: rumi-staging_pgdata_staging
   uploads_staging:
