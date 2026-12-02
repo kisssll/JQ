@@ -598,7 +598,6 @@ export default function App() {
     <div>
       <a href="/profile?direction=sport&club=sparta">Мой профиль</a>
       <a href="/sport/bookings?club=sparta&section=athletes">Спортсмены</a>
-      <a href="/sport/favorites">Избранное</a>
       <a href="/sport/bookings">Все спортивные записи</a>
       {CAN_OPEN_PANEL && <a href={`${APP_BASE_PATH}/admin`}>Панель клуба</a>}
       <a href="/sport/logout">Выйти</a>
@@ -1269,7 +1268,7 @@ function Prices({ choose, individual, plans }: { choose: (p: Plan) => void; indi
             </details>
           </div>}
           <button className={planKind(plan) === "trial" ? "btn btn-red" : "btn btn-black"} onClick={() => choose(plan)}>
-            {gift ? "Оформить сертификат" : planKind(plan) === "trial" ? IS_SPARTA ? "Попробовать пробную тренировку" : "Записаться на пробную тренировку" : planKind(plan) === "individual" ? "Записаться индивидуально" : "Выбрать абонемент"} <Arrow />
+            {gift ? IS_SPARTA ? "Оформить подарочный сертификат" : "Оформить сертификат" : planKind(plan) === "trial" ? IS_SPARTA ? "Попробовать пробную тренировку" : "Записаться на пробную тренировку" : planKind(plan) === "individual" ? IS_SPARTA ? "Записаться" : "Записаться индивидуально" : IS_SPARTA ? "Купить абонемент" : "Выбрать абонемент"} <Arrow />
           </button>
         </article>})}
       </section>
@@ -1571,7 +1570,6 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
   const performing = useRef(false);
   const [activePayment, setActivePayment] = useState<string>();
   const [paymentOpen, setPaymentOpen] = useState(false);
-  const [copiedPayment, setCopiedPayment] = useState<string>();
   const [reviewedPayment, setReviewedPayment] = useState<Payment>();
   const [billingPeriod, setBillingPeriod] = useState<"current" | "current_and_next">();
   const paymentHeading = useId();
@@ -1838,8 +1836,8 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
             </section> : <h2>Абонементы и оплата</h2>}
             {!dashboard && !selectedPlan && <a className="btn btn-black" href={`${APP_BASE_PATH}/prices`}>Выбрать тариф</a>}
             {selectedPlan && <div className="sport-checkout-person">
-              <h3>За кого оформляем абонемент</h3>
-              {participant && <p>{participant.name}{participant.kind === "child" && participant.age != null ? ` · возраст ${participant.age}` : ""}</p>}
+              {!IS_SPARTA && <h3>За кого оформляем абонемент</h3>}
+              {!IS_SPARTA && participant && <p>{participant.name}{participant.kind === "child" && participant.age != null ? ` · возраст ${participant.age}` : ""}</p>}
               {participant?.kind === "child" && <p>Представитель: {account.profile?.name || "не указан"} · {account.profile?.phone || "телефон не указан"}</p>}
               {!participant && <p>{account.participants.length ? "Выберите, на кого оформить абонемент." : "Добавьте себя или ребёнка, чтобы продолжить оформление."}</p>}
               <div className="sport-profile-actions">
@@ -1939,7 +1937,7 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
       </div>
     </section>
   </main>
-    {paymentOpen && activeMembership?.payment && <Modal centered className={IS_SPARTA ? "sport-payment-modal sparta-payment" : "sport-payment-modal"} labelledBy={paymentHeading} returnFocus={paymentTrigger} onClose={() => { setPaymentOpen(false); setCopiedPayment(undefined); setMessage(""); }}>
+    {paymentOpen && activeMembership?.payment && <Modal centered className={IS_SPARTA ? "sport-payment-modal sparta-payment" : "sport-payment-modal"} labelledBy={paymentHeading} returnFocus={paymentTrigger} onClose={() => { setPaymentOpen(false); setMessage(""); }}>
       {IS_SPARTA && (activeMembership.payment.status === "paid" || activeMembership.payment.reviewRequestedAt) ? <div className="sport-payment-confirmation">
         <h2 id={paymentHeading}>{invoiceStatus(activeMembership.payment)}</h2>
         <p>{activeMembership.payment.name} · {activeMembership.plan}</p>
@@ -1963,11 +1961,10 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
       {(settings?.methods?.includes("cash") || settings?.methods?.includes("card") || (!settings?.methods && settings?.method === "club") || !settings) && <p>В клубе: {[settings?.methods?.includes("cash") && "наличные", settings?.methods?.includes("card") && "карта"].filter(Boolean).join(" или ") || "оплата в клубе"}.</p>}
       {allowsQr && settings?.qr_url && (IS_SPARTA ? <div className="sport-payment-qr-block"><b>Оплата по QR-коду</b><img className="sport-payment-qr" src={settings.qr_url} width={220} height={220} alt="QR клуба для оплаты" /><p>Откройте приложение банка и наведите камеру на QR-код</p></div> : <img className="sport-payment-qr" src={settings.qr_url} width={220} height={220} alt="QR клуба для оплаты" />)}
       <div className="sport-payment-links">
-        <button className="btn btn-black" type="button" onClick={() => void perform(async () => {
+        {!IS_SPARTA && <button className="btn btn-black" type="button" onClick={() => void perform(async () => {
           await navigator.clipboard.writeText(activeMembership.payment!.amount.toFixed(2).replace(".", ","));
-          if (IS_SPARTA) setCopiedPayment(activeMembership.payment!.id);
-          else setMessage("Сумма скопирована.");
-        })}>{copiedPayment === activeMembership.payment.id ? "Сумма скопирована" : "Скопировать сумму"}</button>
+          setMessage("Сумма скопирована.");
+        })}>Скопировать сумму</button>}
         {allowsLink && settings?.payment_url && <a href={settings.payment_url} target="_blank" rel="noreferrer">Оплатить с телефона</a>}
       </div>
       </>}
