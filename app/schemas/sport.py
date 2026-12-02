@@ -19,6 +19,7 @@ class SportOrganizationResponse(BaseModel):
     email: Optional[str] = None
     cover_url: Optional[str] = None
     allow_time_requests: bool = True
+    track_attendance: bool = True
     vk_url: Optional[str] = None
     telegram_url: Optional[str] = None
 
@@ -48,6 +49,7 @@ class SportTrainingUpdate(BaseModel):
     time: time
     end: time
     coach: str = Field(min_length=1, max_length=160)
+    coachId: int | None = Field(default=None, ge=1)
     gym: str = Field(min_length=1, max_length=200)
     discipline: str = Field(min_length=1, max_length=120)
     active: bool
@@ -139,6 +141,7 @@ def _image_url(value: str | None) -> str | None:
 
 class SportProfileUpdate(BaseModel):
     allow_time_requests: Optional[bool] = None
+    track_attendance: Optional[bool] = None
     name: Optional[str] = Field(default=None, min_length=2, max_length=160)
     description: Optional[str] = Field(default=None, max_length=4000)
     address: Optional[str] = Field(default=None, max_length=300)
@@ -186,18 +189,48 @@ class SportParticipantInput(BaseModel):
     age: int | None = Field(default=None, ge=5, le=17)
 
 
-class SportPaymentSettings(BaseModel):
-    method: Literal["club", "qr", "link"] = "club"
-    methods: list[Literal["cash", "qr", "card", "link"]] | None = None
-    qr_url: Optional[str] = Field(default=None, max_length=500)
-    payment_url: Optional[HttpUrl] = None
-    due_day: Optional[int] = Field(default=None, ge=1, le=28)
-    timezone: str = Field(default_factory=lambda: settings.DEFAULT_TIMEZONE, max_length=64)
+class SportManualClientInput(SportParticipantInput):
+    phone: str = Field(max_length=32)
+    representative: str = Field(default="", max_length=100)
 
+
+class SportProrationSettings(BaseModel):
     proration_method: Literal["daily", "weekly"] | None = None
     include_next_month: bool = False
     proration_start_day: int = Field(default=11, ge=2, le=31)
     proration_bands: list[SportProrationBand] = Field(default_factory=list, max_length=30)
+
+    @model_validator(mode="after")
+    def validate_proration(self):
+        if self.include_next_month and self.proration_method is None:
+            raise ValueError("Для объединённой оплаты выберите способ перерасчёта")
+        if self.proration_method == "weekly":
+            expected = self.proration_start_day
+            for band in sorted(self.proration_bands, key=lambda item: item.start):
+                if band.start != expected or band.end < band.start or band.numerator > band.denominator:
+                    raise ValueError("Диапазоны должны идти подряд, а доли должны быть от 0 до 1")
+                expected = band.end + 1
+            if expected != 32:
+                raise ValueError("Диапазоны должны покрывать все дни перерасчёта до 31-го включительно")
+        return self
+
+
+class SportProrationPreview(SportProrationSettings):
+    month: date
+    price: int = Field(ge=0, le=100_000_000)
+    due_day: int | None = Field(default=None, ge=1, le=28)
+    billing_period: Literal["current", "current_and_next"] | None = None
+
+
+class SportPaymentSettings(SportProrationSettings):
+    method: Literal["club", "qr", "link"] = "club"
+    methods: list[Literal["cash", "qr", "card", "link", "transfer"]] | None = None
+    qr_url: Optional[str] = Field(default=None, max_length=500)
+    payment_url: Optional[HttpUrl] = None
+    transfer_recipient: str | None = Field(default=None, max_length=180)
+    transfer_details: str | None = Field(default=None, max_length=1600)
+    due_day: Optional[int] = Field(default=None, ge=1, le=28)
+    timezone: str = Field(default_factory=lambda: settings.DEFAULT_TIMEZONE, max_length=64)
 
     _validate_qr = field_validator("qr_url")(_image_url)
 
@@ -210,16 +243,8 @@ class SportPaymentSettings(BaseModel):
                 raise ValueError("Загрузите QR клуба")
             if "link" in self.methods and not self.payment_url:
                 raise ValueError("Добавьте ссылку на оплату")
-        if self.include_next_month and self.proration_method is None:
-            raise ValueError("Для объединённой оплаты выберите способ перерасчёта")
-        if self.proration_method == "weekly":
-            expected = self.proration_start_day
-            for band in sorted(self.proration_bands, key=lambda item: item.start):
-                if band.start != expected or band.end < band.start or band.numerator > band.denominator:
-                    raise ValueError("Диапазоны должны идти подряд, а доли должны быть от 0 до 1")
-                expected = band.end + 1
-            if expected != 32:
-                raise ValueError("Диапазоны должны покрывать все дни перерасчёта до 31-го включительно")
+            if "transfer" in self.methods and not ((self.transfer_recipient or "").strip() and (self.transfer_details or "").strip()):
+                raise ValueError("Укажите получателя и реквизиты для перевода")
         if self.methods is None and self.method == "qr" and not self.qr_url:
             raise ValueError("Добавьте QR клуба")
         if self.methods is None and self.method == "link" and not self.payment_url:
@@ -240,6 +265,24 @@ class SportVenueCreate(BaseModel):
 
     _validate_image = field_validator("photo_url")(_image_url)
     _validate_title = field_validator("name", "address")(_site_title)
+
+
+class SportVenuePhotosUpdate(BaseModel):
+    photos: list[str] = Field(max_length=10)
+    expected: list[str] = Field(max_length=10)
+
+    @field_validator("photos")
+    @classmethod
+    def validate_photos(cls, values: list[str]) -> list[str]:
+        urls = []
+        for value in values:
+            url = _image_url(value)
+            if not url or len(url) > 500:
+                raise ValueError("Укажите действительный адрес фотографии")
+            urls.append(url)
+        if len(set(urls)) != len(urls):
+            raise ValueError("Фотографии не должны повторяться")
+        return urls
 
 
 class SportDisciplineCreate(BaseModel):

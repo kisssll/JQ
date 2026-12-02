@@ -696,6 +696,7 @@
 .admin-data-table td small { display: block; color: var(--sport-muted); margin-top: 0.2rem; font-size: 0.8125rem; }
 .admin-data-table a, .admin-staff-card a { color: var(--sport-accent-text); text-decoration: underline; text-underline-offset: 0.15em; }
 .admin-data-table a { white-space: nowrap; }
+.admin-data-table.admin-directory-table { min-width: 46rem; }
 .admin-text-button { text-align: left; color: var(--sport-accent-text); font-weight: 650; font-size: 0.875rem; }
 .admin-text-button:hover { text-decoration: underline; text-underline-offset: 0.15em; }
 .admin-data-message { color: var(--sport-muted); margin: 0; padding: 1rem; font-size: 0.875rem; }
@@ -749,6 +750,13 @@
 .admin-editor-dialog::backdrop { background: rgba(0, 0, 0, 0.56); }
 .admin-editor-dialog .admin-editor { margin: 0; border: 0; padding: clamp(1rem, 4vw, 2rem); }
 .admin-editor-dialog .admin-hint { margin-bottom: 1rem; }
+.admin-dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: .75rem; margin-bottom: 1rem; }
+.admin-schedule-detail-list { display: grid; gap: .75rem; padding-left: 1.25rem; }
+.admin-schedule-detail-list li > span { display: block; }
+.admin-club-description { white-space: pre-wrap; overflow-wrap: anywhere; }
+.admin-venue-photos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 1rem; padding: 0; list-style: none; }
+.admin-venue-photos img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 6px; }
+.admin-venue-photos .admin-form-actions { margin-top: .5rem; }
 .adm .admin-editor .adm-sub { margin: 0 0 0.85rem; }
 .admin-editor fieldset { min-width: 0; border: 0; padding: 0; margin: 0; }
 .admin-editor-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 0.85rem; }
@@ -916,6 +924,8 @@
 .admin-schedule-days { display: none; }
 
 .adm .admin-records .tr { min-width: 0; overflow-wrap: anywhere; }
+.adm .admin-bookings { max-height: min(65vh, 52rem); overflow: auto; }
+.adm .admin-bookings .th { position: sticky; top: 0; z-index: 1; background: var(--sport-surface-alt); }
 .adm .admin-records .st { max-width: 100%; }
 .adm .admin-records .acts label {
   display: grid;
@@ -963,10 +973,6 @@
   .admin-mini-grid button { min-height: 2rem; }
   .admin-data-table { min-width: 0; }
   .admin-data-table th, .admin-data-table td { padding: 0.55rem 0.4rem; overflow-wrap: anywhere; }
-  .admin-directory-table { table-layout: fixed; }
-  .admin-directory-table col:nth-child(1) { width: 27%; }
-  .admin-directory-table col:nth-child(2) { width: 31%; }
-  .admin-directory-table col:nth-child(3) { width: 17%; }
   .admin-directory-table a { white-space: normal; }
   .admin-visit-table :is(th, td):last-child { display: none; }
   .admin-schedule-days { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-bottom: 0.65rem; }
@@ -981,6 +987,7 @@
 .adm .payment-month-nav button { min-height: 42px; }
 .adm .filters input[type="search"] { min-height: 42px; min-width: min(100%, 220px); padding: .5rem .75rem; border: 1px solid #c5d1e4; border-radius: 8px; }
 .adm .payment-settings-block { padding: clamp(1rem, 2vw, 1.5rem); margin-bottom: 1rem; border: 1px solid #d6deed; border-radius: 12px; background: #fff; }
+.adm .proration-band { margin-block: .75rem; padding: .75rem; border: 1px solid var(--sport-border); border-radius: 8px; }
 .adm .payment-method-checks { display: flex; flex-wrap: wrap; gap: .6rem; margin-bottom: 1rem; }
 .adm .payment-method-checks label { display: flex; align-items: center; gap: .5rem; padding: .7rem .9rem; border: 1px solid #c5d1e4; border-radius: 8px; cursor: pointer; }
 .adm .payment-settings-save { position: sticky; bottom: .5rem; display: flex; justify-content: flex-end; padding: .75rem; background: rgba(255,255,255,.95); border-radius: 12px; box-shadow: 0 4px 20px #0002; }
@@ -1004,6 +1011,8 @@
   .adm .sport-admin-state { min-height: calc(100vh - 8rem); }
 }
 
+.overview-card-option { display: flex; align-items: center; gap: .5rem; min-height: 36px; }
+.club-overview-panel summary { cursor: pointer; }
 .adm-account { flex: none; margin-top: auto; padding-top: .75rem; border-top: 1px solid #ffffff38; }
 .adm-account-person { display: flex; align-items: center; gap: .6rem; padding: 0 .25rem; }
 .adm-account-person > span:last-child { display: grid; min-width: 0; gap: .15rem; overflow-wrap: anywhere; }

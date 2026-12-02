@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { sportRequest, SportRequestError } from "./admin-api";
 
 const ROLE_LABELS = { owner: "Совладелец", manager: "Управляющий", admin: "Администратор", trainer: "Тренер" };
@@ -34,10 +34,11 @@ export type StaffMember = {
   isCreator?: boolean;
 };
 
-export default function AdminStaff({ slug, team, permissions, canAssignPermissions, onSaved, onRemoved, onCoachOrder }: {
+export default function AdminStaff({ slug, team, permissions, canAssignPermissions, onSaved, onRemoved, onCoachOrder, children }: {
   slug: string; team: StaffMember[]; onSaved: (member: StaffMember) => void; onRemoved: (member: StaffMember) => void;
   permissions: SportPermissions; canAssignPermissions: boolean;
   onCoachOrder: (ids: number[]) => void;
+  children?: ReactNode;
 }) {
   const [editor, setEditor] = useState<StaffMember | "new" | null>(null);
   const [accessEditor, setAccessEditor] = useState<StaffMember | null>(null);
@@ -118,6 +119,7 @@ export default function AdminStaff({ slug, team, permissions, canAssignPermissio
         </div>
       </article>)}
     </div>
+    {children}
   </section>;
 }
 

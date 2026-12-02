@@ -43,7 +43,8 @@ def membership_checkout_parts(price: int, today: date, settings: dict, *, includ
     start = settings.get("proration_start_day") or 11
     method = settings.get("proration_method")
     prorated = method in ("daily", "weekly") and today.day >= start
-    part = {**current.payload(), "kind": method if prorated else "full", "cutoff": start - 1}
+    base_price = format(Decimal(price), ".2f")
+    part = {**current.payload(), "kind": method if prorated else "full", "cutoff": start - 1, "basePrice": base_price}
     if prorated and method == "daily":
         part.update(days=(current.ends_on - today).days + 1, monthDays=current.ends_on.day)
     elif prorated and method == "weekly":
@@ -58,5 +59,5 @@ def membership_checkout_parts(price: int, today: date, settings: dict, *, includ
     if add_next_month:
         next_month = current.ends_on + timedelta(days=1)
         full = membership_quote(price, next_month, today, settings)
-        parts[next_month.strftime("%Y-%m")] = {**full.payload(), "kind": "full"}
+        parts[next_month.strftime("%Y-%m")] = {**full.payload(), "kind": "full", "basePrice": base_price}
     return parts
