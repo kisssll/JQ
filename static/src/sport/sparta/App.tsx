@@ -1684,7 +1684,13 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
     {selectedPlan && <option value="">Выберите спортсмена</option>}
     {account.participants.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
   </select></label>;
-  const sections = <nav className="filters" aria-label="Разделы кабинета">
+  const sections = dashboard ? <nav className="filters" aria-label="Разделы кабинета">
+    <a className="btn btn-black" href="/profile?direction=sport&club=sparta">Мой профиль</a>
+    <button className="btn btn-black" type="button" onClick={() => setSection("athletes")}>Спортсмены</button>
+    <a className="btn btn-black" href="/sport/bookings">Все спортивные записи</a>
+    {CAN_OPEN_PANEL && <a className="btn btn-black" href={`${APP_BASE_PATH}/admin`}>Панель клуба</a>}
+    <a className="btn btn-black" href="/sport/logout">Выйти</a>
+  </nav> : <nav className="filters" aria-label="Разделы кабинета">
     {([["profile", dashboard ? "Обзор" : "Профиль"], ["training", "Мои тренировки"], ["payment", dashboard ? "Абонемент" : "Абонементы и оплата"]] as const)
       .map(([key, label], index) => <button key={key} type="button" aria-pressed={section === key} className="btn btn-black" onClick={() => setSection(key)}>
         {dashboard && <span className="sport-cabinet-nav-number" aria-hidden="true">0{index + 1}</span>}{label}
@@ -1717,7 +1723,7 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
         {account && <>
           {!checkoutOnly && !dashboard && sections}
           {(section === "profile" || section === "athletes") && <div className="account-records sport-profile">
-            {dashboard && section === "profile" && <>
+            {dashboard && <>
               <div className="sport-cabinet-overview-top">
                 <section className="sport-overview-membership">
                   <header><span>Абонемент</span>{activePass && <span className="sport-cabinet-active">Активен</span>}</header>
@@ -1836,6 +1842,7 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
             </section> : <h2>Абонементы и оплата</h2>}
             {!dashboard && !selectedPlan && <a className="btn btn-black" href={`${APP_BASE_PATH}/prices`}>Выбрать тариф</a>}
             {selectedPlan && <div className="sport-checkout-person">
+              {IS_SPARTA && <><h3>Как оплатить абонемент</h3><p>Выберите, кто будет заниматься: вы или ребёнок. Если для тарифа нужен тренер, укажите тренера и зал. Проверьте сумму и переведите её по реквизитам. Затем нажмите «Я оплатил». Когда клуб подтвердит перевод, абонемент появится в кабинете спортсмена.</p></>}
               {!IS_SPARTA && <h3>За кого оформляем абонемент</h3>}
               {!IS_SPARTA && participant && <p>{participant.name}{participant.kind === "child" && participant.age != null ? ` · возраст ${participant.age}` : ""}</p>}
               {participant?.kind === "child" && <p>Представитель: {account.profile?.name || "не указан"} · {account.profile?.phone || "телефон не указан"}</p>}
@@ -2425,7 +2432,7 @@ function Admin({
   const canManageTeam = canAssignPermissions || permissions.manage_coaches || permissions.manage_admins || permissions.manage_managers || permissions.manage_owners;
   const canManageSchedule = permissions.manage_schedule === true;
   const canSeePayroll = permissions.manage_payroll === true || trainer;
-  const [tab, setTab] = useState<"overview" | "bookings" | "schedule" | "individual" | "payments" | "team" | "clients" | "settings" | "panel" | "reports" | "documents" | "reviews" | "payroll">(trainer || new URLSearchParams(location.search).has("booking") ? "schedule" : "overview");
+  const [tab, setTab] = useState<"overview" | "bookings" | "schedule" | "individual" | "payments" | "team" | "clients" | "settings" | "panel" | "reports" | "documents" | "reviews">(trainer || new URLSearchParams(location.search).has("booking") ? "schedule" : "overview");
   const [settingsSection, setSettingsSection] = useState<"site" | "payment">(permissions.edit_site ? "site" : "payment");
   const [panelSaving, setPanelSaving] = useState(false);
   const [panelMessage, setPanelMessage] = useState("");
@@ -2433,7 +2440,7 @@ function Admin({
   const tabLabels: Record<typeof tab, string> = {
     overview: "Сводка", bookings: "Записи", schedule: trainer ? "Моё расписание" : "Расписание",
     individual: "Индивидуальные", payments: "Оплаты", team: "Сотрудники", clients: "Клиенты", settings: "Настройки клуба", panel: "Настройки панели",
-    reports: "Отчёты", documents: "Документы", reviews: "Отзывы", payroll: trainer ? "Моё вознаграждение" : "Вознаграждения",
+    reports: "Отчёты", documents: "Документы", reviews: "Отзывы",
   };
   const [gym, setGym] = useState("all");
   const [bookingKind, setBookingKind] = useState<"all" | "trial" | "group" | "individual">(trainer ? "all" : "trial");
@@ -2799,12 +2806,11 @@ function Admin({
           {canManageBookings && <button className={tab === "clients" ? "on" : ""} onClick={() => { setPaymentClient(undefined); openTab("clients"); }}>Клиенты</button>}
           {(canManageSchedule || trainer) && <button className={tab === "schedule" ? "on" : ""} onClick={() => openTab("schedule")}>{trainer ? "Моё расписание" : "Расписание"}</button>}
           {(canManageSchedule || trainer) && <button className={tab === "individual" ? "on" : ""} onClick={() => openTab("individual")}>Индивидуальные тренировки</button>}
-          {(canManageTeam || canManageSchedule) && <button className={tab === "team" ? "on" : ""} onClick={() => openTab("team")}>Сотрудники</button>}
+          {(canManageTeam || canManageSchedule || canSeePayroll) && <button className={tab === "team" ? "on" : ""} onClick={() => openTab("team")}>Сотрудники</button>}
           {(permissions.edit_site || canAssignPermissions) && <button className={tab === "settings" ? "on" : ""} onClick={() => openTab("settings")}>Настройки клуба</button>}
           {permissions.edit_site && <button className={tab === "panel" ? "on" : ""} onClick={() => openTab("panel")}>Настройки панели</button>}
           {(canManageBookings || canManagePayments) && <button className={tab === "reports" ? "on" : ""} onClick={() => openTab("reports")}>Отчёты</button>}
           {permissions.manage_reviews && <button className={tab === "reviews" ? "on" : ""} onClick={() => openTab("reviews")}>Отзывы</button>}
-          {canSeePayroll && <button className={tab === "payroll" ? "on" : ""} onClick={() => openTab("payroll")}>{trainer ? "Моё вознаграждение" : "Вознаграждения"}</button>}
         </nav>
         <div className="adm-account">
           <div className="adm-account-person">
@@ -2867,6 +2873,7 @@ function Admin({
             setBookingRevision((value) => value + 1);
           }} />}
         </AdminStaff>}
+        {tab === "team" && canSeePayroll && <CoachPayroll slug={slug} coaches={coaches} canEdit={permissions.manage_payroll === true} />}
         {tab === "settings" && (permissions.edit_site || canAssignPermissions) && <>
           <nav className="admin-settings-nav" aria-label="Разделы настроек клуба">
             {permissions.edit_site && <button type="button" className="admin-secondary" aria-pressed={settingsSection === "site"} onClick={() => setSettingsSection("site")}>Сайт клуба</button>}
@@ -2905,7 +2912,6 @@ function Admin({
         {tab === "reports" && (canManageBookings || canManagePayments) && <AdminReports slug={slug} gyms={gyms} coaches={coaches} disciplines={disciplines} current={current} initialKind={reportKind} finances={canManagePayments} attendance={canManageBookings} />}
         {tab === "documents" && canAssignPermissions && <AdminDocuments slug={slug} onSaved={onAgreementsSaved} />}
         {tab === "reviews" && permissions.manage_reviews && <ClubReviews slug={slug} />}
-        {tab === "payroll" && canSeePayroll && <CoachPayroll slug={slug} coaches={coaches} canEdit={permissions.manage_payroll === true} />}
 
         {tab === "clients" && canManageBookings && <AdminClients key={paymentClient?.id ?? "directory"} slug={slug} current={current} gyms={gyms} initialClient={paymentClient}
           onPayment={canIssueMemberships && canManagePayments ? openClientInvoice : undefined}
