@@ -183,6 +183,25 @@ async def test_profile_name_form_saves_and_reads_back(client, db_session):
     assert "Новое Имя" in page.text
 
 
+async def test_sparta_profile_keeps_return_link_after_saving(client):
+    phone = "+79995550102"
+    await register_user(client, phone)
+    await _login(client, phone)
+    return_link = 'href="/sport/bookings?club=sparta"'
+
+    profile = await client.get("/profile?direction=sport&club=sparta")
+    assert profile.status_code == 200
+    assert return_link in profile.text
+    saved = await client.post("/api/v1/users/me/update-form", data={"full_name": "Новое имя"})
+    assert saved.status_code == 302
+    updated = await client.get(saved.headers["location"])
+    assert "Профиль обновлён" in updated.text
+    assert return_link in updated.text
+
+    regular_profile = await client.get("/profile")
+    assert return_link not in regular_profile.text
+
+
 async def test_profile_city_form_saves_and_reads_back(client, db_session):
     phone = "+79995550103"
     await register_user(client, phone)

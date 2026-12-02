@@ -1120,6 +1120,32 @@ body:has(.sparta-header) .modal-box:has(.sport-booking-form) > .m-title {
 .sparta-cabinet-header { padding: 16px var(--px); background: #000; color: #fff; }
 .sparta-cabinet-header nav { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; }
 .sparta-cabinet-header a { color: inherit; }
+.sparta-account-menu { position: relative; z-index: 3; }
+.sparta-account-menu summary {
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  cursor: pointer;
+}
+.sparta-account-menu summary::-webkit-details-marker { display: none; }
+.sparta-account-menu > div {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  display: grid;
+  width: min(230px, calc(100vw - 32px));
+  padding: 6px;
+  background: #111;
+  color: #fff;
+  border: 1px solid #444;
+  border-radius: 6px;
+}
+.sparta-account-menu a { display: flex; align-items: center; min-height: 44px; padding-inline: 10px; }
+.sparta-account-menu a:hover { background: #333; }
+.sparta-cabinet-header .sparta-account-menu > div { left: 0; right: auto; }
 @media (max-width: 859px) {
   .sparta-header .sport-club-account-link { display: inline-flex; }
   .sparta-header .hdr-nav.open .sport-club-account-menu { display: block; }

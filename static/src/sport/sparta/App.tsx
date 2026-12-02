@@ -573,6 +573,17 @@ export default function App() {
   const cabinetTarget = clubCabinet(page);
   const accountHref = HAS_RUMI_SESSION ? cabinetTarget : `/sport/login?redirect=${encodeURIComponent(cabinetTarget)}`;
   const accountLabel = HAS_RUMI_SESSION ? "Личный кабинет" : "Войти";
+  const spartaAccountMenu = HAS_RUMI_SESSION && IS_SPARTA ? <details className="sparta-account-menu">
+    <summary aria-label="Меню аккаунта"><span aria-hidden="true">{(account?.profile?.name || "Р").trim().charAt(0).toUpperCase() || "Р"}</span></summary>
+    <div>
+      <a href="/profile?direction=sport&club=sparta">Мой профиль</a>
+      <a href="/sport/bookings?club=sparta&section=athletes">Спортсмены</a>
+      <a href="/sport/favorites">Избранное</a>
+      <a href="/sport/bookings">Все спортивные записи</a>
+      {CAN_OPEN_PANEL && <a href={`${APP_BASE_PATH}/admin`}>Панель клуба</a>}
+      <a href="/sport/logout">Выйти</a>
+    </div>
+  </details> : null;
 
   return (
     <>
@@ -582,8 +593,8 @@ export default function App() {
             {clubLogo && <img src={clubLogo} alt="" />}
             <span>Руми Спорт <i aria-hidden="true">|</i> <strong>{publicOrganization.name}</strong></span>
           </a>
-          <a href="/sport/bookings">Все спортивные записи</a>
-          {CAN_OPEN_PANEL && <a href={`${APP_BASE_PATH}/admin`}>Перейти на панель клуба</a>}
+          {spartaAccountMenu || <><a href="/sport/bookings">Все спортивные записи</a>
+            {CAN_OPEN_PANEL && <a href={`${APP_BASE_PATH}/admin`}>Перейти на панель клуба</a>}</>}
           <a href={CABINET_RETURN} className="btn btn-red">Вернуться на сайт клуба</a>
         </nav>
       </header> : <header className={`hdr${solid || menu || page !== "/" ? " solid" : ""}${IS_SPARTA ? " sparta-header" : ""}`}>
@@ -607,6 +618,7 @@ export default function App() {
         </nav>
         <div className="hdr-right">
           <a className="btn btn-red hdr-cta sport-club-account-link" href={accountHref}>{accountLabel}</a>
+          {page === "/account" && spartaAccountMenu}
           <button className="hdr-burger" onClick={() => setMenu(!menu)} aria-label={menu ? "Закрыть меню" : "Открыть меню"} aria-expanded={menu} aria-controls="site-navigation">
             {menu ? <Close /> : <span />}
           </button>
@@ -1518,7 +1530,7 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
   const requestedTariff = search.get("tariff");
   const requestedBooking = search.get("booking");
   const requestedRefresh = checkoutOnly ? search.get("refresh") : null;
-  const [section, setSection] = useState(checkoutOnly || requestedTariff ? "payment" : requestedBooking || (CABINET_RETURN && !IS_SPARTA) ? "training" : "profile");
+  const [section, setSection] = useState(checkoutOnly || requestedTariff ? "payment" : requestedBooking || (CABINET_RETURN && !IS_SPARTA) ? "training" : IS_SPARTA && search.get("section") === "athletes" ? "athletes" : "profile");
   const [editProfile, setEditProfile] = useState<"self" | "child" | "edit">();
   const [checkoutPerson, setCheckoutPerson] = useState<"self" | "child">();
   const [message, setMessage] = useState("");
@@ -1637,7 +1649,7 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
       childAge: participant.age ? String(participant.age) : undefined,
       name: account?.profile?.name || previous?.name, phone: account?.profile?.phone || previous?.phone } : {});
   };
-  const picker = !!account?.participants.length && <label className="sport-participant-picker">{IS_SPARTA ? <><span className="sport-participant-avatar" aria-hidden="true">{(participant?.name || "У").split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</span><span className="sport-participant-caption">Участник <strong>{participant?.name}</strong></span></> : "Участник"}<select ref={participantPicker} aria-label="Участник" disabled={busy || !!refreshId} value={participant?.id} onChange={(event) => { setPreview(undefined); setSelected(Number(event.target.value)); setActivePayment(undefined); setPaymentOpen(false); }}>
+  const picker = !!account?.participants.length && <label className="sport-participant-picker">{IS_SPARTA ? <><span className="sport-participant-avatar" aria-hidden="true">{(participant?.name || "У").split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</span><span className="sport-participant-caption">Участник <strong>{participant?.name}</strong></span></> : "Участник"}<select ref={participantPicker} aria-label="Участник" disabled={busy || !!refreshId} value={participant?.id} onChange={(event) => { setPreview(undefined); setSelected(Number(event.target.value)); setActivePayment(undefined); setPaymentOpen(false); setEditProfile(undefined); setBillingPeriod(undefined); }}>
     {account.participants.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
   </select></label>;
   const sections = <nav className="filters" aria-label="Разделы кабинета">
@@ -1656,7 +1668,7 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
       <div className="account-card">
         <div className="sport-cabinet-title">
           <span>{dashboard ? "Личный кабинет" : `Руми Спорт${CABINET_RETURN || checkoutOnly ? ` · ${GYM_NAME}` : ""}`}</span>
-          <h1>{requestedTariff ? "Оформление абонемента" : dashboard && firstName ? <>Добрый день, <em>{firstName}</em></> : "Личный кабинет"}</h1>
+          <h1>{requestedTariff ? "Оформление абонемента" : section === "athletes" ? "Спортсмены" : dashboard && firstName ? <>Добрый день, <em>{firstName}</em></> : "Личный кабинет"}</h1>
           {dashboard && <time dateTime={today()}>{clubDate.toLocaleDateString("ru-RU", { weekday: "long", day: "numeric", month: "long" })}</time>}
           {checkoutOnly && selectedPlan && <p className="sport-public-selected">{selectedPlan.name}</p>}
         </div>
@@ -1672,8 +1684,8 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
         {message && <p role="status">{message}</p>}
         {account && <>
           {!checkoutOnly && !dashboard && sections}
-          {section === "profile" && <div className="account-records sport-profile">
-            {dashboard && <>
+          {(section === "profile" || section === "athletes") && <div className="account-records sport-profile">
+            {dashboard && section === "profile" && <>
               <div className="sport-cabinet-overview-top">
                 <section className="sport-overview-membership">
                   <header><span>Абонемент</span>{activePass && <span className="sport-cabinet-active">Активен</span>}</header>
@@ -1704,11 +1716,9 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
                     <p className="sport-cabinet-meta">{"status" in nearest ? bookingStatus(nearest) : "Занятие из расписания группы"}</p>
                     <button className="sport-cabinet-link" type="button" onClick={() => setSection("training")}>Подробнее <Arrow /></button>
                   </> : <>
-                    <h2>{pending.length ? "Заявка без времени" : "Пока нет записей"}</h2>
-                    {!!pending.length && <p className="sport-cabinet-meta">Клуб предложит время</p>}
-                    <button className="sport-cabinet-link" type="button" onClick={pending.length ? () => setSection("training") : bookForParticipant}>
-                      {pending.length ? "Посмотреть заявки" : "Выбрать тренировку"} <Arrow />
-                    </button>
+                    <h2>{pending.length ? "Нужно согласовать время" : "Пока нет записей"}</h2>
+                    {pending.length ? <a className="sport-cabinet-link" href={`/sport/bookings?club=sparta&booking=${encodeURIComponent(pending[0].id)}`}>Открыть заявку <Arrow /></a>
+                      : <button className="sport-cabinet-link" type="button" onClick={bookForParticipant}>Выбрать тренировку <Arrow /></button>}
                   </>}
                 </section>
               </div>
@@ -1733,7 +1743,7 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
                 </section>
               </div>
             </>}
-            <h2>Профиль</h2>
+            <h2>Карточка спортсмена</h2>
             <div className="sport-profile-card">
               <div className="sport-profile-details">
                 <div><small>{participant?.kind === "child" ? "Ребёнок" : "Участник"}</small><strong>{participant?.name || account.profile?.name || "Имя не указано"}</strong>{participant?.kind === "child" && participant.age != null && <small>Возраст: {participant.age}</small>}</div>

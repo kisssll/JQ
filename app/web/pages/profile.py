@@ -608,7 +608,7 @@ def _departure_text(departure) -> str:
 
 def render_profile_page(user=None, master_profile=None, salon=None, stats=None,
                         error=None, success=None, badges=None, departure=None,
-                        sport: bool = False) -> str:
+                        sport: bool = False, sparta_return: bool = False) -> str:
     """Страница профиля.
 
     ``error``/``success`` — коды из адреса. Все формы профиля отвечают
@@ -815,6 +815,8 @@ def render_profile_page(user=None, master_profile=None, salon=None, stats=None,
     )
 
     page_title = "Мой профиль — Руми Спорт" if sport else "Мой профиль — руми"
+    return_link = (ui.button("Вернуться в кабинет «Спарты»", kind="secondary", href="/sport/bookings?club=sparta")
+                   if sparta_return else "")
     body_cls = "page-body sport-directory" if sport else "page-body"
     header_page = "sport_profile" if sport else "profile"
 
@@ -833,7 +835,7 @@ def render_profile_page(user=None, master_profile=None, salon=None, stats=None,
     <main class="main-content cabinet-main profile-main">
         {render_cabinet(user, "profile", "Мой профиль",
             "Кто вы, как с вами связаться и что мы о вас храним.",
-            notice_html + '<div class="profile-stack">' + stack + '</div>',
+            return_link + notice_html + '<div class="profile-stack">' + stack + '</div>',
             badge=badges or [],
             sport=sport)}
         {render_footer(user, sport=sport)}

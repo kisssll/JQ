@@ -788,16 +788,28 @@ async def profile_page(request: Request, db: AsyncSession = Depends(get_db)):
         from app.services.departure import plan_account_departure
         departure = await plan_account_departure(db, user)
     direction = request.query_params.get("direction")
+    sparta_entry = direction == "sport" and request.query_params.get("club") == "sparta"
+    sparta_return = sparta_entry or (
+        not direction and request.cookies.get("rumi_profile_club") == "sparta"
+        and ("success" in request.query_params or "error" in request.query_params)
+    )
     if not direction and request.cookies.get("rumi_direction") == "sport":
         direction = "sport"
-    return HTMLResponse(content=render_profile_page(
+    response = HTMLResponse(content=render_profile_page(
         user,
         success=request.query_params.get("success"),
         error=request.query_params.get("error"),
         badges=await load_badges(db, user),
         departure=departure,
-        sport=(direction == "sport"),
+        sport=direction == "sport" or sparta_return,
+        sparta_return=sparta_return,
     ))
+    if sparta_entry and user:
+        response.set_cookie("rumi_profile_club", "sparta", path="/profile", max_age=3600,
+                            httponly=True, secure=settings.COOKIE_SECURE, samesite="lax")
+    elif not sparta_return and request.cookies.get("rumi_profile_club"):
+        response.delete_cookie("rumi_profile_club", path="/profile")
+    return response
 
 
 @router.get("/bookings", response_class=HTMLResponse)
