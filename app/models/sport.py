@@ -104,6 +104,7 @@ SPORT_PERMISSION_KEYS = (
     "manage_coaches",     # найм тренеров, услуги, графики
     "manage_schedule",    # расписание групповых и персональных тренировок
     "manage_bookings",    # подтверждение, отмена, отметка посещения / неявки
+    "manage_promotions",
     "manage_reviews",     # ответы на отзывы
     "issue_memberships",  # создание абонементов и заявок на оплату
     "confirm_payments",   # подтверждение фактических поступлений
@@ -114,11 +115,13 @@ SPORT_PERMISSION_KEYS = (
 SPORT_OWNER_PERMISSIONS: dict[str, bool] = {k: True for k in SPORT_PERMISSION_KEYS}
 SPORT_MANAGER_PERMISSIONS: dict[str, bool] = {
     **SPORT_OWNER_PERMISSIONS,
+    "manage_promotions": False,
     "manage_owners": False,
     "edit_site": False,
 }
 SPORT_ADMIN_PERMISSIONS: dict[str, bool] = {
     **SPORT_OWNER_PERMISSIONS,
+    "manage_promotions": False,
     "manage_owners": False,
     "manage_managers": False,
     "edit_site": False,
@@ -347,6 +350,16 @@ class SportClientMembership(Base):
     plan_name: Mapped[str] = mapped_column(String(120))
     starts_on: Mapped[date] = mapped_column(Date)
     ends_on: Mapped[Optional[date]] = mapped_column(Date)
+
+
+class SportPromotion(Base):
+    __tablename__ = "sport_promotions"
+    __table_args__ = (UniqueConstraint("organization_id", "code", name="uq_sport_promotion_code"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("sport_organizations.id", ondelete="CASCADE"), index=True)
+    code: Mapped[Optional[str]] = mapped_column(String(64))
+    terms: Mapped[dict] = mapped_column(JSONB)
 
 
 class SportPayment(Base):

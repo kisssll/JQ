@@ -2261,3 +2261,39 @@ async def test_sparta_package_paid_volume_and_trial_directory(client, db_session
     assert await directory("trial") == []
     assert (await client.post(f"{base}/bookings/{trial_id}/status", data={"status": "came"})).status_code == 200
     assert await directory("trial") == await directory("active") == [person]
+
+
+async def test_last_sport_promo_reservation_is_atomic(client, db_session):
+    import asyncio
+
+    base, club_id = await _sport_owner_panel(client, db_session, slug="sparta")
+    async with db_session() as db:
+        db.add(SportMembershipPlan(organization_id=club_id, code="unlimited", name="Безлимит", price=6000, monthly=True))
+        await db.commit()
+    people = [(await client.post(f"{base}/account/participants", json={"kind": "child", "name": name, "age": 10})).json()["id"]
+              for name in ("Анна", "Иван")]
+    terms = {"name": "Акция", "starts": "2020-01-01", "ends": "2099-12-31", "unit": "percent", "value": "10", "state": "enabled"}
+    assert (await client.post(f"{base}/manage/promotions", json=terms)).status_code == 200
+    limited = {**terms, "code": " Last ", "value": "25", "total_limit": 1, "account_limit": 1}
+    offer = (await client.post(f"{base}/manage/promotions", json=limited)).json()["id"]
+    bodies = []
+    for person in people:
+        args = {"participant_id": person, "promo_code": " LAST "}
+        quoted = await client.get(f"{base}/membership-quote/unlimited", params=args)
+        assert quoted.status_code == 200, quoted.text
+        quote = quoted.json()
+        assert quote["amount"] == "4500.00"
+        assert quote["parts"][0]["promotion"]["id"] == offer
+        bodies.append({**args, "plan_code": "unlimited", "expected": quote, "request_key": str(uuid4())})
+    responses = await asyncio.gather(*(client.post(f"{base}/account/memberships", json=body) for body in bodies))
+    assert sorted(row.status_code for row in responses) == [200, 409], [r.text for r in responses]
+    winner = next(i for i, row in enumerate(responses) if row.status_code == 200)
+    payment = responses[winner].json()["payment"]
+    assert (await client.post(f"{base}/manage/promotions", params={"offer_id": offer},
+                              json={**limited, "state": "disabled"})).status_code == 200
+    for _ in range(2):
+        result = await client.post(f"{base}/payments/{payment['id']}/status", data={"status": "paid", "method": "QR"})
+        assert result.status_code == 200, result.text
+    replay = (await client.post(f"{base}/account/memberships", json=bodies[winner])).json()["payment"]
+    assert replay["parts"] == payment["parts"]
+    assert replay["amount"] == 4500 and replay["id"] == payment["id"]

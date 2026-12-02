@@ -9,6 +9,7 @@ const PERMISSION_LABELS = {
   manage_coaches: "Тренеры и услуги",
   manage_schedule: "Расписание",
   manage_bookings: "Записи и клиенты",
+  manage_promotions: "Акции и промокоды",
   manage_reviews: "Отзывы",
   view_finances: "Просмотр финансов",
   issue_memberships: "Оформление абонементов",
