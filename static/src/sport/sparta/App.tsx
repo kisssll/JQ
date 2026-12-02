@@ -2462,7 +2462,7 @@ function Admin({
   });
   const [hiddenCards, setHiddenCards] = useState<string[]>(() => {
     try {
-      const saved = overviewKey && JSON.parse(localStorage.getItem(overviewKey) ?? "[]");
+      const saved = overviewKey && JSON.parse(localStorage.getItem(overviewKey) ?? (slug === "sparta" ? '["attendance","unconverted"]' : "[]"));
       return Array.isArray(saved) ? saved.filter((value) => typeof value === "string") : [];
     } catch { return []; }
   });
@@ -2743,7 +2743,7 @@ function Admin({
       (a.role === "trainer" ? position(a.id) : ids.length) - (b.role === "trainer" ? position(b.id) : ids.length)));
   };
 
-  const openOverviewPayments = (filter: "all" | "outstanding" | "received", month = current.slice(0, 7)) => {
+  const openOverviewPayments = (filter: "all" | "outstanding" | "received" | "review", month = current.slice(0, 7)) => {
     setPayMonth(month);
     setPayMethod("all");
     setPaySearch("");
@@ -2772,11 +2772,11 @@ function Admin({
   const overviewCards = [
     ...(canManageBookings ? [
       { id: "trials", title: "Новые пробные", value: newTrialCount, open: () => openNewBookings(false, true) },
-      { id: "unscheduled", title: "Заявки без времени", value: bookingCounts.needsTime, open: () => openNewBookings(true) },
+      { id: "unscheduled", title: slug === "sparta" ? "Пробные без назначенного времени" : "Заявки без времени", value: bookingCounts.needsTime, open: () => openNewBookings(true, slug === "sparta") },
       ...(trackAttendance ? [{ id: "attendance", title: "Занятия с неотмеченной посещаемостью", value: attention.unmarked, open: () => { setReportKind("attendance"); openTab("reports"); } }] : []),
     ] : []),
     ...(canManagePayments ? [
-      { id: "outstanding", title: "Ждут оплаты за месяц", value: journal && journalMonth === current.slice(0, 7) ? rub(pendingSum) : "—", open: () => openOverviewPayments("outstanding") },
+      slug === "sparta" ? { id: "review", title: "На проверке", value: journal?.summary.reviewCount ?? "—", open: () => openOverviewPayments("review") } : { id: "outstanding", title: "Ждут оплаты за месяц", value: journal && journalMonth === current.slice(0, 7) ? rub(pendingSum) : "—", open: () => openOverviewPayments("outstanding") },
       { id: "received", title: "Поступило за месяц", value: journal && journalMonth === current.slice(0, 7) ? rub(paidSum) : "—", open: () => openOverviewPayments("received") },
       { id: "renewals", title: "Абонементы заканчиваются в ближайшие 7 дней", value: attention.renewals, open: () => { setReportKind("memberships"); openTab("reports"); } },
       ...(canManageBookings && trackAttendance ? [{ id: "unconverted", title: "Пробные без покупки за 30 дней", value: attention.unconverted, open: () => { setReportKind("trials"); openTab("reports"); } }] : []),

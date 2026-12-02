@@ -655,9 +655,12 @@ async def get_sport_management(
     )).scalars().all()
     scoped_bookings = bookings_query.subquery()
     pending = scoped_bookings.c.status.in_(["pending", "new"])
+    needs_time = pending & scoped_bookings.c.requested_date.is_(None)
+    if organization.slug == "sparta":
+        needs_time &= scoped_bookings.c.kind == "Пробное"
     counts = (await db.execute(select(
         func.count().filter(pending),
-        func.count().filter(pending, scoped_bookings.c.requested_date.is_(None)),
+        func.count().filter(needs_time),
         func.count().filter(pending, scoped_bookings.c.kind == "Пробное"),
     ).select_from(scoped_bookings))).one()
     club_today = datetime.now(sport_club_timezone(organization)).date()
@@ -1084,10 +1087,14 @@ def _sport_membership_is_active(on_date: date):
 def _sport_membership_expires_soon(on_date: date):
     membership = SportClientMembership
     renewed = aliased(SportClientMembership)
+    paid = aliased(SportPayment)
     return (
+        exists(select(paid.id).where(paid.membership_id == membership.id, paid.status == "paid"))
+        &
         (membership.starts_on <= on_date)
         & membership.ends_on.between(on_date, on_date + timedelta(days=7))
-        & ~exists(select(renewed.id).where(
+        & ~exists(select(renewed.id).join(paid, paid.membership_id == renewed.id).where(
+            paid.status == "paid",
             renewed.participant_id == membership.participant_id,
             renewed.starts_on > membership.ends_on,
         ))
