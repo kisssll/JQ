@@ -100,7 +100,7 @@ def _sport_table_export(kind, title, rows):
     return Response(
         f"""<!doctype html><html lang="ru"><meta charset="utf-8"><title>{title}</title>
         <style>@page {{size:A4 landscape;margin:12mm}} body{{font:13px Arial,sans-serif}} table{{width:100%;border-collapse:collapse;table-layout:fixed}}
-        td,th{{border:1px solid #aaa;padding:5px;text-align:left;overflow-wrap:anywhere;white-space:pre-wrap}}
+        td,th{{border:1px solid currentColor;padding:5px;text-align:left;overflow-wrap:anywhere;white-space:pre-wrap}}
         thead{{display:table-header-group}} tr{{break-inside:avoid}} @media print{{button{{display:none}}}}</style>
         <h1>{title}</h1><p>Строк: {len(data)}</p><button onclick="window.print()">Печать / Сохранить PDF</button>
         <table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></html>""",
