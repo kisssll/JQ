@@ -2995,19 +2995,19 @@ function Admin({
                     {b.coach && <small>{b.coach}</small>}
                   </span>
                   <span>
-                    <i className={`st st-${b.status}`}>{b.status === "new" ? "Заявка отправлена" : b.status === "confirmed" ? "Подтверждена" : STATUS[b.status]}</i>
+                    <i className={`st st-${b.status}`}>{b.status === "new" ? "Заявка отправлена" : b.status === "confirmed" ? "Подтверждена" : b.kind === "Пробное" && b.status === "came" ? "Посетил пробное" : STATUS[b.status]}</i>
                     {b.paymentStatus && <small>{b.paymentStatus === "paid" ? "Оплата подтверждена" : b.paymentStatus === "pending" ? "Оплата ожидается" : "Счёт не выставлен"}</small>}
                     {b.cancellationReason && <small>{b.cancellationReason}</small>}
                   </span>
                   <span className="acts">
                     {canManageBookings && b.kind !== "individual" && (b.status === "new" || b.status === "confirmed") && <button onClick={() => {
                       setAssigning(b); setAssignmentSlot(""); setAssignmentError("");
-                    }}>{b.date ? "Перенести" : "Назначить занятие"}</button>}
-                    {b.date && b.status === "new" && (
-                      <button onClick={() => setB(b.id, "confirmed")}>Подтвердил приход</button>
+                    }}>{b.date && b.time && b.time !== "По согласованию" ? "Перенести" : "Назначить время"}</button>}
+                    {b.date && b.time && b.time !== "По согласованию" && b.status === "new" && (
+                      <button onClick={() => setB(b.id, "confirmed")}>Подтвердить заявку</button>
                     )}
-                    {trackAttendance && b.status === "confirmed" && (
-                      <button onClick={() => setB(b.id, "came")}>Пришёл</button>
+                    {(trackAttendance || (slug === "sparta" && b.kind === "Пробное")) && b.status === "confirmed" && (
+                      <button onClick={() => setB(b.id, "came")}>{b.kind === "Пробное" ? "Посетил пробное" : "Пришёл"}</button>
                     )}
                     {b.status === "new" && <button className="ghost" onClick={() => navigator.clipboard.writeText(b.date && b.time
                       ? `Здравствуйте! Вы записаны на ${b.kind?.toLowerCase() ?? ""} занятие клуба «${organization.name}» ${fmtDate(b.date)} в ${b.time}, зал: ${b.gym}. Подтвердите, пожалуйста, что сможете прийти.`

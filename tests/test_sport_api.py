@@ -1085,7 +1085,7 @@ async def test_sport_payment_due_date_is_opt_in_and_uses_membership_month(client
 
 
 async def test_attendance_setting_is_club_scoped_and_preserves_history(client, db_session):
-    base, club_id = await _sport_owner_panel(client, db_session)
+    base, club_id = await _sport_owner_panel(client, db_session, slug="sparta")
     await _seed_organization(db_session, _booking_date(), slug="second-club")
     async with db_session() as db:
         owner_id = await db.scalar(select(SportOrganization.creator_id).where(SportOrganization.id == club_id))
@@ -1093,7 +1093,7 @@ async def test_attendance_setting_is_club_scoped_and_preserves_history(client, d
         db.add(SportGymMember(organization_id=second, user_id=owner_id, role="owner", is_creator=True))
         booking = SportBooking(organization_id=club_id, client_id=owner_id, contact_name="Спортсмен",
                                participant="self", kind="Пробное", requested_gym="Зал",
-                               requested_discipline="Дзю-дзютцу", requested_date=_booking_date(), status="came")
+                               requested_discipline="Дзю-дзютцу", requested_date=_booking_date(), status="confirmed")
         db.add(booking)
         await db.flush()
         booking_id = booking.id
@@ -1108,6 +1108,9 @@ async def test_attendance_setting_is_club_scoped_and_preserves_history(client, d
 
     mark = await client.post(f"{base}/bookings/{booking_id}/status", data={"status": "no_show"})
     assert mark.status_code == 409, mark.text
+    for _ in range(2):
+        visit = await client.post(f"{base}/bookings/{booking_id}/status", data={"status": "came"})
+        assert visit.status_code == 200, visit.text
     history = await client.get(f"{base}/manage/bookings", params={"status": "came"})
     assert history.status_code == 200, history.text
     assert [row["id"] for row in history.json()["bookings"]] == [str(booking_id)]

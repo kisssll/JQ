@@ -1520,7 +1520,9 @@ async def update_sport_booking_status(
         ) is not None)
         if not assigned:
             raise HTTPException(status_code=403, detail="Тренер может менять только заявки на свои занятия")
-    if status_value in {"came", "no_show"} and not organization.track_attendance:
+    trial_visit = (organization.slug == "sparta" and booking.kind == "Пробное"
+                   and status_value == "came" and booking.status in {"confirmed", "came"})
+    if status_value in {"came", "no_show"} and not organization.track_attendance and not trial_visit:
         raise HTTPException(409, "Учёт посещений отключён в настройках клуба")
     if status_value in {"came", "no_show"} and booking.status == "cancelled":
         raise HTTPException(409, "По отменённой записи нельзя отмечать посещаемость")
