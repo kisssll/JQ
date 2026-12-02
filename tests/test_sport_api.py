@@ -2198,3 +2198,66 @@ async def test_sport_group_booking_uses_club_clock_near_midnight_and_start(clien
     started = await client.post("/api/v1/sport/organizations/western-club/bookings", json=_booking_payload(day))
     assert started.status_code == 400, started.text
     assert 'data-club-timezone="America/Los_Angeles"' in (await client.get("/sport/western-club/schedule")).text
+
+async def test_sparta_package_paid_volume_and_trial_directory(client, db_session):
+    base, club_id = await _sport_owner_panel(client, db_session, slug="sparta")
+    async with db_session() as db:
+        coach = SportCoach(organization_id=club_id, name="Тренер")
+        db.add_all([coach, SportMembershipPlan(organization_id=club_id, code="base", name="Пакет",
+                                              price=5000, monthly=True)])
+        await db.flush()
+        training = await db.scalar(select(SportTraining).where(SportTraining.organization_id == club_id))
+        training.coach_id = coach.id
+        training.venue_id = await db.scalar(select(SportVenue.id).where(SportVenue.organization_id == club_id))
+        await db.commit()
+    person = (await client.post(f"{base}/account/participants", json={"kind": "child", "name": "Анна", "age": 10})).json()["id"]
+    choice, = (await client.get(f"{base}/membership-assignments")).json()
+    params = {"participant_id": person, "coach_id": choice["coachId"], "venue_id": choice["venueId"]}
+    quote_url = f"{base}/membership-quote/base"
+    assert (await client.get(quote_url, params={**params, "lessons": 3, "venue_id": 999999})).status_code == 422
+    async def directory(cohort, **filters):
+        response = await client.get(f"{base}/manage/clients", params={"cohort": cohort, **filters})
+        assert response.status_code == 200, response.text
+        return [r["participant_id"] for r in response.json()["clients"]]
+    async def volume(month):
+        account = (await client.get(f"{base}/account")).json()
+        return sum(part["lessons"] for m in account["memberships"] if m["participantId"] == person
+                   and m["payment"]["status"] == "paid" for part in m["payment"]["parts"] if part["month"] == month)
+    for count, price in [(3, "1250.00"), (6, "2500.00"), (8, "3333.33"), (12, "5000.00")]:
+        args = {**params, "lessons": count}
+        quote = (await client.get(quote_url, params=args)).json()
+        assert quote["amount"] == price
+        if count > 6:
+            continue
+        body = {**args, "plan_code": "base", "request_key": str(uuid4()), "expected": quote}
+        invoice = await client.post(f"{base}/account/memberships", json=body)
+        assert invoice.status_code == 200, invoice.text
+        payment = invoice.json()["payment"]
+        assert payment["parts"][0]["assignment"] == choice
+        assert await volume(payment["month"]) == (0 if count == 3 else 3)
+        if count == 3:
+            assert await directory("active") == []
+        url = f"{base}/payments/{payment['id']}/status"
+        assert (await client.post(f"{base}/account/payments/{payment['id']}/review")).status_code == 200
+        for _ in range(2):
+            confirmed = await client.post(url, data={"status": "paid", "method": "QR"})
+            assert confirmed.status_code == 200, confirmed.text
+        replay = await client.post(f"{base}/account/memberships", json=body)
+        assert replay.json()["payment"]["id"] == payment["id"]
+        assert await volume(payment["month"]) == (3 if count == 3 else 9)
+        assert await directory("active") == [person]
+        next_month = date.fromisoformat(quote["endsOn"]) + timedelta(days=1)
+        assert await volume(next_month.strftime("%Y-%m")) == 0
+        assert await directory("active", month=next_month.isoformat()) == []
+    async with db_session() as db:
+        athlete = await db.get(SportParticipant, person)
+        trial = SportBooking(organization_id=club_id, client_id=athlete.user_id, participant_id=person,
+                             contact_name="Анна", participant="child", kind="Пробное", requested_gym="Зал",
+                             requested_discipline="Борьба", status="confirmed")
+        db.add(trial)
+        await db.commit()
+        trial_id = trial.id
+    assert (await client.post(f"{base}/manage/profile", json={"track_attendance": False})).status_code == 200
+    assert await directory("trial") == []
+    assert (await client.post(f"{base}/bookings/{trial_id}/status", data={"status": "came"})).status_code == 200
+    assert await directory("trial") == await directory("active") == [person]

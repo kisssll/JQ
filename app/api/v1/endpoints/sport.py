@@ -6,7 +6,7 @@ import re
 from calendar import monthrange
 from collections import Counter
 from datetime import date, datetime, time, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Literal, Optional
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -1144,6 +1144,8 @@ async def list_sport_clients(
     request: Request,
     slug: str,
     search: str = Query("", max_length=160),
+    cohort: Literal["all", "active", "trial"] = "all",
+    month: date | None = None,
     offset: int = Query(0, ge=0),
     limit: int = Query(40, ge=1, le=100),
     format: Literal["json", "xlsx", "print", "pdf"] = "json",
@@ -1169,6 +1171,11 @@ async def list_sport_clients(
             (period.where(_sport_membership_covers(today), SportPayment.status == "pending").exists(), "pending"),
             else_="none",
         )
+    first = (month or today).replace(day=1)
+    last = first.replace(day=monthrange(first.year, first.month)[1])
+    paid_month = period.where(SportPayment.status == "paid", SportClientMembership.starts_on <= last,
+                              SportClientMembership.ends_on >= first).exists()
+    trial_visit = (SportBooking.status == "came") & (SportBooking.kind == "Пробное")
     registered = select(
         person.id.label("id"), person.id.label("participant_id"), person.name.label("name"),
         func.coalesce(person.manual_contact_name, User.full_name).label("contact"),
@@ -1180,6 +1187,11 @@ async def list_sport_clients(
     ).select_from(person).join(User, User.id == person.user_id).outerjoin(recent, recent.id == latest).where(
         person.organization_id == organization.id,
     )
+
+    if cohort == "active":
+        registered = registered.where(paid_month)
+    elif cohort == "trial":
+        registered = registered.where(exists(select(SportBooking.id).where(*booking_matches, trial_visit)))
 
     participant = (SportBooking.client_id, SportBooking.participant, _SPORT_PARTICIPANT_KEY)
     history = select(
@@ -1200,9 +1212,12 @@ async def list_sport_clients(
     ).join(User, User.id == SportBooking.client_id).where(
         SportBooking.organization_id == organization.id,
         ~exists(select(person.id).where(person.organization_id == organization.id, _sport_booking_matches_participant(person))),
-    ).subquery()
+    )
+    if cohort == "trial":
+        history = history.where(trial_visit)
+    history = history.subquery()
     legacy = select(*(column for column in history.c if column.key != "latest")).where(history.c.latest == 1)
-    directory = union_all(registered, legacy).subquery()
+    directory = (registered if cohort == "active" else union_all(registered, legacy)).subquery()
     query = select(directory)
     if term := search.strip():
         matches = [directory.c.name.icontains(term, autoescape=True), directory.c.contact.icontains(term, autoescape=True)]
@@ -2019,7 +2034,26 @@ def _sport_participant_month_payments(club_id, person_id, plan_id, first_month, 
     )
 
 
-async def _monthly_checkout_quote(db, club, plan_code, person_id=None, billing_period=None, refresh_payment_id=None):
+async def _assignment_choices(db, club_id):
+    rows = (await db.execute(select(SportCoach.id, SportCoach.name, SportVenue.id, SportVenue.address)
+        .select_from(SportTraining).join(SportCoach, SportCoach.id == SportTraining.coach_id)
+        .join(SportVenue, SportVenue.id == SportTraining.venue_id)
+        .where(SportTraining.organization_id == club_id, SportCoach.organization_id == club_id,
+               SportVenue.organization_id == club_id, SportTraining.is_active, SportCoach.is_active, SportVenue.is_active)
+        .distinct().order_by(SportCoach.name, SportCoach.id, SportVenue.address, SportVenue.id))).all()
+    return [{"coachId": c, "coach": name, "venueId": v, "gym": address} for c, name, v, address in rows]
+
+
+@router.get("/organizations/{slug}/membership-assignments")
+async def membership_assignments(slug: str, db: AsyncSession = Depends(get_db)):
+    club = await _organization(db, slug)
+    if club is None:
+        raise HTTPException(404, "Клуб не найден")
+    return await _assignment_choices(db, club.id)
+
+
+async def _monthly_checkout_quote(db, club, plan_code, person_id=None, billing_period=None, refresh_payment_id=None,
+                                  coach_id=None, venue_id=None, lessons=None):
     plan = await db.scalar(select(SportMembershipPlan).where(
         SportMembershipPlan.organization_id == club.id, SportMembershipPlan.code == plan_code,
         SportMembershipPlan.is_active.is_(True),
@@ -2045,7 +2079,29 @@ async def _monthly_checkout_quote(db, club, plan_code, person_id=None, billing_p
             "endsOn": None, "dueDate": None, "basePrice": f"{plan.price:.2f}",
         }
     }
-    if person_id is not None:
+    assigned = club.slug == "sparta" and plan.code != "unlimited"
+    package = assigned and plan.code == "base"
+    if (coach_id or venue_id) and not assigned or lessons is not None and not package:
+        raise HTTPException(422, "Выбранные условия недоступны для тарифа")
+    if assigned and (person_id or coach_id or venue_id):
+        choices = await _assignment_choices(db, club.id)
+        assignment = next((row for row in choices if row["coachId"] == coach_id and row["venueId"] == venue_id), None)
+        if assignment is None:
+            raise HTTPException(422, "Выберите доступного тренера и зал")
+    else:
+        assignment = None
+    if package:
+        if billing_period == "current_and_next" or (person_id or lessons is not None) and lessons not in (3, 6, 8, 12):
+            raise HTTPException(422, "Выберите количество занятий за текущий месяц")
+        count = lessons or 12
+        amount = (Decimal(plan.price) * count / 12).quantize(Decimal(".01"), rounding=ROUND_HALF_UP)
+        ends = today.replace(day=monthrange(today.year, today.month)[1])
+        parts = {today.strftime("%Y-%m"): {"kind": "package", "lessons": count, "amount": str(amount),
+                 "basePrice": f"{plan.price:.2f}", "startsOn": today.isoformat(), "endsOn": ends.isoformat(), "dueDate": None}}
+    if assignment:
+        for part in parts.values():
+            part["assignment"] = assignment
+    if person_id is not None and not package:
         existing_payments = (_sport_participant_month_payments(club.id, person_id, plan.id, min(parts), max(parts))
             if _sport_plan_monthly(plan) else
             select(SportPayment, SportClientMembership.starts_on)
@@ -2089,7 +2145,8 @@ async def _monthly_checkout_quote(db, club, plan_code, person_id=None, billing_p
 async def get_sport_membership_quote(
     request: Request, slug: str, plan_code: str, participant_id: int | None = Query(None, ge=1),
     billing_period: Literal["current", "current_and_next"] | None = None,
-    refresh_payment_id: int | None = Query(None, ge=1),
+    coach_id: int | None = Query(None, ge=1), venue_id: int | None = Query(None, ge=1),
+    lessons: int | None = Query(None, ge=1, le=12), refresh_payment_id: int | None = Query(None, ge=1),
     db: AsyncSession = Depends(get_db),
 ):
     club = await _organization(db, slug)
@@ -2105,7 +2162,7 @@ async def get_sport_membership_quote(
             raise HTTPException(404, "Участник не найден")
     if refresh_payment_id is not None and participant_id is None:
         raise HTTPException(400, "Выберите участника")
-    _, _, quote, _ = await _monthly_checkout_quote(db, club, plan_code, participant_id, billing_period, refresh_payment_id)
+    _, _, quote, _ = await _monthly_checkout_quote(db, club, plan_code, participant_id, billing_period, refresh_payment_id, coach_id, venue_id, lessons)
     return quote
 
 
@@ -2119,7 +2176,19 @@ async def checkout_sport_membership(request: Request, slug: str, data: SportMemb
     ).with_for_update())
     if person is None:
         raise HTTPException(404, "Участник не найден")
-    plan, today, quote, existing = await _monthly_checkout_quote(db, club, data.plan_code, person.id, data.billing_period, data.refresh_payment_id)
+    if data.request_key:
+        prior = await db.scalar(select(SportPayment).where(SportPayment.organization_id == club.id,
+                                SportPayment.request_key == str(data.request_key)))
+        if prior:
+            membership = await db.get(SportClientMembership, prior.membership_id) if prior.membership_id else None
+            if (not membership or membership.participant_id != person.id or prior.client_id != user.id
+                    or data.expected.get("parts") != _sport_checkout_parts_payload(prior.period_parts or {})):
+                raise HTTPException(409, "Этот запрос уже использован для другого счёта")
+            return {"payment": _sport_payment_card(prior, club)}
+    if club.slug == "sparta" and data.plan_code == "base" and not data.request_key:
+        raise HTTPException(422, "Для пакета нужен идентификатор покупки")
+    plan, today, quote, existing = await _monthly_checkout_quote(db, club, data.plan_code, person.id, data.billing_period, data.refresh_payment_id,
+                                                            data.coach_id, data.venue_id, data.lessons)
     if existing:
         return {"payment": _sport_payment_card(existing, club)}
     if data.expected != quote:
@@ -2144,7 +2213,7 @@ async def checkout_sport_membership(request: Request, slug: str, data: SportMemb
     payment = SportPayment(organization_id=club.id, client_id=user.id, membership_id=membership.id,
                            plan_id=plan.id, member_name=person.name, plan_name=plan.name,
                            amount=Decimal(quote["amount"]), payment_date=today, month=quote["parts"][0]["month"],
-                           period_parts=parts,
+                           request_key=str(data.request_key) if data.request_key else None, period_parts=parts,
                            due_date=due_date, valid_until=ends_on, status="pending")
     db.add(payment)
     await db.commit()
@@ -2689,9 +2758,10 @@ async def sport_payment_journal(
     known_plan = SportMembershipPlan.id.is_not(None)
     is_monthly = or_(SportMembershipPlan.monthly.is_(True),
                      SportMembershipPlan.monthly.is_(None) & SportMembershipPlan.unit.ilike("%месяц%"))
-    all_gyms = (~is_gift & ~is_individual & known_plan & SportClientMembership.id.is_not(None)
+    assigned_gym = SportPayment.period_parts[SportPayment.month]["assignment"]["gym"].astext
+    all_gyms = (assigned_gym.is_(None) & ~is_gift & ~is_individual & known_plan & SportClientMembership.id.is_not(None)
                 & or_(SportClientMembership.training_id.is_(None), literal(slug == "sparta") & is_monthly))
-    gym_address = case((is_individual, SportBooking.requested_gym), else_=SportTraining.gym)
+    gym_address = case((is_individual, SportBooking.requested_gym), else_=func.coalesce(assigned_gym, SportTraining.gym))
     if gym:
         condition &= (all_gyms if gym == "all-club-venues" else ~is_gift & (all_gyms | (gym_address == gym)))
     if purchase != "all":

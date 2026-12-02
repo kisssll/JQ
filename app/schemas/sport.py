@@ -176,6 +176,10 @@ class SportProrationBand(BaseModel):
 
 
 class SportMembershipCheckout(BaseModel):
+    coach_id: int | None = Field(None, ge=1)
+    venue_id: int | None = Field(None, ge=1)
+    lessons: Literal[3, 6, 8, 12] | None = None
+    request_key: UUID | None = None
     participant_id: int = Field(ge=1)
     plan_code: str = Field(min_length=1, max_length=64)
     billing_period: Literal["current", "current_and_next"] | None = None

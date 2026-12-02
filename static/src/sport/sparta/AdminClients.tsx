@@ -167,8 +167,11 @@ export default function AdminClients({ slug, current, gyms, initialClient, onPay
   const [offset, setOffset] = useState(0);
   const [historyPage, setHistoryPage] = useState(1);
   const pagination = `offset=${offset}&limit=${ADMIN_PAGE_SIZE}`;
+  const [cohort, setCohort] = useState(slug === "sparta" ? "active" : "all");
+  const [clientMonth, setClientMonth] = useState(current.slice(0, 7));
+  const clientFilters = new URLSearchParams({ cohort, search, month: clientMonth + "-01" });
   const selection = client ? `client=${client.id}` : day ? `day=${day}` : "";
-  const clients = useSportPage<{ clients: Client[]; has_more: boolean }>(slug, selection ? null : `/manage/clients?${pagination}&search=${encodeURIComponent(search)}`);
+  const clients = useSportPage<{ clients: Client[]; has_more: boolean }>(slug, selection ? null : `/manage/clients?${pagination}&${clientFilters}`);
   const visits = useSportPage<VisitPage>(slug, day && !client ? `/manage/visits?day=${day}&${pagination}` : null);
   const historyFilter = client?.participantId ? `participant_id=${client.participantId}` : `client_booking=${client?.id}`;
   const history = useSportPage<{ bookings: ClientBooking[]; total: number }>(slug,
@@ -194,7 +197,13 @@ export default function AdminClients({ slug, current, gyms, initialClient, onPay
   );
   return <section aria-labelledby="admin-clients-title">
     <h1 id="admin-clients-title" className="adm-h">Клиенты</h1>
-    {!selection && <ReportLinks slug={slug} path="/manage/clients" filters={new URLSearchParams({ search })} />}
+    {!selection && slug === "sparta" && <div className="admin-active-toolbar">
+      <label>Список клиентов<select value={cohort} onChange={event => { setCohort(event.target.value); setOffset(0); }}>
+        <option value="active">Активные абонементы</option><option value="trial">Посетили пробное</option><option value="all">Все клиенты</option>
+      </select></label>
+      {cohort === "active" && <label>Месяц<input type="month" value={clientMonth} onChange={event => { setClientMonth(event.target.value || current.slice(0, 7)); setOffset(0); }} /></label>}
+    </div>}
+    {!selection && <ReportLinks slug={slug} path="/manage/clients" filters={clientFilters} />}
     <ManualClient slug={slug} onOpen={(id, name, phone) => openClient(id, name, id, phone)} />
     <details className="admin-editor admin-active-members">
       <summary>Активные участники</summary>
