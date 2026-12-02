@@ -1048,7 +1048,7 @@
 }
 @media (max-width: 640px) {
   .adm .payment-entry fieldset { grid-template-columns: 1fr; }
-  .adm .adm-payments .payment-month-nav { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.4fr); }
-  .adm .adm-payments .payment-month-nav label { grid-column: 1 / -1; grid-row: 1; display: grid; grid-template-columns: auto minmax(0, 1fr); }
+  .adm .adm-payments .payment-month-nav { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr) 2.5rem; }
+  .adm .adm-payments .payment-month-nav label { grid-column: 2; grid-row: 1; display: grid; }
   .adm .adm-payments .payment-month-nav button { width: 100%; padding-inline: .2rem; white-space: normal; font-size: .75rem; }
 }

@@ -2428,14 +2428,14 @@ function Admin({
   const canManageTeam = canAssignPermissions || permissions.manage_coaches || permissions.manage_admins || permissions.manage_managers || permissions.manage_owners;
   const canManageSchedule = permissions.manage_schedule === true;
   const canSeePayroll = permissions.manage_payroll === true || trainer;
-  const [tab, setTab] = useState<"overview" | "bookings" | "schedule" | "individual" | "payments" | "team" | "clients" | "settings" | "reports" | "documents" | "reviews" | "payroll">(trainer || new URLSearchParams(location.search).has("booking") ? "schedule" : "overview");
-  const [settingsSection, setSettingsSection] = useState<"site" | "payment" | "panel">(permissions.edit_site ? "site" : "payment");
+  const [tab, setTab] = useState<"overview" | "bookings" | "schedule" | "individual" | "payments" | "team" | "clients" | "settings" | "panel" | "reports" | "documents" | "reviews" | "payroll">(trainer || new URLSearchParams(location.search).has("booking") ? "schedule" : "overview");
+  const [settingsSection, setSettingsSection] = useState<"site" | "payment">(permissions.edit_site ? "site" : "payment");
   const [panelSaving, setPanelSaving] = useState(false);
   const [panelMessage, setPanelMessage] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const tabLabels: Record<typeof tab, string> = {
     overview: "Сводка", bookings: "Записи", schedule: trainer ? "Моё расписание" : "Расписание",
-    individual: "Индивидуальные", payments: "Оплаты", team: "Сотрудники", clients: "Клиенты", settings: "Настройки клуба",
+    individual: "Индивидуальные", payments: "Оплаты", team: "Сотрудники", clients: "Клиенты", settings: "Настройки клуба", panel: "Настройки панели",
     reports: "Отчёты", documents: "Документы", reviews: "Отзывы", payroll: trainer ? "Моё вознаграждение" : "Вознаграждения",
   };
   const [gym, setGym] = useState("all");
@@ -2447,7 +2447,7 @@ function Admin({
   const [bookingCoach, setBookingCoach] = useState("");
   const [bookingPayment, setBookingPayment] = useState("all");
   const [reportKind, setReportKind] = useState<"payments" | "attendance" | "trials" | "memberships">();
-  const [payFilter, setPayFilter] = useState<"all" | "paid" | "pending" | "review" | "outstanding" | "received">("all");
+  const [payFilter, setPayFilter] = useState<"all" | "paid" | "pending" | "review" | "outstanding" | "received">(slug === "sparta" ? "review" : "all");
   const overviewKey = viewerId == null ? undefined : `sport:overview:${slug}:${viewerId}`;
   const panelDraftKey = overviewKey && `${overviewKey}:attendance-draft`;
   const [attendanceDraft, setAttendanceDraft] = useState<boolean | undefined>(() => {
@@ -2484,7 +2484,7 @@ function Admin({
   const paymentMethodLabels: Record<string, string> = { transfer: "Перевод по реквизитам", cash: "Наличные", qr: "QR", card: "Карта в клубе", link: "Ссылка на оплату" };
   const purchaseLabels: Record<string, string> = { monthly: "Месячный абонемент", single: "Разовая покупка", gift: "Подарочный сертификат", individual: "Индивидуальная тренировка" };
   const shiftPaymentMonth = (offset: number) => {
-    const [year, month] = payMonth.split("-").map(Number);
+    const [year, month] = (payMonth || current.slice(0, 7)).split("-").map(Number);
     const target = new Date(Date.UTC(year, month - 1 + offset, 1));
     setPayMonth(`${target.getUTCFullYear()}-${String(target.getUTCMonth() + 1).padStart(2, "0")}`);
     setPaymentPage(1);
@@ -2794,25 +2794,25 @@ function Admin({
             Сводка
           </button>}
           {(canManageBookings || trainer) && <button className={tab === "bookings" ? "on" : ""} onClick={() => openTab("bookings")}>
-            Записи {newCount > 0 && <i>{newCount}</i>}
+            {trainer ? "Записи" : "Записи на пробное занятие"} {newCount > 0 && <i>{newCount}</i>}
           </button>}
-          {(canManageSchedule || trainer) && <button className={tab === "schedule" ? "on" : ""} onClick={() => openTab("schedule")}>{trainer ? "Моё расписание" : "Расписание"}</button>}
-          {canManageBookings && <button className={tab === "clients" ? "on" : ""} onClick={() => { setPaymentClient(undefined); openTab("clients"); }}>Клиенты</button>}
-          {(canManageSchedule || trainer) && <button className={tab === "individual" ? "on" : ""} onClick={() => openTab("individual")}>Индивидуальные</button>}
           {canManagePayments && <button className={tab === "payments" ? "on" : ""} onClick={() => openTab("payments")}>
             Оплаты {!!journal?.summary.reviewCount && <i aria-label="Ожидают проверки">{journal.summary.reviewCount}</i>}
           </button>}
+          {canManageBookings && <button className={tab === "clients" ? "on" : ""} onClick={() => { setPaymentClient(undefined); openTab("clients"); }}>Клиенты</button>}
+          {(canManageSchedule || trainer) && <button className={tab === "schedule" ? "on" : ""} onClick={() => openTab("schedule")}>{trainer ? "Моё расписание" : "Расписание"}</button>}
+          {(canManageSchedule || trainer) && <button className={tab === "individual" ? "on" : ""} onClick={() => openTab("individual")}>Индивидуальные тренировки</button>}
           {(canManageTeam || canManageSchedule) && <button className={tab === "team" ? "on" : ""} onClick={() => openTab("team")}>Сотрудники</button>}
           {(permissions.edit_site || canAssignPermissions) && <button className={tab === "settings" ? "on" : ""} onClick={() => openTab("settings")}>Настройки клуба</button>}
+          {permissions.edit_site && <button className={tab === "panel" ? "on" : ""} onClick={() => openTab("panel")}>Настройки панели</button>}
           {(canManageBookings || canManagePayments) && <button className={tab === "reports" ? "on" : ""} onClick={() => openTab("reports")}>Отчёты</button>}
-          {canAssignPermissions && <button className={tab === "documents" ? "on" : ""} onClick={() => openTab("documents")}>Документы</button>}
           {permissions.manage_reviews && <button className={tab === "reviews" ? "on" : ""} onClick={() => openTab("reviews")}>Отзывы</button>}
           {canSeePayroll && <button className={tab === "payroll" ? "on" : ""} onClick={() => openTab("payroll")}>{trainer ? "Моё вознаграждение" : "Вознаграждения"}</button>}
         </nav>
         <div className="adm-account">
           <div className="adm-account-person">
             <span className="adm-account-avatar" aria-hidden="true">{viewerName.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</span>
-            <span><strong>{viewerName}</strong><small>{({ owner: "Владелец", manager: "Управляющий", admin: "Администратор", trainer: "Тренер" } as Record<string, string>)[role] || "Сотрудник клуба"}</small></span>
+            <span><strong><a href={`/sport/${encodeURIComponent(slug)}/account`}>{viewerName}</a></strong><small>{({ owner: "Владелец", manager: "Управляющий", admin: "Администратор", trainer: "Тренер" } as Record<string, string>)[role] || "Сотрудник клуба"}</small></span>
           </div>
           <button type="button" className="adm-site-link" onClick={onExit}>Открыть сайт клуба ↗</button>
           <a className="adm-site-link" href="/sport/logout">Выйти</a>
@@ -2873,12 +2873,13 @@ function Admin({
         {tab === "settings" && (permissions.edit_site || canAssignPermissions) && <>
           <nav className="admin-settings-nav" aria-label="Разделы настроек клуба">
             {permissions.edit_site && <button type="button" className="admin-secondary" aria-pressed={settingsSection === "site"} onClick={() => setSettingsSection("site")}>Сайт клуба</button>}
-            {permissions.edit_site && <button type="button" className="admin-secondary" aria-pressed={settingsSection === "panel"} onClick={() => setSettingsSection("panel")}>Настройки панели</button>}
             {canAssignPermissions && <button type="button" className="admin-secondary" aria-pressed={settingsSection === "payment"} onClick={() => setSettingsSection("payment")}>Оплата и абонементы</button>}
+          {canAssignPermissions && <button className={tab === "documents" ? "on" : ""} onClick={() => openTab("documents")}>Документы</button>}
           </nav>
           {settingsSection === "site" && permissions.edit_site && <ClubSettings slug={slug} profile={organization} catalog={siteCatalog} onSaved={onProfileSaved} onCatalogSaved={onSiteSaved} />}
           {settingsSection === "payment" && canAssignPermissions && <ClubPaymentSettings slug={slug} />}
-          {settingsSection === "panel" && permissions.edit_site && <form className="admin-editor" onSubmit={async (event) => {
+        </>}
+          {tab === "panel" && permissions.edit_site && <form className="admin-editor" onSubmit={async (event) => {
             event.preventDefault();
             const fields = new FormData(event.currentTarget);
             setPanelSaving(true);
@@ -2899,12 +2900,11 @@ function Admin({
                 const checked = event.target.checked;
                 setAttendanceDraft(checked);
                 try { if (panelDraftKey) sessionStorage.setItem(panelDraftKey, String(checked)); } catch { /* Storage is optional. */ }
-              }} /> Учитывать посещения</label>
+              }} /> Вести общий журнал посещений</label>
               <button className="btn btn-black" type="submit">Сохранить</button>
             </fieldset>
             {panelMessage && <p role="status">{panelMessage}</p>}
           </form>}
-        </>}
         {tab === "reports" && (canManageBookings || canManagePayments) && <AdminReports slug={slug} gyms={gyms} coaches={coaches} disciplines={disciplines} current={current} initialKind={reportKind} finances={canManagePayments} attendance={canManageBookings} />}
         {tab === "documents" && canAssignPermissions && <AdminDocuments slug={slug} onSaved={onAgreementsSaved} />}
         {tab === "reviews" && permissions.manage_reviews && <ClubReviews slug={slug} />}
@@ -3027,12 +3027,11 @@ function Admin({
 
         {tab === "payments" && canManagePayments && (
           <>
-            <div className="adm-top"><div><h1 className="adm-h">Оплаты</h1><p className="admin-hint">Месяц абонемента и фактические поступления учитываются отдельно</p></div></div>
+            <div className="adm-top"><div><h1 className="adm-h">Оплаты</h1></div></div>
             <div className="payment-month-nav" aria-label="Месяц журнала оплат">
-              <button type="button" className="admin-secondary" onClick={() => shiftPaymentMonth(-1)}>Назад</button>
+              <button type="button" className="admin-secondary" aria-label="Предыдущий месяц" onClick={() => shiftPaymentMonth(-1)}>‹</button>
               <label>{payFilter === "received" ? "Месяц поступления" : "Месяц абонемента"}<input type="month" value={payMonth} onChange={(e) => { setPaymentPage(1); setPayMonth(e.target.value); }} /></label>
-              <button type="button" className="admin-secondary" onClick={() => shiftPaymentMonth(1)}>Вперёд</button>
-              <button type="button" className="admin-secondary" onClick={() => { setPayMonth(today().slice(0, 7)); setPaymentPage(1); }}>Текущий месяц</button>
+              <button type="button" className="admin-secondary" aria-label="Следующий месяц" onClick={() => shiftPaymentMonth(1)}>›</button>
             </div>
             {(canIssueMemberships || linkPayment) && <form className="admin-editor payment-entry" onSubmit={addPayment}>
               <fieldset disabled={paymentBusy} className="admin-editor-grid">
