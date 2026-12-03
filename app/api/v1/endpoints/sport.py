@@ -2612,12 +2612,10 @@ async def create_sport_payment(
     participant = None
     membership_id = None
     shared_checkout = (
-        organization.slug == "sparta" and _sport_plan_kind(plan) == "group"
+        participant_id is not None and organization.slug == "sparta" and _sport_plan_kind(plan) == "group"
         and "сертификат" not in plan.name.lower()
         and (plan.checkout_settings is not None or plan.code in {"base", "unlimited"} or expected_amount is not None)
     )
-    if shared_checkout and not participant_id:
-        raise HTTPException(422, "Выберите спортсмена для оформления абонемента")
     if participant_id is not None:
         participant = await db.scalar(select(SportParticipant).where(
             SportParticipant.id == participant_id, SportParticipant.organization_id == organization.id,
