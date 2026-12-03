@@ -223,6 +223,12 @@ class SportParticipantInput(BaseModel):
         return self
 
 
+class SportClientFollowupInput(BaseModel):
+    next_on: date | None = None
+    responsible: str = Field("", max_length=100)
+    outcome: str = Field("", max_length=1000)
+
+
 class SportManualClientInput(SportParticipantInput):
     phone: str = Field(max_length=32)
     representative: str = Field(default="", max_length=100)

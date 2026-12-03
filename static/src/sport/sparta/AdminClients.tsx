@@ -20,6 +20,11 @@ type Client = {
 type Visit = { id: number; name: string; date: string | null; time: string; gym: string; discipline: string; coach: string };
 type VisitPage = { visits: Visit[]; has_more: boolean };
 type ClientBooking = { id: string; date: string; time: string; kind: string; discipline: string; gym: string; coach: string; status: string };
+type Followup = { next_on: string | null; responsible: string; outcome: string };
+type ClientOverview = {
+  phone: string | null; lastVisit: string | null; followup: Followup | null;
+  memberships?: { id: number; plan: string; endsOn: string; paymentStatus: "pending" | "paid" | null }[];
+};
 export type SportClientSelection = { id: number; name: string; participantId?: number; phone?: string };
 const bookingLabels: Record<string, string> = { new: "Заявка отправлена", pending: "Заявка отправлена", confirmed: "Подтверждена", came: "Пришёл", no_show: "Не пришёл", cancelled: "Отменена" };
 const paymentLabels = { paid: "Подтверждена", pending: "Ожидается", none: "Не зарегистрирована" };
@@ -43,6 +48,60 @@ function useSportPage<T>(slug: string, path: string | null) {
 
 function shortDate(value: string | null) {
   return value ? calendarDate(value).toLocaleDateString("ru-RU") : "—";
+}
+
+function ClientCard({ slug, participantId }: { slug: string; participantId: number }) {
+  const path = `/manage/clients/${participantId}`;
+  const overview = useSportPage<ClientOverview>(slug, `${path}/overview`);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState("");
+  const [saveError, setSaveError] = useState("");
+  if (!overview.data) return <DataMessage error={overview.error} retry={overview.retry} />;
+  const { phone, lastVisit, memberships, followup } = overview.data;
+  return <section className="admin-editor" aria-label="Карточка участника">
+    <dl>
+      {phone && <div><dt>Телефон для связи</dt><dd><a href={`tel:${phone}`}>{phone}</a></dd></div>}
+      <div><dt>Последнее посещение</dt><dd>{shortDate(lastVisit)}</dd></div>
+    </dl>
+    {memberships && <div>
+      <h3 className="adm-sub">Абонементы на сегодня</h3>
+      {memberships.length ? <ul>{memberships.map((item) => <li key={item.id}>
+        {item.plan} · до {shortDate(item.endsOn)} · {paymentLabels[item.paymentStatus ?? "none"]}
+      </li>)}</ul> : <p>На сегодня абонементов нет.</p>}
+    </div>}
+    <form onSubmit={async (event) => {
+      event.preventDefault();
+      const fields = new FormData(event.currentTarget);
+      setSaving(true);
+      setMessage("");
+      setSaveError("");
+      try {
+        await sportRequest(slug, `${path}/followup`, {
+          method: "PUT", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            next_on: fields.get("next_on") || null,
+            responsible: String(fields.get("responsible") || "").trim(),
+            outcome: String(fields.get("outcome") || "").trim(),
+          }),
+        });
+        setMessage("Контакт сохранён.");
+      } catch (error) {
+        setSaveError(error instanceof Error ? error.message : "Не удалось сохранить контакт.");
+      } finally {
+        setSaving(false);
+      }
+    }}>
+      <fieldset disabled={saving} className="admin-editor admin-editor-grid">
+        <legend>Следующий контакт</legend>
+        <label>Когда связаться<input type="date" name="next_on" defaultValue={followup?.next_on ?? ""} /></label>
+        <label>Ответственный<input name="responsible" maxLength={100} defaultValue={followup?.responsible ?? ""} /></label>
+        <label>Результат разговора<textarea name="outcome" rows={3} maxLength={1000} defaultValue={followup?.outcome ?? ""} /></label>
+        <button type="submit" className="admin-secondary">{saving ? "Сохраняем…" : "Сохранить контакт"}</button>
+      </fieldset>
+      {message && <p role="status">{message}</p>}
+      {saveError && <p role="alert">{saveError}</p>}
+    </form>
+  </section>;
 }
 
 function Calendar({ current, month, day, counts, changeMonth, selectDay }: {
@@ -265,12 +324,13 @@ export default function AdminClients({ slug, current, gyms, initialClient, initi
           {(day || client) && <button className="admin-text-button" onClick={() => { setDay(""); setClient(null); setOffset(0); }}><span aria-hidden="true">← </span>К полному списку клиентов</button>}
           {client && day && <button className="admin-text-button" onClick={() => { setClient(null); setOffset(0); }}>К посещениям {shortDate(day)}</button>}
           <h2 className="adm-sub">{client?.name ?? (day ? `Посещения ${shortDate(day)}` : "Все клиенты")}</h2>
-          {client && <p className="admin-hint">История записей клуба</p>}
           {client?.participantId && onPayment && <button className="admin-secondary" type="button" onClick={() => onPayment(client)}>Выставить счёт или внести оплату</button>}
           {!day && !client && <input className="record-search" type="search" aria-label="Поиск клиентов" placeholder="Имя или телефон"
             maxLength={160} value={search} onChange={(event) => { setSearch(event.target.value); setOffset(0); }} />}
         </div>
         {client ? <>
+          {client.participantId && <ClientCard key={client.participantId} slug={slug} participantId={client.participantId} />}
+          <h3 className="adm-sub">История записей</h3>
           {!history.data ? <DataMessage error={history.error} retry={history.retry} /> : history.data.bookings.length ? <ul className="admin-report-list">
             {history.data.bookings.map((row) => <li key={row.id}><details>
               <summary>{row.discipline || row.kind} · {bookingLabels[row.status] || row.status}</summary>

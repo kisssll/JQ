@@ -2643,7 +2643,7 @@ function Admin({
   const tabLabels: Record<typeof tab, string> = {
     overview: "Сводка", bookings: "Записи", schedule: trainer ? "Моё расписание" : "Расписание",
     individual: "Индивидуальные", payments: "Оплаты", team: "Сотрудники", clients: "Клиенты", settings: "Настройки клуба", visits: "Посещения", panel: "Настройки панели", promotions: "Акции и промокоды",
-    reports: "Отчёты", documents: "Документы", reviews: "Отзывы",
+    reports: "Аналитика", documents: "Документы", reviews: "Отзывы",
   };
   const [gym, setGym] = useState("all");
   const [bookingKind, setBookingKind] = useState<"all" | "trial" | "group" | "individual">(trainer ? "all" : "trial");
@@ -2653,7 +2653,7 @@ function Admin({
   const [bookingEnd, setBookingEnd] = useState("");
   const [bookingCoach, setBookingCoach] = useState("");
   const [bookingPayment, setBookingPayment] = useState("all");
-  const [reportKind, setReportKind] = useState<"payments" | "attendance" | "trials" | "memberships">();
+  const [reportKind, setReportKind] = useState<"payments" | "attendance" | "trials" | "memberships" | "trial-followups">();
   const [payFilter, setPayFilter] = useState<"all" | "paid" | "pending" | "review" | "outstanding" | "received">(slug === "sparta" ? prefs.payments : "all");
   const overviewKey = viewerId == null ? undefined : `sport:overview:${slug}:${viewerId}`;
   const [cardOrder, saveCardOrder] = useStoredList(overviewKey && overviewKey + ":order");
@@ -2668,7 +2668,7 @@ function Admin({
   });
   const [hiddenCards, setHiddenCards] = useState<string[]>(() => {
     try {
-      const saved = overviewKey && JSON.parse(localStorage.getItem(overviewKey) ?? (slug === "sparta" ? '["attendance","unconverted"]' : "[]"));
+      const saved = overviewKey && JSON.parse(localStorage.getItem(overviewKey) ?? (slug === "sparta" ? '["attendance"]' : "[]"));
       return Array.isArray(saved) ? saved.filter((value) => typeof value === "string") : [];
     } catch { return []; }
   });
@@ -2847,6 +2847,13 @@ function Admin({
     setStatus("new");
     openTab("bookings");
   };
+  const openTodayBookings = (venue = "all", visitsOnly = false) => {
+    openNewBookings();
+    setGym(venue);
+    setStatus(visitsOnly ? "came" : "all");
+    setBookingStart(current);
+    setBookingEnd(current);
+  };
 
   const setB = async (id: string, nextStatus: BookingStatus, reason = "") => {
     try {
@@ -3003,7 +3010,7 @@ function Admin({
       slug === "sparta" ? { id: "review", title: "На проверке", value: journal?.summary.reviewCount ?? "—", open: () => openOverviewPayments("review") } : { id: "outstanding", title: "Ждут оплаты за месяц", value: journal && journalMonth === current.slice(0, 7) ? rub(pendingSum) : "—", open: () => openOverviewPayments("outstanding") },
       { id: "received", title: "Поступило за месяц", value: journal && journalMonth === current.slice(0, 7) ? rub(paidSum) : "—", open: () => openOverviewPayments("received") },
       { id: "renewals", title: "Абонементы заканчиваются в ближайшие 7 дней", value: attention.renewals, open: () => { setReportKind("memberships"); openTab("reports"); } },
-      ...(canManageBookings && trackAttendance ? [{ id: "unconverted", title: "Пробные без покупки за 30 дней", value: attention.unconverted, open: () => { setReportKind("trials"); openTab("reports"); } }] : []),
+      ...(canManageBookings && trackAttendance ? [{ id: "unconverted", title: "Пробные без покупки за 30 дней", value: attention.unconverted, open: () => { setReportKind("trial-followups"); openTab("reports"); } }] : []),
     ] : []),
   ].sort((a, b) => {
     const rank = (id: string) => cardOrder.includes(id) ? cardOrder.indexOf(id) : cardOrder.length;
@@ -3039,7 +3046,7 @@ function Admin({
     team: (canManageTeam || canManageSchedule || canSeePayroll) && <button key="team" className={tab === "team" ? "on" : ""} onClick={() => openTab("team")}>Сотрудники</button>,
     settings: (permissions.edit_site || canAssignPermissions) && <button key="settings" className={tab === "settings" ? "on" : ""} onClick={() => openTab("settings")}>Настройки клуба</button>,
     panel: permissions.edit_site && <button key="panel" className={tab === "panel" ? "on" : ""} onClick={() => openTab("panel")}>Настройки панели</button>,
-    reports: (canManageBookings || canManagePayments) && <button key="reports" className={tab === "reports" ? "on" : ""} onClick={() => openTab("reports")}>Отчёты</button>,
+    reports: (canManageBookings || canManagePayments) && <button key="reports" className={tab === "reports" ? "on" : ""} onClick={() => { setReportKind(undefined); openTab("reports"); }}>Аналитика</button>,
     reviews: permissions.manage_reviews && <button key="reviews" className={tab === "reviews" ? "on" : ""} onClick={() => openTab("reviews")}>Отзывы</button>,
   };
   const allKeys = Object.keys(menu);
@@ -3085,6 +3092,7 @@ function Admin({
               <summary>Настроить карточки сводки</summary>
               {cardOptions}
             </details>}
+            <h2 className="adm-sub">Требуют внимания</h2>
             <div className="kpis">
               {overviewCards.filter((card) => !hiddenCards.includes(card.id)).map((card) =>
                 <button key={card.id} type="button" className={`kpi${card.id === "outstanding" ? " kpi-red" : ""}`} onClick={card.open}>
@@ -3093,8 +3101,8 @@ function Admin({
             </div>
             <ul className="overview-counts">
               {canManageBookings && <>
-                <li>Записей сегодня: {todayBookings.length}</li>
-                {trackAttendance && <li>Посещения сегодня: {todayBookings.filter((booking) => booking.status === "came").length}</li>}
+                <li><button className="admin-text-button" onClick={() => openTodayBookings()}>Записи на сегодня</button></li>
+                {trackAttendance && <li><button className="admin-text-button" onClick={() => openTodayBookings("all", true)}>Отмеченные посещения сегодня</button></li>}
               </>}
               {canManageSchedule && <li>Активные шаблоны тренировок: {trainings.filter((item) => item.active).length}</li>}
               {canManagePayments && <li>Оплачено за абонементы месяца: {rub(journal?.summary.paidForMonth ?? 0)}</li>}
@@ -3106,7 +3114,7 @@ function Admin({
                 <tbody>
                   {gyms.map((venue) => {
                     const venueBookings = todayBookings.filter((booking) => booking.gym === venue.address);
-                    return <tr key={venue.id}><th scope="row">{venue.address}</th><td>{venueBookings.length}</td>{trackAttendance && <td>{venueBookings.filter((booking) => booking.status === "came").length}</td>}</tr>;
+                    return <tr key={venue.id}><th scope="row"><button className="admin-text-button" onClick={() => openTodayBookings(venue.address)}>{venue.address}</button></th><td>{venueBookings.length}</td>{trackAttendance && <td><button className="admin-text-button" onClick={() => openTodayBookings(venue.address, true)}>{venueBookings.filter((booking) => booking.status === "came").length}</button></td>}</tr>;
                   })}
                 </tbody>
               </table>
@@ -3180,7 +3188,8 @@ function Admin({
             </fieldset>
             {panelMessage && <p role="status">{panelMessage}</p>}
           </form>}
-        {tab === "reports" && (canManageBookings || canManagePayments) && <AdminReports slug={slug} gyms={gyms} coaches={coaches} disciplines={disciplines} current={current} initialKind={reportKind} finances={canManagePayments} attendance={canManageBookings} />}
+        {tab === "reports" && (canManageBookings || canManagePayments) && <AdminReports key={reportKind ?? "default"} slug={slug} gyms={gyms} coaches={coaches} disciplines={disciplines} current={current} initialKind={reportKind} finances={canManagePayments} attendance={canManageBookings}
+          onClient={canManageBookings ? (client) => { setPaymentClient(client); openTab("clients"); } : undefined} />}
         {tab === "documents" && canAssignPermissions && <AdminDocuments slug={slug} onSaved={onAgreementsSaved} />}
         {tab === "reviews" && permissions.manage_reviews && <ClubReviews slug={slug} />}
 

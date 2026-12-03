@@ -69,6 +69,7 @@ from app.schemas.sport import (
     SportMembershipCheckout,
     SportParticipantInput,
     SportManualClientInput,
+    SportClientFollowupInput,
     SportPlanCreate,
     SportProfileUpdate,
     SportReviewCreate,
@@ -699,16 +700,8 @@ async def get_sport_management(
             )
         )
         if permissions["manage_bookings"] and organization.track_attendance:
-            paid_after_visit = exists(select(SportPayment.id).join(m, m.id == SportPayment.membership_id).where(
-                m.participant_id == SportBooking.participant_id,
-                m.ends_on.is_not(None), SportPayment.status == "paid",
-                cast(func.timezone(_sport_payment_settings(organization)["timezone"], SportPayment.paid_at), Date) >= SportBooking.requested_date,
-            ))
-            attention["unconverted"] = await db.scalar(select(func.count(func.distinct(SportBooking.participant_id))).where(
-                SportBooking.organization_id == organization.id, SportBooking.kind == "Пробное",
-                SportBooking.status == "came", SportBooking.requested_date.between(club_today - timedelta(days=30), club_today),
-                ~paid_after_visit,
-            ))
+            prospects = _sport_trial_followups(organization, club_today - timedelta(days=29), club_today)
+            attention["unconverted"] = await db.scalar(select(func.count()).select_from(prospects.subquery()))
     phones_by_user = {}
     if bookings:
         phones_by_user = dict((await db.execute(
@@ -1283,6 +1276,54 @@ async def list_sport_clients(
         "clients": [dict(row) for row in rows[:limit]],
         "has_more": len(rows) > limit,
     }
+
+
+@router.get("/organizations/{slug}/manage/clients/{participant_id:int}/overview")
+async def sport_client_overview(
+    request: Request, slug: str, participant_id: int, db: AsyncSession = Depends(get_db),
+):
+    organization, member = await _sport_clients_access(request, db, slug)
+    row = (await db.execute(select(SportParticipant, User.phone).join(User, User.id == SportParticipant.user_id).where(
+        SportParticipant.id == participant_id, SportParticipant.organization_id == organization.id,
+    ))).one_or_none()
+    if row is None:
+        raise HTTPException(404, "Участник не найден")
+    participant, phone = row
+    last_visit = await db.scalar(select(func.max(SportBooking.requested_date)).where(
+        SportBooking.organization_id == organization.id, SportBooking.status == "came",
+        _sport_booking_matches_participant(participant),
+    ))
+    result = {"phone": phone, "lastVisit": last_visit, "followup": participant.followup}
+    if _can_sport(member, "view_finances"):
+        today = datetime.now(sport_club_timezone(organization)).date()
+        memberships = (await db.execute(select(SportClientMembership, SportPayment).outerjoin(
+            SportPayment, (SportPayment.membership_id == SportClientMembership.id)
+            & (SportPayment.organization_id == organization.id),
+        ).where(
+            SportClientMembership.participant_id == participant.id,
+            _sport_membership_covers(today),
+        ).order_by(SportClientMembership.ends_on, SportClientMembership.id))).all()
+        result["memberships"] = [{
+            "id": item.id, "plan": item.plan_name, "endsOn": item.ends_on,
+            "paymentStatus": payment.status if payment else None,
+        } for item, payment in memberships]
+    return result
+
+
+@router.put("/organizations/{slug}/manage/clients/{participant_id:int}/followup")
+async def update_sport_client_followup(
+    request: Request, slug: str, participant_id: int, data: SportClientFollowupInput,
+    db: AsyncSession = Depends(get_db),
+):
+    organization = await _sport_clients_organization(request, db, slug)
+    participant = await db.scalar(select(SportParticipant).where(
+        SportParticipant.id == participant_id, SportParticipant.organization_id == organization.id,
+    ))
+    if participant is None:
+        raise HTTPException(404, "Участник не найден")
+    participant.followup = data.model_dump(mode="json")
+    await db.commit()
+    return {"followup": participant.followup}
 
 
 @router.get("/organizations/{slug}/manage/clients/family")
@@ -3170,10 +3211,23 @@ async def report_sport_payments(
 
     assigned = {key: float(totals[f"selected_{key}"]) for key in metrics}
     unassigned = {key: float(totals[f"unassigned_{key}"]) for key in metrics}
+    period_length = (end - start).days + 1
+    comparison = None
+    if scope != "membership_sales" and start.toordinal() > period_length:
+        previous_start = start - timedelta(days=period_length)
+        previous_end = start - timedelta(days=1)
+        previous_paid, _, _ = _sport_payment_period(previous_start, previous_end, local_tz)
+        previous_query = base.with_only_columns(func.coalesce(func.sum(SportPayment.amount), 0)).where(previous_paid)
+        if gym:
+            previous_query = previous_query.where(SportTraining.gym == gym)
+        comparison = {
+            "start": previous_start, "end": previous_end,
+            "received": float(await db.scalar(previous_query)),
+        }
     return {
         "gym": gym, "assigned": assigned, "unassigned": unassigned,
         "summary": assigned if gym else {key: round(assigned[key] + unassigned[key], 2) for key in metrics},
-        "total": total, "payments": payments,
+        "total": total, "payments": payments, "comparison": comparison,
     }
 
 
@@ -3215,6 +3269,47 @@ async def report_sport_attendance(
     } for booking, training, coach_name in rows]}
 
 
+def _sport_trial_followups(organization: SportOrganization, start: date, end: date, gym: str = ""):
+    membership = SportClientMembership
+    paid_date = cast(func.timezone(sport_club_timezone(organization).key, SportPayment.paid_at), Date)
+    paid_after_visit = exists(select(SportPayment.id).join(membership, membership.id == SportPayment.membership_id).where(
+        SportPayment.organization_id == organization.id,
+        membership.participant_id == SportBooking.participant_id,
+        membership.ends_on.is_not(None), SportPayment.status == "paid", paid_date >= SportBooking.requested_date,
+    ))
+    statement = select(
+        SportParticipant.id.label("id"), SportParticipant.name.label("name"),
+        func.max(SportBooking.requested_date).label("visited_on"),
+    ).join(SportBooking, SportBooking.participant_id == SportParticipant.id).where(
+        SportParticipant.organization_id == organization.id,
+        SportBooking.organization_id == organization.id, SportBooking.kind == "Пробное",
+        SportBooking.status == "came", SportBooking.requested_date.between(start, end), ~paid_after_visit,
+    ).group_by(SportParticipant.id, SportParticipant.name)
+    return statement.where(SportBooking.requested_gym == gym) if gym else statement
+
+
+@router.get("/organizations/{slug}/manage/reports/trial-followups")
+async def report_sport_trial_followups(
+    request: Request, slug: str, start: date, end: date, gym: str = Query("", max_length=200),
+    page: int = Query(1, ge=1), db: AsyncSession = Depends(get_db),
+):
+    organization = await _sport_clients_organization(request, db, slug)
+    _, member, _ = await _gym_access(request, db, organization.id)
+    if not _can_sport(member, "view_finances"):
+        raise HTTPException(403, "Нет доступа к данным об оплатах")
+    if start > end:
+        raise HTTPException(400, "Проверьте период отчёта")
+    prospects = _sport_trial_followups(organization, start, end, gym).subquery()
+    total = await db.scalar(select(func.count()).select_from(prospects))
+    rows = (await db.execute(select(
+        prospects, SportParticipant.followup["next_on"].astext.label("next_on"),
+        SportParticipant.followup["responsible"].astext.label("responsible"),
+    ).join(SportParticipant, SportParticipant.id == prospects.c.id).order_by(
+        prospects.c.visited_on.desc(), prospects.c.id,
+    ).limit(30).offset((page - 1) * 30))).mappings()
+    return {"total": total, "followups": [dict(row) for row in rows]}
+
+
 @router.get("/organizations/{slug}/manage/reports/trials")
 async def report_sport_trials(
     request: Request, slug: str, start: date, end: date, gym: str = Query("", max_length=200),
@@ -3245,6 +3340,7 @@ async def report_sport_trials(
     participant_count = func.count(func.distinct(SportBooking.participant_id))
     statement = select(
         participant_count, participant_count.filter(arrived), participant_count.filter(arrived, purchased),
+        func.max(SportBooking.requested_date).filter(arrived),
     ).where(
         SportBooking.organization_id == organization.id, SportBooking.kind == "Пробное",
         SportBooking.created_at >= datetime.combine(start, time.min, tzinfo=local_tz),
@@ -3252,9 +3348,11 @@ async def report_sport_trials(
     )
     if gym:
         statement = statement.where(SportBooking.requested_gym == gym)
-    signed, visited, converted = (await db.execute(statement)).one()
+    signed, visited, converted, latest_visit = (await db.execute(statement)).one()
+    today = datetime.now(local_tz).date()
     return {"signed": signed, "visited": visited, "converted": converted, "start": start, "end": end,
-            "conversionDays": conversion_days}
+            "conversionDays": conversion_days,
+            "provisional": latest_visit is not None and (today - latest_visit).days < conversion_days}
 
 
 @router.get("/organizations/{slug}/manage/reports/memberships")
@@ -3322,7 +3420,7 @@ async def report_sport_memberships(
     return {"asOf": end, "total": counts[status], "summary": dict(counts),
             "paidByMonth": [{"month": month, "amount": float(amount)} for month, amount in paid_by_month],
             "memberships": [{
-        "id": item.id, "name": name, "plan": item.plan_name,
+        "id": item.id, "participantId": item.participant_id, "name": name, "plan": item.plan_name,
         "startsOn": item.starts_on, "endsOn": item.ends_on, "paymentStatus": payment_status, "gym": gym_name,
     } for item, name, payment_status, gym_name in rows]}
 

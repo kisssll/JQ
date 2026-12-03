@@ -2253,6 +2253,37 @@ async def test_sport_group_booking_uses_club_clock_near_midnight_and_start(clien
     assert started.status_code == 400, started.text
     assert 'data-club-timezone="America/Los_Angeles"' in (await client.get("/sport/western-club/schedule")).text
 
+async def test_trial_followup_worklist_matches_summary_and_saves_client_contact(client, db_session):
+    base, club_id = await _sport_owner_panel(client, db_session, slug="sparta")
+    person = (await client.post(
+        f"{base}/account/participants", json={"kind": "child", "name": "Анна", "age": 10},
+    )).json()["id"]
+    profile = (await client.get(f"{base}/manage")).json()
+    today = date.fromisoformat(profile["today"])
+    async with db_session() as db:
+        athlete = await db.get(SportParticipant, person)
+        db.add(SportBooking(
+            organization_id=club_id, client_id=athlete.user_id, participant_id=person,
+            contact_name="Анна", participant="child", kind="Пробное", requested_gym="Зал",
+            requested_date=today, requested_discipline="Борьба", status="came",
+        ))
+        await db.commit()
+    report = await client.get(f"{base}/manage/reports/trial-followups", params={"start": today, "end": today})
+    assert report.status_code == 200, report.text
+    assert report.json() == {"total": 1, "followups": [{
+        "id": person, "name": "Анна", "visited_on": today.isoformat(), "next_on": None, "responsible": None,
+    }]}
+    assert (await client.get(f"{base}/manage")).json()["attention"]["unconverted"] == report.json()["total"]
+    overview = f"{base}/manage/clients/{person}/overview"
+    assert (await client.get(overview)).json()["lastVisit"] == today.isoformat()
+    data = {"next_on": today.isoformat(), "responsible": "Администратор", "outcome": "Перезвонить"}
+    saved = await client.put(f"{base}/manage/clients/{person}/followup", json=data)
+    assert saved.status_code == 200, saved.text
+    assert (await client.get(overview)).json()["followup"] == data
+    refreshed = await client.get(f"{base}/manage/reports/trial-followups", params={"start": today, "end": today})
+    assert refreshed.json()["followups"][0]["next_on"] == data["next_on"]
+
+
 async def test_sparta_package_paid_volume_and_trial_directory(client, db_session):
     base, club_id = await _sport_owner_panel(client, db_session, slug="sparta")
     async with db_session() as db:

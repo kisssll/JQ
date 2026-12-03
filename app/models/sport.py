@@ -341,6 +341,7 @@ class SportParticipant(Base):
     height_cm: Mapped[Optional[float]] = mapped_column(Numeric(5, 1, asdecimal=False))
     weight_kg: Mapped[Optional[float]] = mapped_column(Numeric(5, 1, asdecimal=False))
     manual_contact_name: Mapped[Optional[str]] = mapped_column(String(100))
+    followup: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
     kind: Mapped[str] = mapped_column(String(12))
     age: Mapped[Optional[int]] = mapped_column(Integer)
 
