@@ -438,25 +438,27 @@ async def _render_sport_bookings_page(db: AsyncSession, user, notice: str = "") 
         .order_by(SportBooking.start_time.desc().nulls_last(), SportBooking.created_at.desc())
     )).scalars().all()
 
-    now = datetime.now()
-    upcoming, past = [], []
-    for b in bookings:
-        is_upcoming = (
-            b.status in ("pending", "confirmed") and
-            (b.start_time is None or b.start_time > now)
-        )
-        if is_upcoming:
-            upcoming.append(b)
-        else:
-            past.append(b)
-    upcoming.reverse()
-
     org_ids = {b.organization_id for b in bookings}
     orgs = {}
     if org_ids:
         orgs = {o.id: o for o in (await db.execute(
             select(SportOrganization).where(SportOrganization.id.in_(org_ids))
         )).scalars().all()}
+
+    from app.services.sport_clock import sport_club_timezone
+    upcoming, past = [], []
+    for b in bookings:
+        club = orgs.get(b.organization_id)
+        now = datetime.now(sport_club_timezone(club)).replace(tzinfo=None)
+        is_upcoming = (
+            b.status in ("pending", "confirmed") and
+            (b.start_time > now if b.start_time else b.requested_date is None or b.requested_date >= now.date())
+        )
+        if is_upcoming:
+            upcoming.append(b)
+        else:
+            past.append(b)
+    upcoming.reverse()
 
     training_ids = {b.training_id for b in bookings if b.training_id}
     trainings = {}
@@ -485,14 +487,15 @@ async def _render_sport_bookings_page(db: AsyncSession, user, notice: str = "") 
         org_link = f"/sport/{org.slug}" if org and org.slug else "/sport/clubs"
         tr = trainings.get(b.training_id)
         srv = services.get(b.service_id)
-        title = tr.name if tr else (srv.name if srv else b.requested_discipline)
+        title = tr.discipline if tr else (srv.name if srv else b.requested_discipline)
         coach = coaches.get(b.coach_id)
-        coach_name = coach.name if coach else ""
+        coach_name = coach.name if coach else tr.coach if tr else ""
 
         status_map = {
             "pending": ui.status("Заявка на рассмотрении", "warning"),
             "confirmed": ui.status("Запись подтверждена", "success"),
             "came": ui.status("Посещено", "neutral"),
+            "no_show": ui.status("Не пришёл", "neutral"),
             "cancelled": ui.status("Отменено", "danger"),
         }
         status_badge = status_map.get(b.status, ui.status(b.status, "neutral"))
@@ -502,11 +505,15 @@ async def _render_sport_bookings_page(db: AsyncSession, user, notice: str = "") 
             date_str = b.start_time.strftime("%d.%m.%Y в %H:%M")
         elif b.requested_date:
             date_str = b.requested_date.strftime("%d.%m.%Y")
+            if tr:
+                date_str += tr.start_time.strftime(" в %H:%M")
 
         facts = [
             ("Клуб", f'<a href="{org_link}">{e(org_name)}</a>'),
             ("Направление", e(b.requested_discipline)),
         ]
+        if b.child_name:
+            facts.append(("Участник", e(b.child_name)))
         if date_str:
             facts.append(("Время", date_str))
         if coach_name:
@@ -581,6 +588,7 @@ async def _render_sport_bookings_page(db: AsyncSession, user, notice: str = "") 
     {render_header("sport_bookings", user)}
 
     <main class="main-content cabinet-main">
+        <a href="/sport/">Перейти в Руми Спорт</a>
         {render_cabinet(
             user, "bookings", "Мои записи",
             "Предстоящие тренировки и история посещений клубов.",

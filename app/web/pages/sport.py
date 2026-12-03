@@ -96,6 +96,10 @@ def render_sport_gym_template(
     disciplines: list | None = None,
     plans: list | None = None,
     gallery: list | None = None,
+    authenticated: bool = False,
+    timezone: str = "UTC",
+    cabinet_return: str | None = None,
+    can_open_panel: bool = False,
 ) -> str:
     if slug == "sparta" and name.casefold() == "спарта плюс":
         name = "СПАРТА"
@@ -111,7 +115,22 @@ def render_sport_gym_template(
         if boundary > 35:
             title_prefix = title_prefix[:boundary]
         title = title_prefix.rstrip(" ·") + "…"
-    safe_title = html.escape(f"{title} | Руми Спорт")
+    safe_title = "Мои тренировки | Руми Спорт" if cabinet_return else html.escape(f"{title} | Руми Спорт")
+    cabinet_meta = '<meta name="robots" content="noindex, nofollow">' if cabinet_return else ""
+    cabinet_attrs = f' data-cabinet-return="{html.escape(cabinet_return, quote=True)}"' if cabinet_return else ""
+    authenticated_attr = "true" if authenticated else "false"
+    panel_attr = "true" if can_open_panel else "false"
+    from urllib.parse import urljoin, urlparse
+
+    public_base = settings.PUBLIC_BASE_URL.rstrip("/") + "/"
+    selected_logo = logo_url or ("/static/sport/sparta/photos/home/logo.webp" if slug == "sparta" else "")
+    image_url = urljoin(public_base, selected_logo) if selected_logo else ""
+    if urlparse(image_url).scheme not in ("https", "http"):
+        image_url = ""
+    club_image_meta = (
+        f'<meta name="sport:club-image" content="{html.escape(image_url, quote=True)}">'
+        if image_url and not cabinet_return else ""
+    )
     meta_description = _sport_meta_description(name, city, description)
     schema = _sport_organization_schema(
         slug,
@@ -162,12 +181,14 @@ def render_sport_gym_template(
     <meta name="theme-color" content="#ffffff">
     <meta name="consent-version" content="{LEGAL_VERSION}">
     <title>{safe_title}</title>
+    {cabinet_meta}
+    {club_image_meta}
     {schema}
     {favicon}
     <link rel="stylesheet" href="/static/dist/sport-sparta.css?v={_SPARTA_CSS}">
 </head>
 <body>
-    <div id="root" data-gym-slug="{safe_slug}" data-gym-name="{safe_name_attr}" data-gym-city="{safe_city_attr}" data-gym-logo="{safe_logo_attr}">{ssr_markup}</div>
+    <div id="root" data-gym-slug="{safe_slug}" data-gym-name="{safe_name_attr}" data-gym-city="{safe_city_attr}" data-gym-logo="{safe_logo_attr}" data-authenticated="{authenticated_attr}" data-can-open-panel="{panel_attr}" data-club-timezone="{html.escape(timezone, quote=True)}"{cabinet_attrs}>{ssr_markup}</div>
     <script type="module" src="/static/dist/sport-sparta.js?v={_SPARTA_JS}"></script>
 </body>
 </html>"""

@@ -9,7 +9,7 @@ from app.models.models import UserRole
 from app.models.sport import SportOrganization
 from app.web.components.footer import render_footer
 from app.web.pages.login import render_login_page
-from app.web.pages.legal import render_legal_page
+from app.web.pages.legal import LEGAL_VERSION, render_legal_page
 from app.web.pages.password_reset import (
     render_forgot_password_page,
     render_reset_password_page,
@@ -80,6 +80,35 @@ def test_sport_auth_routes_keep_shared_auth_forms_and_sport_return():
         _request("/sport/register", "redirect=%2Fbusiness")
     )
     assert safe_sport_redirect("/sport/../profile") == "/sport"
+
+
+async def test_sparta_checkout_return_survives_registration_and_login(client):
+    checkout = "/sport/sparta/buy?tariff=unlimited"
+    phone = "+79995550111"
+    credentials = {
+        "phone": phone,
+        "password": "Testpass1",
+        "redirect": checkout,
+        "auth_variant": "sport",
+    }
+    code = await client.post("/api/v1/auth/register/send-code", json={"phone": phone})
+    assert code.status_code == 200, code.text
+    verification = code.json()
+    registered = await client.post("/api/v1/auth/register-web", data={
+        **credentials,
+        "full_name": "Тест Спарта",
+        "request_id": verification["request_id"],
+        "code": verification["dev_code"],
+        "pd_consent": "1",
+        "consent_version": LEGAL_VERSION,
+    })
+    assert registered.status_code == 302, registered.text
+    assert registered.headers["location"] == checkout
+
+    await client.get("/sport/logout")
+    logged_in = await client.post("/api/v1/auth/login-web", data=credentials)
+    assert logged_in.status_code == 302, logged_in.text
+    assert logged_in.headers["location"] == checkout
 
 
 def test_sport_auth_routes_precede_the_organization_slug_route():

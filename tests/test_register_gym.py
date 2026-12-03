@@ -335,6 +335,9 @@ async def test_sport_order_period_controls_public_site_and_office(client, db_ses
         coach_id = coach.id
     assert (await client.get("/api/v1/sport/organizations/test-period")).status_code == 404
     assert (await client.get("/api/v1/sport/organizations/test-period/manage")).status_code == 404
+    assert (await client.get("/api/v1/sport/organizations/test-period/account")).status_code == 404
+    assert 'test-period' not in (await client.get("/sport/profile")).text
+    assert 'sport-gym-ssr' not in (await client.get("/sport/bookings?club=test-period")).text
     assert (await client.get("/sport/test-period")).status_code == 404
     assert (await client.get(f"/api/v1/sport/coaches/{coach_id}/services")).status_code == 404
     assert (await client.get(f"/api/v1/sport/coaches/{coach_id}/available-slots", params={"date": "2026-12-10"})).status_code == 404

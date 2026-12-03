@@ -1,17 +1,33 @@
 import { useEffect, useState } from "react";
+import AdminPagination from "./AdminPagination";
+import ReportLinks from "./ReportLinks";
 import { ADMIN_PAGE_SIZE, calendarDate, dateKey, sportRequest, WEEKDAYS } from "./admin-api";
 
 type Client = {
   id: number;
+  participant_id: number | null;
   name: string;
   contact: string;
   phone: string;
   participant: "self" | "child";
   visits: number;
   last_visit: string | null;
+  booking_status: string | null;
+  payment_status: "paid" | "pending" | "none" | null;
+  active: boolean;
+  gym: string | null;
 };
 type Visit = { id: number; name: string; date: string | null; time: string; gym: string; discipline: string; coach: string };
 type VisitPage = { visits: Visit[]; has_more: boolean };
+type ClientBooking = { id: string; date: string; time: string; kind: string; discipline: string; gym: string; coach: string; status: string };
+type Followup = { next_on: string | null; responsible: string; outcome: string };
+type ClientOverview = {
+  phone: string | null; lastVisit: string | null; followup: Followup | null;
+  memberships?: { id: number; plan: string; endsOn: string; paymentStatus: "pending" | "paid" | null }[];
+};
+export type SportClientSelection = { id: number; name: string; participantId?: number; phone?: string };
+const bookingLabels: Record<string, string> = { new: "Заявка отправлена", pending: "Заявка отправлена", confirmed: "Подтверждена", came: "Пришёл", no_show: "Не пришёл", cancelled: "Отменена" };
+const paymentLabels = { paid: "Подтверждена", pending: "Ожидается", none: "Не зарегистрирована" };
 
 function useSportPage<T>(slug: string, path: string | null) {
   const [attempt, setAttempt] = useState(0);
@@ -32,6 +48,60 @@ function useSportPage<T>(slug: string, path: string | null) {
 
 function shortDate(value: string | null) {
   return value ? calendarDate(value).toLocaleDateString("ru-RU") : "—";
+}
+
+function ClientCard({ slug, participantId }: { slug: string; participantId: number }) {
+  const path = `/manage/clients/${participantId}`;
+  const overview = useSportPage<ClientOverview>(slug, `${path}/overview`);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState("");
+  const [saveError, setSaveError] = useState("");
+  if (!overview.data) return <DataMessage error={overview.error} retry={overview.retry} />;
+  const { phone, lastVisit, memberships, followup } = overview.data;
+  return <section className="admin-editor" aria-label="Карточка участника">
+    <dl>
+      {phone && <div><dt>Телефон для связи</dt><dd><a href={`tel:${phone}`}>{phone}</a></dd></div>}
+      <div><dt>Последнее посещение</dt><dd>{shortDate(lastVisit)}</dd></div>
+    </dl>
+    {memberships && <div>
+      <h3 className="adm-sub">Абонементы на сегодня</h3>
+      {memberships.length ? <ul>{memberships.map((item) => <li key={item.id}>
+        {item.plan} · до {shortDate(item.endsOn)} · {paymentLabels[item.paymentStatus ?? "none"]}
+      </li>)}</ul> : <p>На сегодня абонементов нет.</p>}
+    </div>}
+    <form onSubmit={async (event) => {
+      event.preventDefault();
+      const fields = new FormData(event.currentTarget);
+      setSaving(true);
+      setMessage("");
+      setSaveError("");
+      try {
+        await sportRequest(slug, `${path}/followup`, {
+          method: "PUT", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            next_on: fields.get("next_on") || null,
+            responsible: String(fields.get("responsible") || "").trim(),
+            outcome: String(fields.get("outcome") || "").trim(),
+          }),
+        });
+        setMessage("Контакт сохранён.");
+      } catch (error) {
+        setSaveError(error instanceof Error ? error.message : "Не удалось сохранить контакт.");
+      } finally {
+        setSaving(false);
+      }
+    }}>
+      <fieldset disabled={saving} className="admin-editor admin-editor-grid">
+        <legend>Следующий контакт</legend>
+        <label>Когда связаться<input type="date" name="next_on" defaultValue={followup?.next_on ?? ""} /></label>
+        <label>Ответственный<input name="responsible" maxLength={100} defaultValue={followup?.responsible ?? ""} /></label>
+        <label>Результат разговора<textarea name="outcome" rows={3} maxLength={1000} defaultValue={followup?.outcome ?? ""} /></label>
+        <button type="submit" className="admin-secondary">{saving ? "Сохраняем…" : "Сохранить контакт"}</button>
+      </fieldset>
+      {message && <p role="status">{message}</p>}
+      {saveError && <p role="alert">{saveError}</p>}
+    </form>
+  </section>;
 }
 
 function Calendar({ current, month, day, counts, changeMonth, selectDay }: {
@@ -91,38 +161,186 @@ function DataMessage({ error, retry }: { error?: string; retry: () => void }) {
     : <p className="admin-data-message" role="status">Загружаем данные…</p>;
 }
 
-export default function AdminClients({ slug, current }: { slug: string; current: string }) {
+function ManualClient({ slug, onOpen }: { slug: string; onOpen: (id: number, name: string, phone: string) => void }) {
+  const [phone, setPhone] = useState("");
+  const [lookup, setLookup] = useState("");
+  const [kind, setKind] = useState<"self" | "child">("self");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const family = useSportPage<{ participants: { id: number; name: string; kind: string; age: number | null }[] }>(slug,
+    lookup ? `/manage/clients/family?${new URLSearchParams({ phone: lookup })}` : null);
+  return <details className="admin-editor admin-active-members">
+    <summary>Добавить клиента</summary>
+    <form className="admin-active-toolbar" onSubmit={(event) => { event.preventDefault(); setLookup(phone.trim()); }}>
+      <label>Телефон семьи <input type="tel" required maxLength={32} value={phone} disabled={saving} onChange={(event) => {
+        setPhone(event.target.value); setLookup(""); setError("");
+      }} /></label>
+      <button className="admin-secondary" type="submit" disabled={saving}>Найти в клубе</button>
+    </form>
+    {lookup && !family.data && <DataMessage error={family.error} retry={family.retry} />}
+    {family.data && <>
+      {family.data.participants.length > 0 ? <ul className="admin-report-list">
+        {family.data.participants.map((person) => <li key={person.id}><button className="admin-text-button" onClick={() => onOpen(person.id, person.name, lookup)}>
+          {person.name}{person.age != null && ` · ${person.age} лет`}
+        </button></li>)}
+      </ul> : <p>В этом клубе спортсменов с таким номером нет.</p>}
+      <form className="admin-editor-grid" onSubmit={async (event) => {
+        event.preventDefault();
+        const fields = new FormData(event.currentTarget);
+        const name = String(fields.get("name") ?? "").trim();
+        setSaving(true); setError("");
+        try {
+          const result = await sportRequest<{ id: number }>(slug, "/manage/clients", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ phone: lookup, kind, name, representative: fields.get("representative") || "", age: kind === "child" ? Number(fields.get("age")) : null }),
+          });
+          family.retry();
+          onOpen(result.id, name, lookup);
+        } catch (reason) {
+          setError(reason instanceof Error ? reason.message : "Не удалось сохранить клиента");
+        } finally { setSaving(false); }
+      }}>
+        <label>Спортсмен <select value={kind} disabled={saving} onChange={(event) => setKind(event.target.value === "child" ? "child" : "self")}>
+          <option value="self">Взрослый</option><option value="child">Ребёнок</option>
+        </select></label>
+        <label>ФИО спортсмена <input name="name" required minLength={2} maxLength={100} disabled={saving} /></label>
+        {kind === "child" && <>
+          <label>Возраст <input type="number" name="age" required min={5} max={17} disabled={saving} /></label>
+          <label>ФИО представителя <input name="representative" required minLength={2} maxLength={100} disabled={saving} /></label>
+        </>}
+        <button className="admin-secondary" type="submit" disabled={saving}>Создать карточку</button>
+      </form>
+      {error && <p role="alert">{error}</p>}
+    </>}
+  </details>;
+}
+
+export function AdminVisits({ slug, current, gyms }: { slug: string; current: string; gyms: { id: string; address: string }[] }) {
+  const [filters, setFilters] = useState({ start: current.slice(0, 7) + "-01", end: current, name: "", gym: "", coach: "" });
+  const [offset, setOffset] = useState(0);
+  const change = (key: keyof typeof filters, value: string) => { setFilters({ ...filters, [key]: value }); setOffset(0); };
+  const page = useSportPage<VisitPage>(slug, "/manage/visits?" + new URLSearchParams({ ...filters, offset: String(offset) }));
+  return <section><h1 className="adm-h">Посещения</h1><div className="admin-active-toolbar">
+    <label>С<input type="date" value={filters.start} onChange={e => change("start", e.target.value)} /></label>
+    <label>По<input type="date" value={filters.end} onChange={e => change("end", e.target.value)} /></label>
+    <label>ФИО<input value={filters.name} onChange={e => change("name", e.target.value)}/></label>
+    <label>Зал<select value={filters.gym} onChange={e => change("gym", e.target.value)}><option value="">Все</option>{gyms.map(g => <option key={g.id}>{g.address}</option>)}</select></label>
+    <label>Тренер<input value={filters.coach} onChange={e => change("coach", e.target.value)}/></label>
+    </div>{page.error && <p role="alert">{page.error}</p>}{page.data?.visits.map(v => <p key={v.id}><b>{v.name}</b> · {shortDate(v.date)} {v.time} · {v.gym} · {v.coach}</p>)}
+    {page.data?.visits.length === 0 && <p>Посещений за период нет.</p>}
+    <div className="admin-form-actions"><button disabled={!offset} onClick={() => setOffset(offset - 40)}>Назад</button>
+    <button disabled={!page.data?.has_more} onClick={() => setOffset(offset + 40)}>Далее</button></div></section>;
+}
+
+export default function AdminClients({ slug, current, gyms, initialClient, initialCohort, trackAttendance, onPayment, onBookingPayment }: {
+  initialCohort?: string; trackAttendance: boolean; slug: string; current: string; gyms: { id: string; address: string }[]; initialClient?: SportClientSelection;
+  onPayment?: (client: SportClientSelection) => void; onBookingPayment?: (booking: ClientBooking) => void;
+}) {
   const [month, setMonth] = useState(`${current.slice(0, 7)}-01`);
   const [day, setDay] = useState("");
   const [search, setSearch] = useState("");
-  const [client, setClient] = useState<{ id: number; name: string } | null>(null);
+  const [client, setClient] = useState<SportClientSelection | null>(initialClient ?? null);
   const [offset, setOffset] = useState(0);
+  const [historyPage, setHistoryPage] = useState(1);
   const pagination = `offset=${offset}&limit=${ADMIN_PAGE_SIZE}`;
+  const [cohort, setCohort] = useState(initialCohort || (slug === "sparta" ? "active" : "all"));
+  const [clientMonth, setClientMonth] = useState(current.slice(0, 7));
+  const [cohortAge, setCohortAge] = useState("");
+  const [cohortGym, setCohortGym] = useState("");
+  const [cohortCoach, setCohortCoach] = useState("");
+  const clientFilters = new URLSearchParams({ cohort, search, month: clientMonth + "-01" });
+  if (cohort === "active") {
+    if (cohortAge) clientFilters.set("age", cohortAge);
+    if (cohortGym) clientFilters.set("gym", cohortGym);
+    if (cohortCoach) clientFilters.set("coach", cohortCoach);
+  }
   const selection = client ? `client=${client.id}` : day ? `day=${day}` : "";
-  const clients = useSportPage<{ clients: Client[]; has_more: boolean }>(slug, selection ? null : `/manage/clients?${pagination}&search=${encodeURIComponent(search)}`);
-  const visits = useSportPage<VisitPage>(slug, selection ? `/manage/visits?${selection}&${pagination}` : null);
-  const calendar = useSportPage<{ counts: Record<string, number> }>(slug, `/manage/visits/calendar?month=${month}`);
-  const openClient = (id: number, name: string) => { setClient({ id, name }); setOffset(0); };
+  const clients = useSportPage<{ clients: Client[]; has_more: boolean }>(slug, selection ? null : `/manage/clients?${pagination}&${clientFilters}`);
+  const visits = useSportPage<VisitPage>(slug, day && !client ? `/manage/visits?day=${day}&${pagination}` : null);
+  const historyFilter = client?.participantId ? `participant_id=${client.participantId}` : `client_booking=${client?.id}`;
+  const history = useSportPage<{ bookings: ClientBooking[]; total: number }>(slug,
+    client ? `/manage/bookings?${historyFilter}&page=${historyPage}` : null);
+  const calendar = useSportPage<{ counts: Record<string, number> }>(slug, trackAttendance && slug !== "sparta" ? `/manage/visits/calendar?month=${month}` : null);
+  const openClient = (id: number, name: string, participantId?: number, phone?: string) => { setClient({ id, name, participantId, phone }); setOffset(0); setHistoryPage(1); };
   const selectDay = (date: string) => { setDay(date); setClient(null); setOffset(0); };
 
+  const [activePage, setActivePage] = useState(1);
+  const [activeDate, setActiveDate] = useState("");
+  const [activeName, setActiveName] = useState("");
+  const [minAge, setMinAge] = useState("");
+  const [maxAge, setMaxAge] = useState("");
+  const [activeGym, setActiveGym] = useState("");
+  const activeParams = new URLSearchParams({ page: String(activePage) });
+  if (activeDate) activeParams.set("as_of", activeDate);
+  if (activeName) activeParams.set("name", activeName);
+  if (/^(?:[5-9]|1[0-7])$/.test(minAge)) activeParams.set("min_age", minAge);
+  if (/^(?:[5-9]|1[0-7])$/.test(maxAge)) activeParams.set("max_age", maxAge);
+  if (activeGym) activeParams.set("gym", activeGym);
+  const active = useSportPage<{ members: { id: number; name: string; representative: string | null; phone: string }[]; asOf: string; total: number; has_more: boolean }>(
+    slug, `/manage/active-members?${activeParams}`,
+  );
   return <section aria-labelledby="admin-clients-title">
     <h1 id="admin-clients-title" className="adm-h">Клиенты</h1>
-    <div className="admin-clients-layout">
-      <div className="admin-calendar-pane">
+    {!selection && slug === "sparta" && <div className="admin-active-toolbar">
+      <label>Список клиентов<select value={cohort} onChange={event => { setCohort(event.target.value); setOffset(0); }}>
+        <option value="active">Активные абонементы</option><option value="trial">Посетили пробное</option><option value="all">Все клиенты</option>
+      </select></label>
+      {cohort === "active" && <label>Месяц<input type="month" value={clientMonth} onChange={event => { setClientMonth(event.target.value || current.slice(0, 7)); setOffset(0); }} /></label>}
+      {cohort === "active" && <>
+        <label>Возраст<input type="number" min="5" max="120" value={cohortAge} onChange={e => { setCohortAge(e.target.value); setOffset(0); }}/></label>
+        <label>Зал<select value={cohortGym} onChange={e => { setCohortGym(e.target.value); setOffset(0); }}><option value="">Все</option>{gyms.map(g => <option key={g.id}>{g.address}</option>)}</select></label>
+        <label>Тренер<input value={cohortCoach} onChange={e => { setCohortCoach(e.target.value); setOffset(0); }}/></label></>}
+    </div>}
+    {!selection && <ReportLinks slug={slug} path="/manage/clients" filters={clientFilters} />}
+    <ManualClient slug={slug} onOpen={(id, name, phone) => openClient(id, name, id, phone)} />
+    {slug !== "sparta" && <details className="admin-editor admin-active-members">
+      <summary>Активные участники</summary>
+      <div className="admin-active-toolbar">
+      <label>Дата проверки <input type="date" value={activeDate || active.data?.asOf || current} onChange={(event) => {
+        setActiveDate(event.target.value); setActivePage(1);
+      }} /></label>
+      <label>ФИО <input type="search" value={activeName} maxLength={100} onChange={(event) => { setActiveName(event.target.value); setActivePage(1); }} /></label>
+      <label>Возраст от <input type="number" min={5} max={17} value={minAge} onChange={(event) => { setMinAge(event.target.value); setActivePage(1); }} /></label>
+      <label>до <input type="number" min={5} max={17} value={maxAge} onChange={(event) => { setMaxAge(event.target.value); setActivePage(1); }} /></label>
+      <label>Закреплённый зал <select value={activeGym} onChange={(event) => { setActiveGym(event.target.value); setActivePage(1); }}>
+        <option value="">Все</option>{gyms.map((gym) => <option key={gym.id} value={gym.address}>{gym.address}</option>)}
+      </select></label>
+      {activeDate && <button className="admin-secondary" type="button" onClick={() => { setActiveDate(""); setActivePage(1); }}>Сегодня</button>}
+      {active.data && <p>Уникальных участников: <strong>{active.data.total}</strong></p>}
+      </div>
+      {active.error && <p role="alert">{active.error}</p>}
+      {active.data?.members.map((member) => <p key={member.id}><button className="admin-text-button" onClick={() => openClient(member.id, member.name, member.id, member.phone)}>{member.name}</button> · {member.phone}{member.representative && member.representative !== member.name ? ` · ${member.representative}` : ""}</p>)}
+      {active.data?.total === 0 && <p>На эту дату нет активных участников.</p>}
+      {active.data && <AdminPagination page={activePage} total={active.data.total} onChange={setActivePage} />}
+    </details>}
+    <div className="admin-clients-layout" style={slug === "sparta" || !trackAttendance ? { gridTemplateColumns: "1fr" } : undefined}>
+      {trackAttendance && slug !== "sparta" && <div className="admin-calendar-pane">
         <Calendar current={current} month={month} day={day} counts={calendar.data?.counts ?? {}}
           changeMonth={setMonth} selectDay={selectDay} />
         {calendar.error && <DataMessage error={calendar.error} retry={calendar.retry} />}
-      </div>
-      <section className="admin-data-panel" aria-label={client ? "История посещений клиента" : day ? "Посещения за день" : "Список клиентов"}>
+      </div>}
+      <section className="admin-data-panel" aria-label={client ? "История записей клиента" : day ? "Посещения за день" : "Список клиентов"}>
         <div className="admin-data-head">
           {(day || client) && <button className="admin-text-button" onClick={() => { setDay(""); setClient(null); setOffset(0); }}><span aria-hidden="true">← </span>К полному списку клиентов</button>}
           {client && day && <button className="admin-text-button" onClick={() => { setClient(null); setOffset(0); }}>К посещениям {shortDate(day)}</button>}
           <h2 className="adm-sub">{client?.name ?? (day ? `Посещения ${shortDate(day)}` : "Все клиенты")}</h2>
-          {client && <p className="admin-hint">История посещений клуба</p>}
+          {client?.participantId && onPayment && <button className="admin-secondary" type="button" onClick={() => onPayment(client)}>Выставить счёт или внести оплату</button>}
           {!day && !client && <input className="record-search" type="search" aria-label="Поиск клиентов" placeholder="Имя или телефон"
             maxLength={160} value={search} onChange={(event) => { setSearch(event.target.value); setOffset(0); }} />}
         </div>
-        {selection ? <>
+        {client ? <>
+          {client.participantId && <ClientCard key={client.participantId} slug={slug} participantId={client.participantId} />}
+          <h3 className="adm-sub">История записей</h3>
+          {!history.data ? <DataMessage error={history.error} retry={history.retry} /> : history.data.bookings.length ? <ul className="admin-report-list">
+            {history.data.bookings.map((row) => <li key={row.id}><details>
+              <summary>{row.discipline || row.kind} · {bookingLabels[row.status] || row.status}</summary>
+              <p>{row.kind} · {row.gym || "Зал не назначен"}{row.coach && ` · ${row.coach}`}</p>
+              <p>{row.date ? `${shortDate(row.date)} ${row.time}` : "Нужно согласовать время"}</p>
+              {onBookingPayment && row.kind === "individual" && row.status !== "cancelled" && <button className="admin-secondary" type="button" onClick={() => onBookingPayment(row)}>Выставить счёт за занятие</button>}
+            </details></li>)}
+          </ul> : <p className="admin-data-message">Записей пока нет.</p>}
+          {history.data && <AdminPagination page={historyPage} total={history.data.total} onChange={setHistoryPage} />}
+        </> : day ? <>
           {!visits.data ? <DataMessage error={visits.error} retry={visits.retry} /> : visits.data.visits.length > 0
             ? <VisitTable visits={visits.data.visits} selectClient={client ? undefined : openClient} />
             : <p className="admin-data-message">Отмеченных посещений пока нет.</p>}
@@ -130,15 +348,16 @@ export default function AdminClients({ slug, current }: { slug: string; current:
         </> : <>
           {!clients.data ? <DataMessage error={clients.error} retry={clients.retry} /> : clients.data.clients.length > 0
             ? <div className="admin-table-scroll"><table className="admin-data-table admin-directory-table">
-              <colgroup><col /><col /><col /><col /></colgroup>
-              <thead><tr><th scope="col">Клиент</th><th scope="col">Телефон</th><th scope="col">Визиты</th><th scope="col">Последний визит</th></tr></thead>
-              <tbody>{clients.data.clients.map((row) => <tr key={row.id}>
-                <td><button className="admin-text-button" onClick={() => openClient(row.id, row.name)}>{row.name}</button>
+              <thead><tr><th scope="col">Клиент</th><th scope="col">Телефон</th><th scope="col">Заявка</th><th scope="col">Зал</th><th scope="col">Абонемент</th><th scope="col">Оплата периода</th>{trackAttendance && <th scope="col">Визиты</th>}</tr></thead>
+              <tbody>{clients.data.clients.map((row) => <tr key={`${row.participant_id === null ? "legacy" : "participant"}:${row.id}`}>
+                <td><button className="admin-text-button" onClick={() => openClient(row.id, row.name, row.participant_id ?? undefined, row.phone)}>{row.name}</button>
                   {row.participant === "child" && <small>Контакт: {row.contact}</small>}</td>
-                <td><a href={`tel:${row.phone}`}>{row.phone}</a></td><td>{row.visits}</td><td>{shortDate(row.last_visit)}</td>
+                <td><a href={`tel:${row.phone}`}>{row.phone}</a></td><td>{row.booking_status ? bookingLabels[row.booking_status] || row.booking_status : "—"}</td>
+                <td>{row.gym || "—"}</td><td>{row.active ? "Активен" : "—"}</td><td>{row.payment_status ? paymentLabels[row.payment_status] : "—"}</td>
+                {trackAttendance && <td>{row.visits}{row.last_visit && <small>{shortDate(row.last_visit)}</small>}</td>}
               </tr>)}</tbody>
             </table></div>
-            : <p className="admin-data-message">{search ? "По этому запросу клиентов нет." : "Клиенты появятся после первой заявки."}</p>}
+            : <p className="admin-data-message">{search ? "По этому запросу клиентов нет." : "Клиентов пока нет."}</p>}
           <Pagination offset={offset} more={clients.data?.has_more} onChange={setOffset} />
         </>}
       </section>

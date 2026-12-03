@@ -121,7 +121,9 @@ def _coerce_part(value):
 
 
 @pytest.mark.parametrize("role", ROLES)
-def test_api_never_5xx(role, db_session, no_outbound):
+def test_api_never_5xx(role, db_session, no_outbound, monkeypatch):
+    from app.core.config import settings as app_settings
+    from app.core.worker import close_arq_pool
     from app.main import app
     from app.db import session as db_session_mod
 
@@ -143,6 +145,12 @@ def test_api_never_5xx(role, db_session, no_outbound):
             kw["headers"] = {**kw.get("headers", {}), **headers}
             req = client.build_request(**kw)
             req.read()   # multipart-тело — поток; без read() Schemathesis не может его прочитать
+            if req.method == "POST" and req.url.path == "/api/v1/payments/business/order":
+                # The quote is local and does not charge a payment. Exercise it
+                # with billing enabled while the outbound network guard is active.
+                with monkeypatch.context() as quote_settings:
+                    quote_settings.setattr(app_settings, "TKASSA_ENABLED", True)
+                    return loop.run_until_complete(client.send(req))
             return loop.run_until_complete(client.send(req))
 
         for op in _operations(schema):
@@ -168,8 +176,11 @@ def test_api_never_5xx(role, db_session, no_outbound):
         loop.run_until_complete(client.aclose())
         loop.run_until_complete(db_session_mod.engine.dispose())
     finally:
-        loop.close()
-        asyncio.set_event_loop(None)
+        try:
+            loop.run_until_complete(close_arq_pool())
+        finally:
+            loop.close()
+            asyncio.set_event_loop(None)
 
     REPORT.mkdir(parents=True, exist_ok=True)
     (REPORT / f"schemathesis-{role}.json").write_text(

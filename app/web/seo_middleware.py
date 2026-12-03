@@ -29,6 +29,9 @@ _TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.S | re.I)
 _DESC_RE = re.compile(
     r'<meta\s+name=["\']description["\']\s+content=["\'](.*?)["\']\s*/?>', re.S | re.I
 )
+_CLUB_IMAGE_RE = re.compile(
+    r'<meta\s+name=["\']sport:club-image["\']\s+content=["\'](.*?)["\']\s*/?>', re.S | re.I
+)
 
 SITE_NAME = "Руми"
 # Квадратный PNG: webp в превью показывают не все клиенты, а логотип узнаётся
@@ -63,7 +66,8 @@ def build_tags(path: str, page_html: str) -> str:
     desc_match = _DESC_RE.search(page_html)
     description = _attr(desc_match.group(1)) if desc_match else _attr(FALLBACK_DESCRIPTION)
 
-    image = f"{settings.PUBLIC_BASE_URL.rstrip('/')}{OG_IMAGE}"
+    club_image = _CLUB_IMAGE_RE.search(page_html)
+    image = _attr(club_image.group(1)) if club_image else f"{settings.PUBLIC_BASE_URL.rstrip('/')}{OG_IMAGE}"
     return (
         f'<link rel="canonical" href="{html_mod.escape(canonical, quote=True)}">'
         f'<meta property="og:type" content="website">'

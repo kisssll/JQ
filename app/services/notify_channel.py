@@ -251,7 +251,7 @@ async def enqueue_message(pool, channel: NotifyChannel, address, text: str, *,
         await pool.enqueue_job("send_email", address, subject, text, **kwargs)
     elif channel == NotifyChannel.VK:
         await pool.enqueue_job("send_vk_message", address, text,
-                               community=vk_community.Audience(audience).value)
+                               community=vk_community.Audience(audience).value, **kwargs)
     else:
         await pool.enqueue_job(task_for(channel), address, text, **kwargs)
 

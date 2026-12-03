@@ -62,6 +62,7 @@ ENV PYTHONUNBUFFERED=1 \
 # сборки, не дожидаясь, пока Docker Hub перевыпустит сам тег.
 RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends fonts-dejavu-core \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 

@@ -223,7 +223,7 @@ def render_business_checkout_page(plan: str = "business", user=None, for_master:
                             <button class="checkout-submit" id="submit-btn">
                                 {'Подключиться — год бесплатно' if m else 'Подключить салон'}
                             </button>
-                            <p class="checkout-note" id="submit-note">{'Первый год' if m else 'Первые 14 дней'} — бесплатно, карта не нужна. Дальше оплата — в кабинете, во вкладке «Тариф»: сами решаете, продолжать ли.</p>
+                            <p class="checkout-note" id="submit-note" role="status">{'Первый год' if m else 'Первые 14 дней'} — бесплатно, карта не нужна. Дальше оплата — в кабинете, во вкладке «Тариф»: сами решаете, продолжать ли.</p>
                         </div>
                         <div class="checkout-summary" id="tariff-card">
                             <h3 class="tariff-card-name" id="tariff-name">{e(active["name"])}</h3>
@@ -385,6 +385,11 @@ def render_business_checkout_page(plan: str = "business", user=None, for_master:
                 if (!data.requires_payment) {{
                     setNote('Пробный период запущен — открываем кабинет...');
                     window.location = data.redirect || '/business/dashboard';
+                    return;
+                }}
+                if (!data.payment_url) {{
+                    setNote('Ссылка на оплату недоступна. Попробуйте ещё раз.');
+                    btn.disabled = false; btn.style.opacity = '1';
                     return;
                 }}
                 setNote('Переходим к оплате…');

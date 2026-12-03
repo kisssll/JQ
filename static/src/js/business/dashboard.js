@@ -174,6 +174,11 @@ window.confirmBusinessOrder = confirmBusinessOrder;
                         window.location.reload();
                         return;
                     }
+                    if (!data.payment_url) {
+                        setNote('Ссылка на оплату недоступна. Попробуйте ещё раз.');
+                        this.disabled = false;
+                        return;
+                    }
                     setNote('Переходим к оплате…');
                     window.location = data.payment_url;
                 } catch (e) {
@@ -202,8 +207,8 @@ window.confirmBusinessOrder = confirmBusinessOrder;
                         }),
                     });
                     const data = await res.json().catch(() => ({}));
-                    if (!res.ok) {
-                        setNote(data.detail || 'Не удалось подготовить оплату.');
+                    if (!res.ok || !data.payment_url) {
+                        setNote(data.detail || 'Не удалось открыть оплату. Попробуйте ещё раз.');
                         this.disabled = false;
                         return;
                     }

@@ -1,12 +1,12 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { sportRequest } from "./admin-api";
 
-export type ClubDocument = { id: string; title: string; url: string };
+export type ClubDocument = { id: string; title: string; url: string; published?: boolean };
 type Agreement = { title: string; text: string; version: string };
-export type TrainingAgreements = Record<"adult" | "minor", Agreement>;
+export type TrainingAgreements = Partial<Record<"adult" | "minor", Agreement>>;
 type DocumentData = { documents: ClubDocument[]; agreements: TrainingAgreements };
 
-export default function AdminDocuments({ slug, onSaved }: { slug: string; onSaved: (agreements: TrainingAgreements) => void }) {
+export default function AdminDocuments({ slug, onSaved }: { slug: string; onSaved: (data: DocumentData) => void }) {
   const [data, setData] = useState<DocumentData | null>(null);
   const [editing, setEditing] = useState<ClubDocument | null>(null);
   const [status, setStatus] = useState("");
@@ -26,7 +26,7 @@ export default function AdminDocuments({ slug, onSaved }: { slug: string; onSave
     try {
       const updated = await sportRequest<DocumentData>(slug, path, { method, body });
       setData(updated);
-      onSaved(updated.agreements);
+      onSaved(updated);
       setEditing(null);
       setStatus("Изменения сохранены.");
       return true;
@@ -42,6 +42,7 @@ export default function AdminDocuments({ slug, onSaved }: { slug: string; onSave
     event.preventDefault();
     const form = event.currentTarget;
     const body = new FormData(form);
+    body.set("published", String(body.get("published") === "on"));
     const file = body.get("file");
     if (file instanceof File && !file.size && editing) body.delete("file");
     if (await save(editing ? `/manage/documents/${editing.id}` : "/manage/documents", editing ? "PUT" : "POST", body)) form.reset();
@@ -58,6 +59,7 @@ export default function AdminDocuments({ slug, onSaved }: { slug: string; onSave
             <label>Название документа<input name="title" defaultValue={editing?.title ?? ""} maxLength={200} required /></label>
             <label>{editing ? "Заменить файл" : "Файл документа"}<input name="file" type="file" accept=".pdf,image/*" required={!editing} /></label>
           </div>
+          <label><input name="published" type="checkbox" defaultChecked={editing?.published ?? !editing} /> Опубликовать на сайте</label>
           <p className="admin-hint">PDF или изображение до 5 МБ.</p>
           <div className="admin-form-actions">
             <button className="btn btn-black" type="submit">Сохранить</button>
@@ -66,10 +68,14 @@ export default function AdminDocuments({ slug, onSaved }: { slug: string; onSave
         </fieldset>
       </form>
       <div className="admin-editor">
-        <h2 className="adm-sub">На сайте</h2>
+        <div className="admin-document-header">
+          <h2 className="adm-sub">Файлы клуба</h2>
+          <a href={`/sport/${encodeURIComponent(slug)}/documents`} target="_blank" rel="noopener noreferrer">Открыть страницу на сайте ↗</a>
+        </div>
         {!data.documents.length && <p>Файлы пока не добавлены.</p>}
-        {data.documents.map((document) => <div className="admin-site-item" key={document.id}>
+        {data.documents.map((document) => <div className="admin-site-item admin-document-row" key={document.id}>
           <a href={document.url} target="_blank" rel="noreferrer">{document.title}</a>
+          <span className="admin-document-status">{document.published === false ? "Черновик" : "Опубликован"}</span>
           <div className="admin-form-actions">
             <button className="admin-secondary" disabled={busy} onClick={() => setEditing(document)}>Изменить</button>
             <button className="admin-text-button" disabled={busy} onClick={() => {
@@ -81,14 +87,14 @@ export default function AdminDocuments({ slug, onSaved }: { slug: string; onSave
       <h2 className="adm-sub">Согласия при записи</h2>
       {(["adult", "minor"] as const).map((audience) => {
         const agreement = data.agreements[audience];
-        return <form className="admin-editor" key={audience + agreement.version} onSubmit={(event) => {
+        return <form className="admin-editor" key={audience + (agreement?.version ?? "")} onSubmit={(event) => {
           event.preventDefault();
           void save(`/manage/agreements/${audience}`, "PUT", new FormData(event.currentTarget));
         }}>
           <h3 className="adm-sub">{audience === "adult" ? "Совершеннолетний участник" : "Законный представитель"}</h3>
           <fieldset disabled={busy} className="admin-editor-grid">
-            <label className="admin-editor-wide">Название<input name="title" required maxLength={200} defaultValue={agreement.title} /></label>
-            <label className="admin-editor-wide">Полный текст<textarea name="text" rows={12} required maxLength={20000} defaultValue={agreement.text} /></label>
+            <label className="admin-editor-wide">Название<input name="title" required maxLength={200} defaultValue={agreement?.title} /></label>
+            <label className="admin-editor-wide">Полный текст<textarea name="text" rows={12} required maxLength={20000} defaultValue={agreement?.text} /></label>
             <button className="btn btn-black" type="submit">Сохранить согласие</button>
           </fieldset>
         </form>;

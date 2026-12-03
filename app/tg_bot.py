@@ -941,7 +941,7 @@ async def _link_existing_account(message: Message) -> None:
             message.from_user.id, _mask_phone(phone),
         )
         await message.answer(
-            "Номер подтверждён ✅\nВернитесь на сайт — регистрация продолжится сама.\n\n"
+            "Номер подтверждён ✅\nВернитесь на сайт и нажмите «Создать аккаунт».\n\n"
             "Кнопка «⚙️ Мои уведомления» внизу — управление подписками.",
             reply_markup=_menu_kb(),
         )

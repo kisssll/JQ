@@ -5,11 +5,22 @@
     if (!pw || !btn) return;
 
     var rules = {
-        len: function(v) { return v.length >= 8; },
+        len: function(v) { return Array.from(v).length >= 8; },
         lower: function(v) { return /[a-zа-яё]/.test(v); },
         upper: function(v) { return /[A-ZА-ЯЁ]/.test(v); },
-        digit: function(v) { return /[0-9]/.test(v); }
+        digit: function(v) { return /\p{Decimal_Number}/u.test(v); }
     };
+
+    if (document.getElementById('passwordHint')) {
+        pw.addEventListener('input', function () { pw.setCustomValidity(''); });
+        pw.form.addEventListener('submit', function (event) {
+            if (Object.values(rules).every(function (check) { return check(pw.value); })) return;
+            event.preventDefault();
+            pw.setCustomValidity('Используйте не меньше 8 символов, большую и маленькую буквы и цифру.');
+            pw.reportValidity();
+        });
+        return;
+    }
 
     function update() {
         var v = pw.value;

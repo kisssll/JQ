@@ -2,7 +2,7 @@
 from app.web.components.escaping import e
 import html
 from urllib.parse import quote
-from fastapi import APIRouter, Request, Depends
+from fastapi import APIRouter, Request, Depends, Form
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -64,7 +64,8 @@ async def sport_register_page(request: Request):
 
 @router.get("/sport/logout", response_class=HTMLResponse, include_in_schema=False)
 async def sport_logout_page(request: Request):
-    return await logout(request, "/sport/")
+    target = "/sport/sparta" if request.query_params.get("club") == "sparta" else "/sport/"
+    return await logout(request, target)
 
 
 @router.get("/sport/forgot-password", response_class=HTMLResponse, include_in_schema=False)
@@ -207,20 +208,104 @@ async def sport_profile_page(request: Request, db: AsyncSession = Depends(get_db
     user = await get_current_user_from_cookie(request, db)
     if not user:
         return RedirectResponse(url="/sport/login?redirect=/sport/profile", status_code=302)
-    from app.services.cabinet_badge import load_badges
-    from app.web.pages.profile import render_profile_page
-    departure = None
-    if user:
-        from app.services.departure import plan_account_departure
-        departure = await plan_account_departure(db, user)
-    return HTMLResponse(content=render_profile_page(
-        user,
-        success=request.query_params.get("success"),
-        error=request.query_params.get("error"),
-        badges=await load_badges(db, user),
-        departure=departure,
-        sport=True,
+    return await profile_page(request, db)
+
+
+async def _sport_profile_clubs(db, user):
+    from app.models.sport import SportCoach, SportGymMember, SportOrganization
+
+    memberships = (await db.execute(select(SportOrganization.slug, SportOrganization.name, SportGymMember.role)
+        .join(SportGymMember, SportGymMember.organization_id == SportOrganization.id)
+        .where(SportGymMember.user_id == user.id, SportGymMember.is_active.is_(True),
+               SportOrganization.order_access()))).all()
+    coaching = (await db.execute(select(SportOrganization.slug, SportOrganization.name)
+        .join(SportCoach, SportCoach.organization_id == SportOrganization.id)
+        .where(SportCoach.user_id == user.id, SportCoach.is_active.is_(True), SportOrganization.order_access()))).all()
+    roles = {"owner": "Владелец", "manager": "Управляющий", "admin": "Администратор"}
+    clubs = [(slug, name, roles.get(role, role)) for slug, name, role in memberships]
+    clubs.extend((slug, name, "Тренер") for slug, name in coaching if slug not in {item[0] for item in clubs})
+    return clubs
+
+
+@router.post("/sport/profile", include_in_schema=False)
+async def sport_profile_save(request: Request, full_name: str = Form(""), db: AsyncSession = Depends(get_db)):
+    user = await get_current_user_from_cookie(request, db)
+    if not user:
+        return RedirectResponse("/sport/login?redirect=/sport/profile", status_code=303)
+    from app.api.v1.endpoints.users import clean_full_name
+    name = clean_full_name(full_name)
+    if name is None:
+        return RedirectResponse("/sport/profile?error=bad_name", status_code=303)
+    user.full_name = name
+    await db.commit()
+    return RedirectResponse("/sport/profile?success=updated", status_code=303)
+
+
+_SPORT_CLUB_PUBLIC_PAGES = {"gyms", "coaches", "disciplines", "schedule", "prices", "gallery", "documents"}
+
+
+async def _sport_club_panel_access(db: AsyncSession, club, user) -> bool:
+    if user is None:
+        return False
+    from app.models.sport import SportCoach, SportGymMember
+
+    member_id = await db.scalar(select(SportGymMember.id).where(
+        SportGymMember.organization_id == club.id,
+        SportGymMember.user_id == user.id,
+        SportGymMember.is_active.is_(True),
     ))
+    if member_id is not None:
+        return True
+    coach_id = await db.scalar(select(SportCoach.id).where(
+        SportCoach.organization_id == club.id,
+        SportCoach.user_id == user.id,
+        SportCoach.is_active.is_(True),
+    ))
+    return coach_id is not None
+
+
+def _sport_club_cabinet_location(request: Request, slug: str) -> str:
+    from urllib.parse import urlencode
+
+    inputs = request.query_params
+    params = {} if slug == "sparta" else {"club": slug}
+    source = inputs.get("from")
+    if source in _SPORT_CLUB_PUBLIC_PAGES:
+        params["from"] = source
+    if source == "schedule" and 0 < len(inputs.get("coach", "")) <= 160:
+        params["coach"] = inputs["coach"]
+    if 0 < len(inputs.get("tariff", "")) <= 64:
+        params["tariff"] = inputs["tariff"]
+    booking = inputs.get("booking", "")
+    if 0 < len(booking) <= 10 and booking.isascii() and booking.isdecimal():
+        params["booking"] = booking
+    if slug == "sparta" and inputs.get("section") in {"profile", "athletes", "training", "payment"}:
+        params["section"] = inputs["section"]
+    path = "/sport/sparta/account" if slug == "sparta" else "/sport/bookings"
+    return f"{path}?{urlencode(params)}" if params else path
+
+
+async def _render_sport_club_cabinet(request: Request, db: AsyncSession, club, user):
+    from urllib.parse import quote, urlencode
+
+    from app.services.sport_clock import sport_club_timezone
+    from app.web.pages.sport import render_sport_gym_template
+
+    if not user:
+        location = _sport_club_cabinet_location(request, club.slug)
+        return RedirectResponse("/sport/login?redirect=" + quote(location, safe=""), status_code=302)
+    source = request.query_params.get("from")
+    if source == "documents" and not any(doc.get("published", True) for doc in club.site_documents or []):
+        source = None
+    back = f"/sport/{club.slug}" + (f"/{source}" if source in _SPORT_CLUB_PUBLIC_PAGES else "")
+    coach = request.query_params.get("coach", "")
+    if source == "schedule" and 0 < len(coach) <= 160:
+        back += "?" + urlencode({"coach": coach})
+    return HTMLResponse(render_sport_gym_template(
+        slug=club.slug, name=club.name, city=club.city, logo_url=club.logo_url,
+        authenticated=True, timezone=sport_club_timezone(club).key, cabinet_return=back,
+        can_open_panel=await _sport_club_panel_access(db, club, user),
+    ), headers={"Cache-Control": "private, no-store"})
 
 
 @router.get("/sport/bookings", response_class=HTMLResponse, include_in_schema=False)
@@ -228,6 +313,17 @@ async def sport_profile_page(request: Request, db: AsyncSession = Depends(get_db
 async def sport_bookings_page(request: Request, db: AsyncSession = Depends(get_db)):
     """Мои записи в контексте Руми Спорт."""
     user = await get_current_user_from_cookie(request, db)
+    slug = request.query_params.get("club", "")
+    if slug and len(slug) <= 80:
+        from app.models.sport import SportOrganization
+
+        club = await db.scalar(select(SportOrganization).where(
+            SportOrganization.slug == slug, SportOrganization.is_published.is_(True), SportOrganization.order_access(),
+        ))
+        if club:
+            if club.slug == "sparta":
+                return RedirectResponse(_sport_club_cabinet_location(request, slug), status_code=302)
+            return await _render_sport_club_cabinet(request, db, club, user)
     if not user:
         return RedirectResponse(url="/sport/login?redirect=/sport/bookings", status_code=302)
     from app.web.pages.bookings import render_bookings_page
@@ -307,7 +403,7 @@ async def sport_business_dashboard_page(
 
 @router.get("/sport/sparta", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/sport/sparta/", response_class=HTMLResponse, include_in_schema=False)
-async def sparta_sport_page(db: AsyncSession = Depends(get_db)):
+async def sparta_sport_page(request: Request, db: AsyncSession = Depends(get_db)):
     from app.models.sport import (
         SportCoach,
         SportDiscipline,
@@ -317,6 +413,7 @@ async def sparta_sport_page(db: AsyncSession = Depends(get_db)):
         SportVenue,
     )
     from app.web.pages.sport import render_sport_gym_template
+    from app.services.sport_clock import sport_club_timezone
 
     organization = (
         await db.execute(
@@ -330,6 +427,9 @@ async def sparta_sport_page(db: AsyncSession = Depends(get_db)):
         return HTMLResponse(content=render_status_page(
             404, "Страница не найдена", "Организация не опубликована.", sport=True,
         ), status_code=404)
+
+    if request.url.path.rstrip("/") == "/sport/sparta/account":
+        return await _render_sport_club_cabinet(request, db, organization, await get_current_user_from_cookie(request, db))
 
     venues = (
         await db.execute(
@@ -379,12 +479,14 @@ async def sparta_sport_page(db: AsyncSession = Depends(get_db)):
         disciplines=disciplines,
         plans=plans,
         gallery=gallery,
-    ))
+        timezone=sport_club_timezone(organization).key,
+        authenticated=bool(await get_current_user_from_cookie(request, db)),
+    ), headers={"Cache-Control": "private, no-store"})
 
 
 @router.get("/sport/sparta/{path:path}", response_class=HTMLResponse, include_in_schema=False)
-async def sparta_sport_subpage(path: str, db: AsyncSession = Depends(get_db)):
-    return await sparta_sport_page(db)
+async def sparta_sport_subpage(path: str, request: Request, db: AsyncSession = Depends(get_db)):
+    return await sparta_sport_page(request, db)
 
 
 @router.get("/sport/{slug}", response_class=HTMLResponse, include_in_schema=False)
@@ -403,6 +505,7 @@ async def sport_organization_page(
         SportVenue,
     )
     from app.web.pages.sport import render_sport_gym_template
+    from app.services.sport_clock import sport_club_timezone
 
     organization = (
         await db.execute(
@@ -492,7 +595,9 @@ async def sport_organization_page(
         disciplines=disciplines,
         plans=plans,
         gallery=gallery,
-    ))
+        timezone=sport_club_timezone(organization).key,
+        authenticated=bool(await get_current_user_from_cookie(request, db)),
+    ), headers={"Cache-Control": "private, no-store"})
 
 
 @router.get("/sport/{slug}/{path:path}", response_class=HTMLResponse, include_in_schema=False)
@@ -502,6 +607,8 @@ async def sport_organization_subpage(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ):
+    if path.rstrip("/") == "account":
+        return RedirectResponse(_sport_club_cabinet_location(request, slug), status_code=302)
     return await sport_organization_page(slug, request, db)
 
 
@@ -690,17 +797,38 @@ async def profile_page(request: Request, db: AsyncSession = Depends(get_db)):
         # Что уйдёт вместе с аккаунтом — до кнопки, а не после (решение 0016).
         from app.services.departure import plan_account_departure
         departure = await plan_account_departure(db, user)
-    direction = request.query_params.get("direction")
+    sport_route = request.url.path.rstrip("/") == "/sport/profile"
+    direction = "sport" if sport_route else request.query_params.get("direction")
+    if not direction and request.cookies.get("sport_profile_return") and ("success" in request.query_params or "error" in request.query_params):
+        direction = "sport"
+    sparta_entry = direction == "sport" and request.query_params.get("club") == "sparta"
+    sparta_return = sparta_entry or (
+        not direction and request.cookies.get("rumi_profile_club") == "sparta"
+        and ("success" in request.query_params or "error" in request.query_params)
+    )
     if not direction and request.cookies.get("rumi_direction") == "sport":
         direction = "sport"
-    return HTMLResponse(content=render_profile_page(
+    response = HTMLResponse(content=render_profile_page(
         user,
         success=request.query_params.get("success"),
         error=request.query_params.get("error"),
         badges=await load_badges(db, user),
         departure=departure,
-        sport=(direction == "sport"),
+        sport=direction == "sport" or sparta_return,
+        sparta_return=sparta_return,
+        sport_clubs=await _sport_profile_clubs(db, user) if user and (direction == "sport" or sparta_return) else None,
     ))
+    if sport_route and user:
+        response.set_cookie("sport_profile_return", "1", path="/profile", max_age=3600,
+                            httponly=True, secure=settings.COOKIE_SECURE, samesite="lax")
+    elif direction != "sport" and request.cookies.get("sport_profile_return"):
+        response.delete_cookie("sport_profile_return", path="/profile")
+    if sparta_entry and user:
+        response.set_cookie("rumi_profile_club", "sparta", path="/profile", max_age=3600,
+                            httponly=True, secure=settings.COOKIE_SECURE, samesite="lax")
+    elif not sparta_return and request.cookies.get("rumi_profile_club"):
+        response.delete_cookie("rumi_profile_club", path="/profile")
+    return response
 
 
 @router.get("/bookings", response_class=HTMLResponse)

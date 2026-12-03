@@ -1,4 +1,20 @@
 .adm {
+  --sport-background: #fff;
+  --sport-surface: #fff;
+  --sport-surface-alt: #f0f3f8;
+  --sport-text: #101d33;
+  --sport-heading: #101d33;
+  --sport-body: #495a74;
+  --sport-muted: #495a74;
+  --sport-border: #dae2ef;
+  --sport-border-strong: #bdcbe0;
+  --sport-accent: #1642d8;
+  --sport-accent-hover: #1237b6;
+  --sport-accent-light: #dcfa9d;
+  --sport-accent-text: #143bbf;
+  --sport-accent-muted: #1642d880;
+  --sport-dark: #101d33;
+  --sport-btn-text: #fff;
   --ink: var(--sport-heading);
   --soft: var(--sport-background);
   --gray: var(--sport-muted);
@@ -12,8 +28,16 @@
 
 .adm .adm-side {
   background: var(--sport-dark);
-  color: var(--color-on-dark);
+  color: #fff;
 }
+
+.adm .adm-side-heading { display: flex; align-items: center; justify-content: space-between; gap: .75rem; min-width: 0; }
+.adm .adm-logo { min-width: 0; overflow-wrap: anywhere; }
+.adm .adm-site-link { display: block; margin: 1rem 0 0; padding: .65rem .75rem; border: 1px solid #6c7d98; border-radius: 8px; color: #fff; text-align: left; text-decoration: none; font-size: .85rem; font-weight: 700; }
+.adm .adm-site-link:hover { background: var(--sport-accent-light); color: var(--sport-heading); }
+.adm .adm-menu-toggle { display: none; }
+.adm .adm-side nav { min-height: 0; margin-top: 1rem; overflow-y: auto; overscroll-behavior: contain; }
+.adm .adm-side nav button { flex-shrink: 0; }
 
 .adm .adm-logo {
   font-family: var(--font-body);
@@ -24,7 +48,7 @@
 
 .adm .adm-logo small,
 .adm .adm-side nav button,
-.adm .adm-exit { color: color-mix(in srgb, var(--color-on-dark) 82%, var(--sport-dark)); }
+.adm .adm-exit { color: #f0f3f8; }
 
 .adm .adm-logo small { font-size: 0.8125rem; }
 
@@ -40,7 +64,8 @@
 }
 
 .adm .adm-side nav button.on {
-  box-shadow: inset 3px 0 0 var(--sport-accent);
+  box-shadow: none;
+  font-weight: 700;
 }
 
 .adm .adm-side nav i {
@@ -59,9 +84,67 @@
 }
 
 .adm .adm-main {
-  background:
-    radial-gradient(circle at 100% 0, var(--sport-glow) 0 18rem, transparent 18.1rem),
-    var(--sport-background);
+  background: var(--sport-background);
+  padding: 1.25rem clamp(1.25rem, 2.55vw, 2.5rem) 2rem;
+  min-width: 0;
+}
+
+.adm .admin-context {
+  margin: 0 0 0.75rem;
+  color: var(--sport-muted);
+  font-size: 0.8125rem;
+}
+
+.adm .club-overview-panel .overview-intro { margin: 0.4rem 0 1rem; }
+.adm .club-overview-panel .overview-intro,
+.adm .club-overview-panel .overview-counts { color: var(--sport-muted); }
+
+.adm .club-overview-panel .kpis {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.adm .club-overview-panel .overview-action {
+  background: var(--sport-accent);
+  color: var(--sport-btn-text);
+}
+
+.adm .club-overview-panel .overview-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  margin: 0 0 1.25rem;
+  padding: 0;
+  list-style: none;
+}
+
+.adm .club-overview-panel .overview-venues {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  text-align: left;
+  font-size: 0.875rem;
+}
+
+.adm .club-overview-panel .overview-venues th,
+.adm .club-overview-panel .overview-venues td {
+  padding: 0.85rem clamp(0.35rem, 1.3vw, 0.8rem);
+  overflow-wrap: anywhere;
+}
+.adm .club-overview-panel .overview-venues thead th { background: var(--sport-surface-alt); color: var(--sport-muted); }
+.adm .club-overview-panel .overview-venues thead th:first-child { border-radius: 0.5rem 0 0 0.5rem; }
+.adm .club-overview-panel .overview-venues thead th:last-child { border-radius: 0 0.5rem 0.5rem 0; }
+.adm .club-overview-panel .overview-venues tbody tr > * { border-bottom: 1px solid #dae2ef; }
+.adm .club-overview-panel .overview-action {
+  margin-top: 2.75rem;
+  border: 0;
+  border-radius: 0.7rem;
+  padding: 0.85rem 1.25rem;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
 }
 
 .adm .adm-h,
@@ -75,7 +158,9 @@
 }
 
 .adm .adm-h {
+  margin: 0;
   font-size: clamp(1.85rem, 3.2vw, 2.65rem);
+  font-weight: 750;
 }
 
 .adm .adm-sub {
@@ -101,13 +186,19 @@
   border-radius: var(--radius-16);
   background: var(--sport-surface);
   color: var(--sport-text);
-  box-shadow: 0 0.35rem 1.25rem var(--sport-shadow-soft);
+  box-shadow: none;
 }
 
 .adm .kpi {
   min-width: 0;
-  padding: 1.25rem;
+  min-height: 6.5rem;
+  padding: 0.9rem;
+  border: 0;
+  border-radius: 0.8rem;
+  background: var(--sport-surface-alt);
 }
+
+.adm .kpi b { font-size: clamp(1.35rem, 2.7vw, 1.9rem); }
 
 .adm .kpi span,
 .adm .admin-insights span,
@@ -161,7 +252,7 @@
 .adm .account-card form select {
   border: 1px solid var(--sport-border-strong);
   border-radius: var(--radius-8);
-  background: var(--sport-surface);
+  background: var(--sport-surface-alt);
   color: var(--sport-text);
 }
 
@@ -184,7 +275,7 @@
   color: var(--sport-heading);
 }
 
-.adm .seg button.on {
+.adm .seg button:is(.on, [aria-pressed="true"]) {
   background: var(--sport-accent);
   color: var(--sport-btn-text);
 }
@@ -242,6 +333,14 @@
   transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
+.adm .btn {
+  height: auto;
+  min-height: 2.85rem;
+  padding: 0.65rem 1.15rem;
+  text-transform: none;
+  letter-spacing: normal;
+}
+
 .adm .acts button:hover,
 .adm .btn-black:hover,
 .adm .btn-red:hover,
@@ -295,8 +394,13 @@
 
 .adm .week-day-head {
   border: 0;
-  background: var(--sport-dark);
-  color: var(--color-on-dark);
+  background: var(--sport-surface-alt);
+  color: var(--sport-heading);
+}
+
+.adm .admin-schedule-selected .week-day-head {
+  background: var(--sport-accent);
+  color: var(--sport-btn-text);
 }
 
 .adm .week-class {
@@ -319,6 +423,43 @@
 .adm .week-class-off {
   border-left-color: var(--sport-muted);
 }
+
+.adm .admin-schedule-week .week-class {
+  border: 0;
+}
+
+.adm .admin-training-colors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.4rem 0.2rem;
+}
+
+.adm .admin-training-colors input[type="radio"] {
+  appearance: none;
+  width: 2.2rem;
+  height: 2.2rem;
+  margin: 0;
+  border: 1px solid var(--sport-border-strong);
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.adm .admin-training-colors input:checked {
+  border-color: var(--sport-heading);
+  box-shadow: inset 0 0 0 3px white, inset 0 0 0 5px var(--sport-heading);
+}
+
+.adm .admin-empty {
+  margin-top: 1.25rem;
+  padding: clamp(1rem, 3vw, 2rem);
+  border-radius: var(--radius-16);
+  background: var(--sport-surface-alt);
+  color: var(--sport-muted);
+}
+
+.adm .admin-empty h2 { margin: 0 0 0.5rem; color: var(--sport-heading); }
+.adm .admin-empty p { margin: 0; }
 
 .adm .tr a {
   color: var(--sport-accent-text);
@@ -452,7 +593,10 @@
 }
 
 @media (max-width: 860px) {
+  .adm { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
   .adm .adm-side {
+    position: static;
+    height: auto;
     align-items: stretch;
     flex-direction: column;
     gap: 0.75rem;
@@ -552,10 +696,11 @@
 .admin-data-table td small { display: block; color: var(--sport-muted); margin-top: 0.2rem; font-size: 0.8125rem; }
 .admin-data-table a, .admin-staff-card a { color: var(--sport-accent-text); text-decoration: underline; text-underline-offset: 0.15em; }
 .admin-data-table a { white-space: nowrap; }
+.admin-data-table.admin-directory-table { min-width: 46rem; }
 .admin-text-button { text-align: left; color: var(--sport-accent-text); font-weight: 650; font-size: 0.875rem; }
 .admin-text-button:hover { text-decoration: underline; text-underline-offset: 0.15em; }
 .admin-data-message { color: var(--sport-muted); margin: 0; padding: 1rem; font-size: 0.875rem; }
-.admin-pagination { justify-content: flex-end; padding: 0.8rem 1rem; color: var(--sport-muted); font-size: 0.875rem; }
+.admin-pagination { justify-content: flex-end; padding: 0.8rem 0; color: var(--sport-muted); font-size: 0.875rem; }
 .admin-secondary {
   border: 1px solid var(--sport-border-strong);
   border-radius: var(--radius-8);
@@ -568,9 +713,25 @@
 }
 .adm button:disabled { cursor: default; opacity: 0.57; }
 
-.admin-staff-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 1rem; margin-top: 1.4rem; }
-.admin-staff-card { display: flex; flex-direction: column; align-items: flex-start; gap: 0.6rem; padding: 1rem; }
-.admin-staff-identity, .admin-staff-photo-row { display: flex; align-items: center; flex-wrap: wrap; gap: 0.7rem; }
+.admin-staff-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.25rem;
+  margin-top: 1.75rem;
+}
+.adm .admin-staff-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.6rem;
+  padding: clamp(1rem, 2vw, 1.4rem);
+  border: 0;
+  background: var(--sport-surface-alt);
+  box-shadow: none;
+}
+.admin-staff-identity, .admin-staff-photo-row { display: flex; align-items: center; gap: 0.7rem; }
+.admin-staff-identity > :first-child { flex-shrink: 0; }
+.admin-staff-identity h2 { overflow-wrap: anywhere; }
 .admin-staff-identity img, .admin-staff-placeholder, .admin-staff-photo-row img { width: 3.3rem; height: 3.3rem; border-radius: 50%; object-fit: cover; }
 .admin-staff-placeholder { display: grid; place-items: center; background: var(--sport-accent-light); color: var(--sport-accent-text); font-size: 1.35rem; }
 .admin-staff-card p { margin: 0; color: var(--sport-muted); font-size: 0.875rem; }
@@ -589,6 +750,13 @@
 .admin-editor-dialog::backdrop { background: rgba(0, 0, 0, 0.56); }
 .admin-editor-dialog .admin-editor { margin: 0; border: 0; padding: clamp(1rem, 4vw, 2rem); }
 .admin-editor-dialog .admin-hint { margin-bottom: 1rem; }
+.admin-dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: .75rem; margin-bottom: 1rem; }
+.admin-schedule-detail-list { display: grid; gap: .75rem; padding-left: 1.25rem; }
+.admin-schedule-detail-list li > span { display: block; }
+.admin-club-description { white-space: pre-wrap; overflow-wrap: anywhere; }
+.admin-venue-photos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 1rem; padding: 0; list-style: none; }
+.admin-venue-photos img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 6px; }
+.admin-venue-photos .admin-form-actions { margin-top: .5rem; }
 .adm .admin-editor .adm-sub { margin: 0 0 0.85rem; }
 .admin-editor fieldset { min-width: 0; border: 0; padding: 0; margin: 0; }
 .admin-editor-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 0.85rem; }
@@ -598,10 +766,85 @@
   width: 100%; min-width: 0; min-height: 2.5rem; padding: 0.5rem 0.65rem; font: inherit;
   color: var(--sport-text); background: var(--sport-surface); border: 1px solid var(--sport-border-strong); border-radius: var(--radius-8);
 }
+.adm .admin-editor-grid :is(input:not([type="checkbox"]), select, textarea) {
+  background: var(--sport-surface-alt);
+}
 .admin-editor-grid input[type="checkbox"] { accent-color: var(--sport-accent); width: 1rem; height: 1rem; }
 .admin-editor-grid .day-checks { display: flex; flex-wrap: wrap; gap: 0.3rem 0.55rem; margin-top: 0.25rem; }
 .admin-editor-grid .day-checks label, .admin-editor-grid .admin-check { display: flex; flex-direction: row; align-items: center; }
 .admin-editor-grid textarea { resize: vertical; }
+.adm .admin-pagination {
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+.adm .admin-pagination button:disabled { opacity: 0.55; cursor: default; }
+.adm .admin-pagination button:disabled:hover { background: var(--sport-surface); }
+.admin-field {
+  display: grid;
+  gap: 0.35rem;
+  width: min(100%, 22rem);
+  margin-top: 1rem;
+  font-size: 0.875rem;
+  color: var(--sport-heading);
+}
+.admin-field select {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.625rem;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--sport-border-strong);
+  border-radius: var(--radius-8);
+  background: var(--sport-surface-alt);
+  color: var(--sport-text);
+  font: inherit;
+}
+.admin-individual, .admin-reports { max-width: 82rem; }
+.admin-individual-window, .admin-report-filters { align-items: end; }
+.admin-individual-window + .admin-individual-window {
+  border-top: 1px solid var(--sport-border);
+  margin-top: 0.8rem;
+  padding-top: 0.8rem;
+}
+.admin-individual-window > button, .admin-report-filters > button { justify-self: start; }
+.admin-reports > .admin-secondary {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  text-decoration: none;
+}
+.admin-report-panels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: 1rem;
+  margin-block: 1rem;
+}
+.admin-report-panels .admin-editor { margin: 0; }
+.admin-reports dl { display: grid; gap: 0.5rem; margin-block: 0.75rem; }
+.admin-reports dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 0.5rem 1rem;
+}
+.admin-reports dd { margin: 0; font-weight: 650; }
+.admin-reports > p { overflow-wrap: anywhere; }
+.admin-report-list {
+  display: grid;
+  margin-block: 1rem;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--sport-border);
+  border-radius: var(--radius-16);
+}
+.admin-report-list li {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 0.4rem 1rem;
+  padding: 0.8rem 1rem;
+  overflow-wrap: anywhere;
+}
+.admin-report-list li + li { border-top: 1px solid var(--sport-border); }
+.admin-report-list small { display: block; color: var(--sport-muted); }
 .admin-editor-wide { grid-column: 1 / -1; }
 .admin-editor .admin-form-actions { margin-top: 0.9rem; }
 .admin-editor-grid > * { min-width: 0; }
@@ -628,12 +871,33 @@
 .admin-site-item { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem 1rem; padding: .6rem 0; }
 .admin-site-item + .admin-site-item { border-top: 1px solid var(--sport-border); }
 .admin-site-item .admin-form-actions { margin: 0; }
+.admin-document-header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .5rem 1rem; margin-bottom: .75rem; }
+.admin-document-header .adm-sub { margin: 0; }
+.admin-document-row { display: grid; grid-template-columns: minmax(0, 1fr) 8rem auto; }
+.admin-document-row > a { overflow-wrap: anywhere; }
+.admin-document-status { font-size: .875rem; }
+.admin-settings-nav { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; }
+.admin-settings-nav button[aria-pressed="true"] { background: var(--sport-primary); border-color: var(--sport-primary); color: var(--sport-btn-text); }
+@media (max-width: 600px) {
+  .admin-document-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .admin-document-row .admin-form-actions { grid-column: 1 / -1; }
+}
+@media (max-width: 390px) {
+  .admin-document-row { grid-template-columns: minmax(0, 1fr); }
+}
 .admin-site-item-editor { margin-top: 1rem; border-top: 1px solid var(--sport-border); padding-top: 1rem; }
 .admin-site-photo-strip { display: flex; gap: .75rem; overflow-x: auto; padding-bottom: .5rem; }
 .admin-site-photo-strip .admin-site-item { flex: 0 0 180px; align-content: start; align-items: flex-start; border: 1px solid var(--sport-border); padding: .6rem; }
 .admin-site-thumb { width: 100%; height: 110px; object-fit: cover; background: var(--sport-surface-alt); }
-.admin-vacation { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; padding: 1rem; border: 1px solid var(--sport-border); margin-bottom: 1rem; }
-.admin-vacation h2, .admin-vacation p { flex-basis: 100%; margin: 0; }
+.admin-vacation {
+  align-items: end;
+  padding: 1rem;
+  border: 1px solid var(--sport-border);
+  border-radius: var(--radius-16);
+  margin-block: 1rem;
+}
+.admin-vacation h2, .admin-vacation p { grid-column: 1 / -1; margin: 0; }
+.admin-vacation > button { justify-self: start; }
 .admin-vacation label { display: grid; gap: .25rem; }
 .admin-vacation-list > div { max-height: 220px; overflow-y: auto; }
 .admin-vacation-list > div > div { display: flex; justify-content: space-between; gap: 1rem; padding: .35rem; border-bottom: 1px solid var(--sport-border); }
@@ -659,6 +923,40 @@
 .admin-schedule-week .week-class button { font-size: 0.8125rem; padding: 0.35rem 0; }
 .admin-schedule-days { display: none; }
 
+.adm .admin-records .tr { min-width: 0; overflow-wrap: anywhere; }
+.adm .admin-bookings { max-height: min(65vh, 52rem); overflow: auto; }
+.adm .admin-bookings .th { position: sticky; top: 0; z-index: 1; background: var(--sport-surface-alt); }
+.adm .admin-records .st { max-width: 100%; }
+.adm .admin-records .acts label {
+  display: grid;
+  gap: 0.25rem;
+  align-self: center;
+  font-size: 0.8125rem;
+}
+.adm .admin-records .acts input {
+  min-height: 2.15rem;
+  max-width: 100%;
+  border: 1px solid var(--sport-border-strong);
+  border-radius: var(--radius-8);
+  background: var(--sport-surface-alt);
+  color: var(--sport-text);
+  font: inherit;
+}
+@media (max-width: 1100px) {
+  .adm .admin-records .tr:not(.th) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 0.7rem 1rem;
+    padding: 1rem;
+  }
+  .adm .admin-records .th { display: none; }
+  .adm .admin-records .acts { grid-column: 1 / -1; justify-content: flex-start; }
+  .adm .admin-records .acts:empty { display: none; }
+}
+@media (max-width: 480px) {
+  .adm .admin-records .tr > span:first-child { grid-column: 1 / -1; }
+}
+
 @media (min-width: 1420px) { .admin-schedule-week { grid-template-columns: repeat(7, minmax(0, 1fr)); } }
 @media (max-width: 1180px) {
   .admin-schedule-week { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -666,6 +964,7 @@
   .admin-calendar-pane { width: min(100%, 20rem); }
 }
 @media (max-width: 700px) {
+  .admin-staff-grid { grid-template-columns: minmax(0, 1fr); }
   .adm .adm-side { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.65rem; }
   .adm .adm-exit { grid-column: 2; grid-row: 1; padding-inline: 0.45rem; }
   .adm .adm-side nav { grid-column: 1 / -1; flex-wrap: wrap; overflow: visible; padding: 0; }
@@ -674,10 +973,6 @@
   .admin-mini-grid button { min-height: 2rem; }
   .admin-data-table { min-width: 0; }
   .admin-data-table th, .admin-data-table td { padding: 0.55rem 0.4rem; overflow-wrap: anywhere; }
-  .admin-directory-table { table-layout: fixed; }
-  .admin-directory-table col:nth-child(1) { width: 27%; }
-  .admin-directory-table col:nth-child(2) { width: 31%; }
-  .admin-directory-table col:nth-child(3) { width: 17%; }
   .admin-directory-table a { white-space: normal; }
   .admin-visit-table :is(th, td):last-child { display: none; }
   .admin-schedule-days { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-bottom: 0.65rem; }
@@ -686,3 +981,91 @@
   .admin-schedule-week { grid-template-columns: minmax(0, 1fr); }
   .admin-schedule-week .week-day:not(.admin-schedule-selected) { display: none; }
 }
+.adm .payment-month-nav { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem; padding: 1rem; margin: 1rem 0; border: 1px solid var(--sport-border, #d6deed); border-radius: 12px; background: #fff; }
+.adm .payment-month-nav label { display: grid; gap: .3rem; font-size: .85rem; }
+.adm .payment-month-nav input { min-height: 42px; padding: .5rem; border: 1px solid #c5d1e4; border-radius: 8px; }
+.adm .payment-month-nav button { min-height: 42px; }
+.adm .filters input[type="search"] { min-height: 42px; min-width: min(100%, 220px); padding: .5rem .75rem; border: 1px solid #c5d1e4; border-radius: 8px; }
+.adm .payment-settings-block { padding: clamp(1rem, 2vw, 1.5rem); margin-bottom: 1rem; border: 1px solid #d6deed; border-radius: 12px; background: #fff; }
+.adm .proration-band { margin-block: .75rem; padding: .75rem; border: 1px solid var(--sport-border); border-radius: 8px; }
+.adm .payment-method-checks { display: flex; flex-wrap: wrap; gap: .6rem; margin-bottom: 1rem; }
+.adm .payment-method-checks label { display: flex; align-items: center; gap: .5rem; padding: .7rem .9rem; border: 1px solid #c5d1e4; border-radius: 8px; cursor: pointer; }
+.adm .payment-settings-toggle { display: flex; align-items: center; gap: .6rem; min-height: 44px; cursor: pointer; }
+.adm .payment-settings-toggle input { width: auto; margin: 0; }
+.adm .payment-settings-save { position: sticky; bottom: .5rem; display: flex; justify-content: flex-end; padding: .75rem; background: rgba(255,255,255,.95); border-radius: 12px; box-shadow: 0 4px 20px #0002; }
+@media (max-width: 640px) { .adm .payment-month-nav button { flex: 1 1 42%; } .adm .payment-month-nav label { flex: 1 1 100%; } .adm .payment-month-nav input, .adm .payment-settings-save button { width: 100%; } }
+
+.adm .sport-admin-state { display: block; min-height: calc(100vh - 2rem); place-items: initial; background: var(--sport-background); }
+.adm .sport-admin-state__card { width: min(100%, 38rem); margin: 0; padding: 1.5rem; border-radius: 12px; box-shadow: none; }
+.sport-admin-spinner { display: inline-block; width: 1rem; height: 1rem; margin-right: .4rem; vertical-align: -.1rem; border: 2px solid #c5d1e4; border-top-color: #1642d8; border-radius: 50%; animation: sport-admin-spin .8s linear infinite; }
+@keyframes sport-admin-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .sport-admin-spinner { animation-duration: 2s; } }
+@media (max-width: 860px) {
+  .adm .adm-side, .adm .sport-admin-state__header { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .6rem 1rem; padding: .75rem 1rem; }
+  .adm .adm-side-heading { display: contents; }
+  .adm .adm-logo { grid-column: 1; grid-row: 1; }
+  .adm .adm-menu-toggle { display: grid; grid-column: 2; grid-row: 1; place-items: center; width: 44px; height: 44px; border: 1px solid #6c7d98; border-radius: 8px; color: #fff; font-size: 1.5rem; line-height: 1; }
+  .adm .adm-site-link { grid-column: 1 / -1; grid-row: 2; justify-self: start; margin: 0; padding: .4rem .7rem; }
+  .adm .adm-side nav { display: none; grid-column: 1 / -1; grid-row: 3; margin: 0; padding: .35rem 0; max-height: min(60vh, 30rem); overflow-y: auto; overflow-x: hidden; }
+  .adm .adm-side-open nav { display: grid; }
+  .adm .adm-side nav button { width: 100%; white-space: normal; }
+  .adm .adm-main { padding: 1rem 1rem 2rem; }
+  .adm .sport-admin-state { min-height: calc(100vh - 8rem); }
+}
+
+.overview-card-option { display: flex; align-items: center; gap: .5rem; min-height: 36px; }
+.club-overview-panel summary { cursor: pointer; }
+.adm-account { flex: none; margin-top: auto; padding-top: .75rem; border-top: 1px solid #ffffff38; }
+.adm-account-person { display: flex; align-items: center; gap: .6rem; padding: 0 .25rem; }
+.adm-account-person > span:last-child { display: grid; min-width: 0; gap: .15rem; overflow-wrap: anywhere; }
+.adm-account-person strong { font-size: .85rem; }
+.adm-account-person small { color: #c5d1e4; font-size: .75rem; }
+.adm-account-avatar { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 50%; background: var(--sport-accent); font-size: .75rem; font-weight: 800; }
+.adm .adm-account .adm-site-link { width: 100%; margin-top: .65rem; }
+.adm .adm-payments .adm-top { margin-bottom: .5rem; }
+.adm .adm-payments .adm-top .admin-hint { margin: .25rem 0 0; }
+.adm .adm-payments .payment-month-nav { align-items: center; gap: .45rem; margin: .5rem 0; padding: .5rem .65rem; }
+.adm .adm-payments .payment-month-nav label { display: flex; flex-wrap: wrap; align-items: center; }
+.adm .adm-payments .payment-month-nav input, .adm .adm-payments .payment-month-nav button { min-height: 36px; }
+.adm .adm-payments .payment-month-nav input { height: 36px; min-width: 0; padding-block: .2rem; }
+.adm .adm-payments .payment-entry { margin: .5rem 0; padding: .65rem; }
+.adm .payment-entry fieldset { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: end; gap: .6rem; padding: 0; min-width: 0; }
+.adm .payment-entry fieldset > :is(p, ul) { grid-column: 1 / -1; margin: 0; }
+.adm .payment-entry-submit { min-height: 42px; white-space: normal; }
+.adm .adm-payments .kpis { margin: .65rem 0; }
+.adm .adm-payments .kpi { min-height: 0; gap: .35rem; padding: .65rem .75rem; }
+.adm .adm-payments .filters { align-items: end; gap: .5rem; margin: .65rem 0; }
+.adm .adm-payments .filters > label { display: grid; gap: .2rem; font-size: .85rem; }
+.adm .admin-active-members { padding: .65rem .8rem; }
+.admin-active-members summary { cursor: pointer; font-weight: 700; }
+.admin-active-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .8rem; margin-top: .5rem; }
+.admin-active-toolbar label { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
+.admin-active-toolbar p, .admin-active-members > p { margin: .25rem 0; }
+.admin-active-toolbar input { min-height: 36px; padding: .25rem .4rem; border: 1px solid var(--sport-border-strong); border-radius: 8px; }
+@media (max-width: 860px) {
+  .adm-account { grid-column: 1 / -1; grid-row: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem .8rem; min-width: 0; padding-top: .45rem; }
+  .adm-account-person { flex: 1 1 130px; }
+  .adm .adm-account .adm-site-link { width: auto; margin: 0; }
+  .adm .payment-entry fieldset { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .adm .payment-entry fieldset { grid-template-columns: 1fr; }
+  .adm .adm-payments .payment-month-nav { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr) 2.5rem; }
+  .adm .adm-payments .payment-month-nav label { grid-column: 2; grid-row: 1; display: grid; }
+  .adm .adm-payments .payment-month-nav button { width: 100%; padding-inline: .2rem; white-space: normal; font-size: .75rem; }
+}
+
+.adm .admin-sort { background: transparent; color: inherit; border: 0; padding: .25rem; font: inherit; cursor: pointer; }
+.adm .adm-payments .tbl .th { position: sticky; top: 0; z-index: 1; background: var(--sport-surface-alt, white); }
+
+.adm .admin-records[data-hide-second="true"] .tr > :nth-child(2),
+.adm .admin-records[data-hide-third="true"] .tr > :nth-child(3) { display: none; }
+@media (min-width: 901px) {
+  .adm .admin-records:is([data-hide-second="true"], [data-hide-third="true"]) .tr {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .adm .admin-records[data-hide-second="true"][data-hide-third="true"] .tr {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.adm .admin-data-table thead th { position: sticky; top: 0; z-index: 1; background: var(--sport-surface-alt, white); }

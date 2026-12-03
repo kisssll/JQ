@@ -75,6 +75,29 @@ async def test_open_graph_takes_the_page_title(client):
     assert _meta(r.text, "og:title") == title
 
 
+async def test_sport_club_open_graph_uses_club_logo_once(client, db_session):
+    from app.models.sport import SportOrganization
+
+    async with db_session() as db:
+        db.add_all([
+            SportOrganization(slug="sparta", name="СПАРТА", city="Томск",
+                              is_published=True),
+            SportOrganization(slug="second-og-club", name="Второй клуб", city="Томск",
+                              is_published=True,
+                              logo_url="/static/sport/second-logo.png"),
+        ])
+        await db.commit()
+
+    for slug, logo in (
+        ("sparta", "https://rrumi.ru/static/sport/sparta/photos/home/logo.webp"),
+        ("second-og-club", "https://rrumi.ru/static/sport/second-logo.png"),
+    ):
+        response = await client.get(f"/sport/{slug}")
+        assert response.status_code == 200
+        assert response.text.count('property="og:image"') == 1
+        assert _meta(response.text, "og:image") == logo
+
+
 async def test_attribute_values_are_escaped():
     """Заголовок страницы салона собран из названий услуг — из
     пользовательского ввода. Кавычка в нём не должна ломать разметку."""

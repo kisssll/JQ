@@ -74,7 +74,7 @@ class Settings(BaseSettings):
 
     # --- OTP (подтверждение телефона при регистрации) ---
     # Код и его состояние живут только в Redis (TTL) — своей БД не нужно.
-    OTP_METHOD: str = "flash_call"  # flash_call (дешевле) или sms
+    OTP_METHOD: str = "flash_call"  # голосовой звонок с кодом или sms
     OTP_LENGTH: int = 4
     OTP_TTL_MINUTES: int = 5
     MAX_VERIFY_ATTEMPTS: int = 3

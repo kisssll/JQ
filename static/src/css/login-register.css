@@ -65,6 +65,18 @@
     border-color: var(--color-primary);
 }
 
+.auth-field-hint {
+    margin: 0.375rem 0 0;
+    color: var(--color-muted);
+    font-size: 0.875rem;
+}
+
+.auth-code-btn {
+    width: 100%;
+    justify-content: center;
+    margin-top: 0.5rem;
+}
+
 .password-rules {
     list-style: none;
     padding: 0;
