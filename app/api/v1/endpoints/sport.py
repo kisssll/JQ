@@ -934,6 +934,8 @@ async def list_sport_bookings(
     participant_id: int | None = Query(None, ge=1), client_booking: int | None = Query(None, ge=1),
     payment_status: Literal["all", "paid", "pending", "none"] = "all",
     format: Literal["json", "xlsx", "print", "pdf"] = "json",
+    sort: Literal["default", "name", "phone", "gym", "coach", "date", "status"] = "default",
+    descending: bool = False,
     needs_time: bool = False, page: int = Query(1, ge=1), per_page: int = Query(30, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
 ):
@@ -1013,7 +1015,16 @@ async def list_sport_bookings(
         statement = statement.where(SportBooking.requested_date.is_(None), new_states)
 
     total = await db.scalar(select(func.count()).select_from(statement.subquery()))
-    ordered = statement.order_by(SportBooking.created_at.desc(), SportBooking.id.desc())
+    sort_columns = {"name": _SPORT_PARTICIPANT_NAME, "phone": User.phone, "gym": SportBooking.requested_gym,
+                    "coach": func.coalesce(SportTraining.coach, SportCoach.name), "date": SportBooking.requested_date,
+                    "status": SportBooking.status}
+    ordering = [SportBooking.created_at.desc()]
+    if sort != "default":
+        columns = [sort_columns[sort]]
+        if sort == "date":
+            columns.append(func.coalesce(cast(SportBooking.start_time, Time), SportTraining.start_time))
+        ordering = [(column.desc() if descending else column.asc()).nulls_last() for column in columns]
+    ordered = statement.order_by(*ordering, SportBooking.id.desc())
     rows = (await db.execute(ordered.limit(per_page).offset((page - 1) * per_page) if format == "json" else ordered)).all()
     if format != "json":
         report = [("Спортсмен", "Дата", "Время", "Зал", "Тренер", "Тип", "Статус", "Оплата")]
@@ -2853,6 +2864,8 @@ async def sport_payment_journal(
     gym: str = Query("", max_length=200),
     format: Literal["json", "xlsx", "print", "pdf"] = "json",
     search: str = Query("", max_length=100),
+    sort: Literal["default", "name", "month", "amount", "status", "method", "purchase", "gym"] = "default",
+    descending: bool = False, amount: Decimal | None = Query(None, ge=0),
     page: int = Query(1, ge=1), db: AsyncSession = Depends(get_db),
 ):
     club = await _organization(db, slug, published_only=False)
@@ -2899,6 +2912,8 @@ async def sport_payment_journal(
     if purchase != "all":
         condition &= {"gift": is_gift, "individual": is_individual, "monthly": ~is_gift & ~is_individual & known_plan & is_monthly,
                        "single": ~is_gift & ~is_individual & known_plan & ~is_monthly}[purchase]
+    if amount is not None:
+        condition &= SportPayment.amount == amount
     if method != "all":
         condition &= func.lower(SportPayment.method).in_({"cash": ["наличные"], "qr": ["qr"],
             "card": ["карта", "карта в клубе"], "link": ["ссылка на оплату"],
@@ -2924,6 +2939,12 @@ async def sport_payment_journal(
         .where(in_club, condition))
     total = await db.scalar(select(func.count()).select_from(statement.with_only_columns(SportPayment.id).subquery()))
     ordering = {"review": SportPayment.review_requested_at.asc(), "received": SportPayment.paid_at.desc().nulls_last()}.get(status, SportPayment.id.desc())
+    if sort != "default":
+        column = {"name": SportPayment.member_name, "month": SportPayment.month, "amount": SportPayment.amount,
+                  "status": case((paid, "paid"), (SportPayment.review_requested_at.is_not(None), "review"), else_="pending"),
+                  "method": SportPayment.method, "gym": gym_address,
+                  "purchase": case((is_gift, "gift"), (is_individual, "individual"), (is_monthly, "monthly"), else_="single")}[sort]
+        ordering = (column.desc() if descending else column.asc()).nulls_last()
     ordered = statement.order_by(ordering, SportPayment.id.desc())
     rows = (await db.execute(ordered.limit(30).offset((page - 1) * 30) if format == "json" else ordered)).all()
     if format != "json":

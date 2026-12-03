@@ -2633,8 +2633,19 @@ function Admin({
   const [bookingListError, setBookingListError] = useState("");
   const [needsTime, setNeedsTime] = useState(!trainer && prefs.trials === "unscheduled");
   const [bookingRevision, setBookingRevision] = useState(0);
+  const [bookSort, setBookSort] = useState({ sort: "default", descending: false });
+  const [paySort, setPaySort] = useState({ sort: "default", descending: false });
+  const [payAmount, setPayAmount] = useState("");
+  const headingSort = (journal: boolean, key: string, label: string) => {
+    const active = journal ? paySort : bookSort;
+    return <button type="button" className="admin-sort" aria-label={`Сортировать: ${label}`} onClick={() => {
+      const next = { sort: key, descending: active.sort === key && !active.descending };
+      if (journal) { setPaySort(next); setPaymentPage(1); } else { setBookSort(next); setBookingPage(1); }
+    }}>{label} {active.sort === key ? active.descending ? "↓" : "↑" : "↕"}</button>;
+  };
   const bookingExport = new URLSearchParams({ query: search, gym: gym === "all" || gym === "unassigned" ? "" : gym,
     kind: bookingKind, status, needs_time: String(needsTime), no_gym: String(gym === "unassigned"), coach_name: bookingCoach });
+  bookingExport.set("sort", bookSort.sort); bookingExport.set("descending", String(bookSort.descending));
   if (canManagePayments) bookingExport.set("payment_status", bookingPayment);
   if (bookingStart) bookingExport.set("date_from", bookingStart);
   if (bookingEnd) bookingExport.set("date_to", bookingEnd);
@@ -2658,7 +2669,7 @@ function Admin({
     const timer = window.setInterval(refresh, 20000);
     document.addEventListener("visibilitychange", refresh);
     return () => { clearTimeout(debounce); clearInterval(timer); document.removeEventListener("visibilitychange", refresh); controller.abort(); };
-  }, [bookingPage, bookingRevision, bookingStart, bookingEnd, bookingCoach, bookingKind, bookingPayment, canManagePayments, gym, needsTime, search, slug, status, tab]);
+  }, [bookSort, bookingPage, bookingRevision, bookingStart, bookingEnd, bookingCoach, bookingKind, bookingPayment, canManagePayments, gym, needsTime, search, slug, status, tab]);
   const newCount = bookingCounts.new;
   const [paymentPage, setPaymentPage] = useState(1);
   const [deletingPayment, setDeletingPayment] = useState<string>();
@@ -2674,7 +2685,7 @@ function Admin({
     setJournal(undefined);
     setJournalError("");
     const params = new URLSearchParams({ month: `${payMonth}-01`, status: payFilter, method: payMethod,
-      search: paySearch.trim(), purchase: payPurchase, gym: payGym, page: String(paymentPage) });
+      search: paySearch.trim(), purchase: payPurchase, gym: payGym, sort: paySort.sort, descending: String(paySort.descending), ...(payAmount ? { amount: payAmount } : {}), page: String(paymentPage) });
     function load() {
       if (document.visibilityState !== "visible") return;
       sportRequest<NonNullable<typeof journal>>(slug, `/manage/payment-journal?${params}`, { signal: controller.signal })
@@ -2689,7 +2700,7 @@ function Admin({
     load();
     const timer = window.setInterval(load, 20000);
     return () => { clearInterval(timer); controller.abort(); };
-  }, [canManagePayments, payMonth, payFilter, payMethod, paySearch, payPurchase, payGym, paymentPage, paymentRevision, slug]);
+  }, [paySort, payAmount, canManagePayments, payMonth, payFilter, payMethod, paySearch, payPurchase, payGym, paymentPage, paymentRevision, slug]);
   const paidSum = journal?.summary.received ?? 0;
   const pendingSum = journal?.summary.pending ?? 0;
   const [assigning, setAssigning] = useState<Booking>();
@@ -2828,7 +2839,7 @@ function Admin({
     setPayMonth(month);
     setPayMethod("all");
     setPaySearch("");
-    setPayPurchase("all"); setPayGym("");
+    setPayPurchase("all"); setPayGym(""); setPayAmount("");
     setPaymentPage(1);
     setPayFilter(filter);
     openTab("payments");
@@ -3082,10 +3093,10 @@ function Admin({
             <ReportLinks slug={slug} path="/manage/bookings" filters={bookingExport} />
             <div className="tbl admin-records admin-bookings">
               <div className="tr th">
-                <span>Клиент</span>
-                <span>Направление · зал</span>
-                <span>Дата</span>
-                <span>Статус</span>
+                <span>{headingSort(false, "name", "ФИО")}{headingSort(false, "phone", "Телефон")}</span>
+                <span>{headingSort(false, "gym", "Зал")}</span>
+                <span>{headingSort(false, "date", "Дата и время")}{headingSort(false, "coach", "Тренер")}</span>
+                <span>{headingSort(false, "status", "Статус")}</span>
                 <span>Действия</span>
               </div>
               {bookingListError && <p role="alert">{bookingListError}</p>}
@@ -3220,6 +3231,7 @@ function Admin({
                 {Object.entries(paymentMethodLabels).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
               </select></label>
               <label>Поиск по ФИО или телефону<input type="search" maxLength={100} value={paySearch} onChange={(event) => { setPaySearch(event.target.value); setPaymentPage(1); }} /></label>
+              <label>Сумма, ₽<input type="number" min="0" step=".01" value={payAmount} onChange={event => { setPayAmount(event.target.value); setPaymentPage(1); }} /></label>
               <label>Тип покупки<select value={payPurchase} onChange={(event) => { setPayPurchase(event.target.value); setPaymentPage(1); }}>
                 <option value="all">Все покупки</option>{Object.entries(purchaseLabels).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
               </select></label>
@@ -3233,14 +3245,14 @@ function Admin({
             {!journal && !journalError && payMonth && <p role="status">Загружаем оплаты…</p>}
             <p>Оплачено за абонементы месяца · {rub(journal?.summary.paidForMonth ?? 0)}</p>
             {payMonth && <ReportLinks slug={slug} path="/manage/payment-journal" filters={new URLSearchParams({
-              month: payMonth + "-01", status: payFilter, method: payMethod, search: paySearch.trim(), purchase: payPurchase, gym: payGym,
+              month: payMonth + "-01", status: payFilter, method: payMethod, search: paySearch.trim(), purchase: payPurchase, gym: payGym, sort: paySort.sort, descending: String(paySort.descending), ...(payAmount ? { amount: payAmount } : {}),
             })} />}
             <div className="tbl admin-records admin-bookings">
               <div className="tr th">
-                <span>Клиент</span>
-                <span>Месяц · абонемент</span>
-                <span>Сумма</span>
-                <span>Статус</span>
+                <span>{headingSort(true, "name", "Клиент")}</span>
+                <span>{headingSort(true, "month", "Месяц")}{headingSort(true, "purchase", "Покупка")}{headingSort(true, "gym", "Зал")}</span>
+                <span>{headingSort(true, "amount", "Сумма")}{headingSort(true, "method", "Способ")}</span>
+                <span>{headingSort(true, "status", "Статус")}</span>
                 <span />
               </div>
               {journal?.payments.map((p) => (
