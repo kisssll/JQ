@@ -2941,7 +2941,7 @@ function Admin({
         <div className="adm-account">
           <div className="adm-account-person">
             <span className="adm-account-avatar" aria-hidden="true">{viewerName.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</span>
-            <span><strong><a href={`/sport/${encodeURIComponent(slug)}/account`}>{viewerName}</a></strong><small>{({ owner: "Владелец", manager: "Управляющий", admin: "Администратор", trainer: "Тренер" } as Record<string, string>)[role] || "Сотрудник клуба"}</small></span>
+            <span><strong><a href="/sport/profile">{viewerName}</a></strong><small>{({ owner: "Владелец", manager: "Управляющий", admin: "Администратор", trainer: "Тренер" } as Record<string, string>)[role] || "Сотрудник клуба"}</small></span>
           </div>
           <button type="button" className="adm-site-link" onClick={onExit}>Открыть сайт клуба ↗</button>
           <a className="adm-site-link" href="/sport/logout">Выйти</a>

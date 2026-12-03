@@ -608,7 +608,7 @@ def _departure_text(departure) -> str:
 
 def render_profile_page(user=None, master_profile=None, salon=None, stats=None,
                         error=None, success=None, badges=None, departure=None,
-                        sport: bool = False, sparta_return: bool = False) -> str:
+                        sport: bool = False, sparta_return: bool = False, sport_clubs=None) -> str:
     """Страница профиля.
 
     ``error``/``success`` — коды из адреса. Все формы профиля отвечают
@@ -620,6 +620,7 @@ def render_profile_page(user=None, master_profile=None, salon=None, stats=None,
     if not user:
         return _render_guest_page()
 
+    edit_action = "/sport/profile" if sport and not sparta_return else "/api/v1/users/me/update-form"
     error_messages = {
         "email_taken": "Этот email уже используется другим пользователем",
         "wrong_password": "Неверный текущий пароль",
@@ -708,7 +709,7 @@ def render_profile_page(user=None, master_profile=None, salon=None, stats=None,
         # Форма имени свёрнута, а не отдельным «режимом редактирования» на всю
         # карточку: прежняя версия подменяла блок целиком, и человек терял из
         # вида телефон и город ровно тогда, когда правил имя.
-        + '<form id="profile-edit-form" action="/api/v1/users/me/update-form" '
+        + f'<form id="profile-edit-form" action="{edit_action}" '
           'method="post" class="profile-edit-form" hidden>'
         + ui.field("Имя", name="full_name", element_id="profile-edit-name",
                    value=name, required=True, autocomplete="name")
@@ -802,8 +803,14 @@ def render_profile_page(user=None, master_profile=None, salon=None, stats=None,
           'браузере.</p>',
         title="Оформление")
 
+    club_links = ""
+    if sport_clubs is not None:
+        club_links = ui.card("".join(
+            ui.button(f"{club_name} · {role_name}", kind="secondary", href=f"/sport/{slug}/admin")
+            for slug, club_name, role_name in sport_clubs
+        ) or "<p>Действующего доступа к панели клуба нет.</p>", title="Мои клубы")
     stack = (
-        who
+        who + club_links
         + _role_blocks(user, master_profile, salon, sport=sport)
         + ui.card(_notify_channel_block(user),
                   title="Как со мной связаться",

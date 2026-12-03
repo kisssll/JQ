@@ -207,8 +207,11 @@ async def sport_profile_page(request: Request, db: AsyncSession = Depends(get_db
     user = await get_current_user_from_cookie(request, db)
     if not user:
         return RedirectResponse(url="/sport/login?redirect=/sport/profile", status_code=302)
+    return await profile_page(request, db)
+
+
+async def _sport_profile_clubs(db, user):
     from app.models.sport import SportCoach, SportGymMember, SportOrganization
-    from app.web.pages.sport_staff_profile import render_sport_staff_profile
 
     memberships = (await db.execute(select(SportOrganization.slug, SportOrganization.name, SportGymMember.role)
         .join(SportGymMember, SportGymMember.organization_id == SportOrganization.id)
@@ -220,10 +223,7 @@ async def sport_profile_page(request: Request, db: AsyncSession = Depends(get_db
     roles = {"owner": "Владелец", "manager": "Управляющий", "admin": "Администратор"}
     clubs = [(slug, name, roles.get(role, role)) for slug, name, role in memberships]
     clubs.extend((slug, name, "Тренер") for slug, name in coaching if slug not in {item[0] for item in clubs})
-    notice = "Профиль сохранён" if request.query_params.get("success") == "updated" else (
-        "Укажите ФИО до 100 символов" if request.query_params.get("error") == "bad_name" else "")
-    return HTMLResponse(render_sport_staff_profile(user, clubs, notice=notice,
-        error=bool(request.query_params.get("error"))))
+    return clubs
 
 
 @router.post("/sport/profile", include_in_schema=False)
@@ -787,7 +787,10 @@ async def profile_page(request: Request, db: AsyncSession = Depends(get_db)):
         # Что уйдёт вместе с аккаунтом — до кнопки, а не после (решение 0016).
         from app.services.departure import plan_account_departure
         departure = await plan_account_departure(db, user)
-    direction = request.query_params.get("direction")
+    sport_route = request.url.path.rstrip("/") == "/sport/profile"
+    direction = "sport" if sport_route else request.query_params.get("direction")
+    if not direction and request.cookies.get("sport_profile_return") and ("success" in request.query_params or "error" in request.query_params):
+        direction = "sport"
     sparta_entry = direction == "sport" and request.query_params.get("club") == "sparta"
     sparta_return = sparta_entry or (
         not direction and request.cookies.get("rumi_profile_club") == "sparta"
@@ -803,7 +806,13 @@ async def profile_page(request: Request, db: AsyncSession = Depends(get_db)):
         departure=departure,
         sport=direction == "sport" or sparta_return,
         sparta_return=sparta_return,
+        sport_clubs=await _sport_profile_clubs(db, user) if user and (direction == "sport" or sparta_return) else None,
     ))
+    if sport_route and user:
+        response.set_cookie("sport_profile_return", "1", path="/profile", max_age=3600,
+                            httponly=True, secure=settings.COOKIE_SECURE, samesite="lax")
+    elif direction != "sport" and request.cookies.get("sport_profile_return"):
+        response.delete_cookie("sport_profile_return", path="/profile")
     if sparta_entry and user:
         response.set_cookie("rumi_profile_club", "sparta", path="/profile", max_age=3600,
                             httponly=True, secure=settings.COOKIE_SECURE, samesite="lax")
