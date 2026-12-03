@@ -25,8 +25,8 @@ def table_pdf(title, rows):
     table = LongTable(cells, colWidths=[(doc.width - 12) / len(cells[0])] * len(cells[0]),
                       repeatRows=1, splitInRow=1)
     table.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e4e9ef")),
         ("GRID", (0, 0), (-1, -1), 0.4, colors.grey),
+        ("LINEBELOW", (0, 0), (-1, 0), 0.8, colors.grey),
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
     ]))
     doc.build([Paragraph(escape(title), heading), Spacer(1, 12), table])
