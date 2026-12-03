@@ -2394,7 +2394,8 @@ function IndividualBooking({ plan, coaches, agreements, onClose }: {
         {!!account?.participants.length && <label className="full">За кого запись<select value={personId} onChange={(event) => {
           setPersonId(event.target.value); setAccepted("");
         }}><option value="">Записать себя</option>{account.participants.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
-        <label>{person?.kind === "child" ? "ФИО представителя" : "Имя и фамилия"}<input key={`name:${personId}`} required name="name" autoComplete="name" minLength={2} maxLength={100} defaultValue={person ? account?.profile?.name : undefined} /></label>
+        <label>{person?.kind === "child" ? "ФИО представителя" : "Имя и фамилия"}<input key={
+ame:${personId}`} required name="name" autoComplete="name" minLength={2} maxLength={100} defaultValue={person ? account?.profile?.name : undefined} /></label>
         <label>Телефон<PhoneInput key={`phone:${personId}`} required name="phone" defaultValue={person ? account?.profile?.phone : undefined} readOnly={!!person && !!account?.profile?.phone} /></label>
         {agreement && <div className="full">
           <details><summary>{agreement.title}</summary><p style={{ whiteSpace: "pre-wrap" }}>{agreement.text}</p></details>
