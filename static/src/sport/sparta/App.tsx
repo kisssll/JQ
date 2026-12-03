@@ -2394,8 +2394,7 @@ function IndividualBooking({ plan, coaches, agreements, onClose }: {
         {!!account?.participants.length && <label className="full">За кого запись<select value={personId} onChange={(event) => {
           setPersonId(event.target.value); setAccepted("");
         }}><option value="">Записать себя</option>{account.participants.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
-        <label>{person?.kind === "child" ? "ФИО представителя" : "Имя и фамилия"}<input key={
-ame:${personId}`} required name="name" autoComplete="name" minLength={2} maxLength={100} defaultValue={person ? account?.profile?.name : undefined} /></label>
+        <label>Телефон<PhoneInput key={`phone:${personId}`} required name="phone" defaultValue={person ? account?.profile?.phone : undefined} readOnly={!!person && !!account?.profile?.phone} /></label>
         <label>Телефон<PhoneInput key={`phone:${personId}`} required name="phone" defaultValue={person ? account?.profile?.phone : undefined} readOnly={!!person && !!account?.profile?.phone} /></label>
         {agreement && <div className="full">
           <details><summary>{agreement.title}</summary><p style={{ whiteSpace: "pre-wrap" }}>{agreement.text}</p></details>
@@ -3296,7 +3295,10 @@ function Admin({
             </fieldset>}
             {panelSection.id !== "overview" && <button className="btn btn-black" disabled={panelSaving} type="submit">Сохранить</button>}
             {panelMessage && <p role="status">{panelMessage}</p>}
-          </form></>}\n        {tab === "reports" && (canManageBookings || canManagePayments) && <AdminReports key={reportKind ?? "default"} slug={slug} gyms={gyms} coaches={coaches} disciplines={disciplines} current={current} initialKind={reportKind} finances={canManagePayments} attendance={canManageBookings}\n          onClient={canManageBookings ? (client) => { setPaymentClient(client); openTab("clients"); } : undefined} />}\n        {tab === "documents" && canAssignPermissions && <AdminDocuments slug={slug} onSaved={onAgreementsSaved} />}
+          </form></>}
+        {tab === "reports" && (canManageBookings || canManagePayments) && <AdminReports key={reportKind ?? "default"} slug={slug} gyms={gyms} coaches={coaches} disciplines={disciplines} current={current} initialKind={reportKind} finances={canManagePayments} attendance={canManageBookings}
+          onClient={canManageBookings ? (client) => { setPaymentClient(client); openTab("clients"); } : undefined} />}
+        {tab === "documents" && canAssignPermissions && <AdminDocuments slug={slug} onSaved={onAgreementsSaved} />}
         {tab === "reviews" && permissions.manage_reviews && <ClubReviews slug={slug} />}
 
         {tab === "promotions" && permissions.manage_promotions && <AdminPromotions slug={slug} current={current}
