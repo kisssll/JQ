@@ -86,6 +86,10 @@ type MembershipQuote = {
   amount: string; startsOn: string; endsOn: string | null; dueDate: string | null; parts: PaymentPart[];
   paymentId?: string;
 };
+type PurchaseAttempt = {
+  key: string; details: string; participantId: number; coachId: number; venueId: number;
+  lessons?: number; promo: string; period?: "current" | "current_and_next"; quoteKey: string; quote: MembershipQuote;
+};
 type Participant = { height_cm?: number; weight_kg?: number; id: number; name: string; kind: "self" | "child"; age?: number | null };
 type ClientMembership = {
   id: number; participantId: number; club: string; plan: string; startsOn: string; endsOn: string | null;
@@ -1482,14 +1486,20 @@ function priceExplanation(part: PaymentPart, combined: boolean) {
 function BuyPage({ account, plans, loading, refresh, book, loginRequired, error, exceptions }: {
   account?: ClientAccount; plans: Plan[]; loading: boolean; refresh: () => Promise<void>; book: Book; loginRequired: boolean; error: string; exceptions: Record<string, boolean>;
 }) {
-  const tariff = new URLSearchParams(location.search).get("tariff");
+  const search = new URLSearchParams(location.search);
+  const tariff = search.get("tariff");
   const selected = plans.find((plan) => plan.id === tariff);
   if (!selected && loading) return <main className="sport-public-flow"><p role="status">Загружаем тарифы…</p></main>;
   if (!selected && error) return <main className="sport-public-flow"><p role="alert">{error}</p></main>;
   if (!tariff) return <main className="sport-public-flow"><a className="sport-public-back" href={APP_BASE_PATH}>← На сайт клуба</a>
     <section className="sport-public-card"><p className="tag">{GYM_NAME}</p><h1>Выберите абонемент</h1>
-      <div className="sport-public-tariffs">{plans.filter((plan) => planKind(plan) === "group" || /сертификат/i.test(plan.name)).map((plan) =>
-        <a key={plan.id} href={`${APP_BASE_PATH}/buy?tariff=${encodeURIComponent(plan.id)}`}><b>{plan.name}</b><span>{priceRub(plan.price)}</span></a>)}</div>
+      {search.has("unavailable") && <p>Прежний тариф больше недоступен. Выберите действующий абонемент клуба.</p>}
+      <div className="sport-public-tariffs">{plans.filter((plan) => planKind(plan) === "group" || /сертификат/i.test(plan.name)).map((plan) => {
+        const query = new URLSearchParams({ tariff: plan.id });
+        const booking = search.get("booking");
+        if (booking) query.set("booking", booking);
+        return <a key={plan.id} href={`${APP_BASE_PATH}/buy?${query}`}><b>{plan.name}</b><span>{priceRub(plan.price)}</span></a>;
+      })}</div>
     </section></main>;
   if (!selected) return <main className="sport-public-flow"><section className="sport-public-card"><h1>Абонемент не найден</h1><a href={`${APP_BASE_PATH}/buy`}>Выбрать другой</a></section></main>;
   if (/сертификат/i.test(selected.name)) return <GiftPage plan={selected} account={account} loginRequired={loginRequired} />;
@@ -1524,6 +1534,16 @@ function onlinePaymentUrl(settings?: ClubPaymentInstructions, payment?: Payment)
   if (allowsLink && payment?.status === "pending" && !payment.overdue && !payment.reviewRequestedAt) {
     return settings?.payment_url;
   }
+}
+
+function membershipPaymentMethods(settings: ClubPaymentInstructions | undefined, payment: Payment) {
+  const methods = settings?.methods ?? (settings?.method === "qr" ? ["qr"] : settings?.method === "link" ? ["link"] : ["cash"]);
+  return [
+    { id: "qr", label: "QR-код", available: methods.includes("qr") && settings?.qr_url },
+    { id: "link", label: "Платёжная ссылка", available: onlinePaymentUrl(settings, payment) },
+    { id: "transfer", label: "Банковский перевод", available: methods.includes("transfer") && settings?.transfer_recipient && settings?.transfer_details && payment.orderNumber },
+    { id: "club", label: "Оплата в клубе", available: methods.includes("cash") || methods.includes("card") },
+  ].filter((method) => method.available);
 }
 
 function GiftPage({ plan, account, loginRequired }: { plan: Plan; account?: ClientAccount; loginRequired: boolean }) {
@@ -1618,11 +1638,30 @@ function GiftPage({ plan, account, loginRequired }: { plan: Plan; account?: Clie
 function Account({ account, plans, refresh, book, loginRequired, error, exceptions, checkoutOnly = false, contactUrl }: {
   account?: ClientAccount; plans: Plan[]; refresh: () => Promise<void>; book: Book; loginRequired: boolean; error: string; exceptions: Record<string, boolean>; checkoutOnly?: boolean; contactUrl?: string | null;
 }) {
-  const [selected, setSelected] = useState<number>();
+  const [savedAttempt] = useState<PurchaseAttempt | undefined>(() => {
+    const key = new URLSearchParams(location.search).get("attempt");
+    try { return key ? JSON.parse(sessionStorage.getItem(`sport:${GYM_SLUG}:attempt:${key}`) ?? "null") ?? undefined : undefined; }
+    catch { return undefined; }
+  });
+  const [selected, setSelected] = useState(savedAttempt?.participantId);
+  const participantStorageKey = `sport:${GYM_SLUG}:participant`;
+  const [rememberedParticipant, rememberParticipant] = useState(() => {
+    try { return Number(sessionStorage.getItem(participantStorageKey)) || undefined; } catch { return undefined; }
+  });
+  const selectParticipant = (id?: number) => {
+    setSelected(id);
+    rememberParticipant(id);
+    try {
+      if (id) sessionStorage.setItem(participantStorageKey, String(id));
+      else sessionStorage.removeItem(participantStorageKey);
+    } catch { /* Storage is optional. */ }
+  };
   const search = new URLSearchParams(location.search);
   const requestedTariff = search.get("tariff");
   const requestedBooking = search.get("booking");
   const requestedRefresh = checkoutOnly ? search.get("refresh") : null;
+  const requestedRenewal = checkoutOnly ? search.get("renew") : null;
+  const requestedInvoice = search.get("invoice");
   const requestedSection = search.get("section");
   const [section, setSection] = useState(checkoutOnly || requestedTariff ? "payment" : requestedBooking || (CABINET_RETURN && !IS_SPARTA) ? "training"
     : IS_SPARTA && (requestedSection === "athletes" || requestedSection === "training" || requestedSection === "payment") ? requestedSection : "profile");
@@ -1635,30 +1674,37 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
   const performing = useRef(false);
   const [activePayment, setActivePayment] = useState<string>();
   const [paymentOpen, setPaymentOpen] = useState(false);
+  const [pickedPaymentMethod, setPickedPaymentMethod] = useState<string>();
   const [reviewedPayment, setReviewedPayment] = useState<Payment>();
-  const [billingPeriod, setBillingPeriod] = useState<"current" | "current_and_next">();
+  const [billingPeriod, setBillingPeriod] = useState(savedAttempt?.period);
   const paymentHeading = useId();
   const paymentTrigger = useRef<HTMLButtonElement>(null);
   const participantPicker = useRef<HTMLSelectElement>(null);
   const bookingFocus = useRef<HTMLDivElement>(null);
   const targetBooking = account?.bookings.find((item) => item.id === requestedBooking);
   const refreshInvoice = requestedRefresh ? account?.memberships.find((item) => item.payment?.id === requestedRefresh) : undefined;
+  const resumedInvoice = requestedInvoice ? account?.memberships.find((item) => item.payment?.id === requestedInvoice) : undefined;
+  const renewal = requestedRenewal ? account?.memberships.find((item) => String(item.id) === requestedRenewal && item.planCode === requestedTariff && item.payment?.status === "paid") : undefined;
   const refreshId = refreshInvoice?.payment?.id;
   const selectedPlan = plans.find((plan) => plan.id === requestedTariff && planKind(plan) === "group" && !/сертификат/i.test(plan.name));
-  const participantId = refreshInvoice?.participantId ?? selected ?? targetBooking?.participantId;
-  const participant = account?.participants?.find((item) => item.id === participantId) ?? (selectedPlan ? undefined : account?.participants?.[0]);
+  const participantId = refreshInvoice?.participantId ?? resumedInvoice?.participantId ?? selected ?? renewal?.participantId ?? targetBooking?.participantId ?? rememberedParticipant;
+  const participant = account?.participants?.find((item) => item.id === participantId)
+    ?? ((!selectedPlan || account?.participants.length === 1) ? account?.participants[0] : undefined);
   const assigned = IS_SPARTA && !!selectedPlan && (selectedPlan.checkout_settings?.assignment ?? selectedPlan.id !== "unlimited");
   const variants = selectedPlan?.checkout_settings?.variants ?? (selectedPlan?.id === "base" ? [3, 6, 8, 12] : []);
   const packagePlan = IS_SPARTA && !!variants.length;
   const [choices, setChoices] = useState<Assignment[]>([]);
   const [choiceError, setChoiceError] = useState("");
-  const [coachId, setCoachId] = useState(0);
-  const [pickedVenue, setPickedVenue] = useState(0);
-  const [promo, setPromo] = useState("");
-  const [promoInput, setPromoInput] = useState("");
-  const [selectedLessons, setLessons] = useState(12);
-  const lessons = variants.includes(selectedLessons) ? selectedLessons : Math.max(0, ...variants);
-  const purchaseRequest = useRef<{ details: string; key: string }>();
+  const [pickedCoach, setCoachId] = useState(savedAttempt?.coachId);
+  const [pickedVenue, setPickedVenue] = useState(savedAttempt?.venueId);
+  const [promo, setPromo] = useState(savedAttempt?.promo ?? "");
+  const [promoInput, setPromoInput] = useState(savedAttempt?.promo ?? "");
+  const [selectedLessons, setLessons] = useState(savedAttempt?.lessons);
+  const previous = refreshInvoice ?? renewal ?? account?.memberships.find((item) => item.participantId === participant?.id && item.planCode === selectedPlan?.id && item.payment?.status === "paid");
+  const previousPart = previous?.payment?.parts?.find((part) => part.assignment || part.lessons);
+  const preferredLessons = selectedLessons ?? previousPart?.lessons ?? 12;
+  const lessons = variants.includes(preferredLessons) ? preferredLessons : Math.max(0, ...variants);
+  const purchaseRequest = useRef(savedAttempt);
   useEffect(() => {
     if (!assigned) return;
     const controller = new AbortController();
@@ -1666,17 +1712,22 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
       .then(setChoices).catch(error => { if (!controller.signal.aborted) setChoiceError(error.message); });
     return () => controller.abort();
   }, [assigned, selectedPlan?.id]);
+  const coachChoices = [...new Map(choices.map(row => [row.coachId, row])).values()];
+  const previousAssignment = previousPart?.assignment;
+  const validPrevious = choices.find(row => row.coachId === previousAssignment?.coachId && row.venueId === previousAssignment?.venueId);
+  const coachId = pickedCoach ?? validPrevious?.coachId ?? (coachChoices.length === 1 ? coachChoices[0].coachId : 0);
   const venues = choices.filter(row => row.coachId === coachId);
-  const venueId = venues.length === 1 ? venues[0].venueId : pickedVenue;
+  const venueId = venues.length === 1 ? venues[0].venueId : pickedVenue ?? (validPrevious?.coachId === coachId ? validPrevious.venueId : 0);
   const paymentSettings = account?.paymentSettings;
   const checkoutDay = Number((account?.asOf || today()).slice(-2));
-  const defaultsToNextMonth = paymentSettings?.custom_proration && paymentSettings.proration_method
+  const defaultsToNextMonth = paymentSettings?.proration_method
     && paymentSettings.include_next_month && checkoutDay >= (paymentSettings.proration_start_day ?? 11);
-  const includesNextMonth = refreshInvoice ? (refreshInvoice.payment?.parts?.length ?? 0) > 1 : defaultsToNextMonth;
+  const includesNextMonth = refreshInvoice ? (refreshInvoice.payment?.parts?.length ?? 0) > 1 : !!renewal || defaultsToNextMonth;
   const checkoutPeriod = !packagePlan && IS_SPARTA && selectedPlan?.monthly
     ? billingPeriod ?? (includesNextMonth ? "current_and_next" : "current") : undefined;
   const quoteKey = `${selectedPlan?.id ?? ""}:${participant?.id ?? ""}:${checkoutPeriod ?? ""}:${refreshId ?? ""}:${coachId}:${venueId}:${lessons}:${promo}`;
-  const [preview, setPreview] = useState<{ key: string; quote: MembershipQuote }>();
+  const [preview, setPreview] = useState<{ key: string; quote: MembershipQuote } | undefined>(
+    savedAttempt && { key: savedAttempt.quoteKey, quote: savedAttempt.quote });
   const [quoteError, setQuoteError] = useState<{ key: string; message: string }>();
   const quote = preview?.key === quoteKey ? preview.quote : undefined;
   useEffect(() => {
@@ -1686,7 +1737,14 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
     if (quote?.paymentId) { setActivePayment(quote.paymentId); setPaymentOpen(true); }
   }, [quote?.paymentId]);
   useEffect(() => {
-    if (!selectedPlan || !participant || (assigned && !venueId) || (requestedRefresh && !refreshId)) return;
+    if (resumedInvoice?.payment) {
+      setActivePayment(resumedInvoice.payment.id);
+      setPaymentOpen(true);
+    }
+  }, [resumedInvoice?.payment?.id]);
+  useEffect(() => {
+    if (!selectedPlan || !participant || requestedInvoice || (assigned && !venueId) || (requestedRefresh && !refreshId)) return;
+    if (savedAttempt?.quoteKey === quoteKey && purchaseRequest.current?.key === savedAttempt.key) return;
     const controller = new AbortController();
     const query = new URLSearchParams();
     if (participant) query.set("participant_id", String(participant.id));
@@ -1700,7 +1758,7 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
       .then((result) => { if (!controller.signal.aborted) setPreview({ key: quoteKey, quote: result }); })
       .catch((reason) => { if (!controller.signal.aborted) setQuoteError({ key: quoteKey, message: reason.message }); });
     return () => controller.abort();
-  }, [quoteKey]);
+  }, [quoteKey, requestedInvoice]);
   async function perform(action: () => Promise<void>) {
     if (performing.current) return;
     performing.current = true;
@@ -1718,7 +1776,7 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
   const history = bookings.filter((item) => item.status === "cancelled" || item.status === "came" || item.status === "no_show"
     || (item.date && item.time && `${item.date}T${item.time}` < clock));
   const memberships = account?.memberships?.filter((item) => item.participantId === participant?.id) ?? [];
-  const existingInvoice = assigned || checkoutPeriod || requestedRefresh ? undefined : memberships.find((item) =>
+  const existingInvoice = assigned || checkoutPeriod || requestedRefresh || requestedInvoice ? undefined : memberships.find((item) =>
     item.payment?.status === "pending" && item.payment.plan === selectedPlan?.name
     && item.payment.validUntil && item.payment.validUntil >= today());
   useEffect(() => {
@@ -1729,9 +1787,8 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
     ? { ...storedMembership, payment: reviewedPayment } : storedMembership;
   const checkoutInvoice = (quote?.paymentId ? memberships.find((item) => item.payment?.id === quote.paymentId) : undefined) ?? existingInvoice;
   const settings = account?.paymentSettings;
-  const allowsQr = settings?.methods ? settings.methods.includes("qr") : settings?.method === "qr";
-  const allowsLink = settings?.methods ? settings.methods.includes("link") : settings?.method === "link";
-  const activePaymentUrl = onlinePaymentUrl(settings, activeMembership?.payment ?? undefined);
+  const paymentMethods = activeMembership?.payment ? membershipPaymentMethods(settings, activeMembership.payment) : [];
+  const paymentMethod = paymentMethods.some((method) => method.id === pickedPaymentMethod) ? pickedPaymentMethod : paymentMethods[0]?.id;
   const asOf = account?.asOf || today();
   const membershipSections = [
     { title: "Действующие абонементы", items: memberships.filter((item) => item.payment?.status !== "pending" && membershipState(item, asOf) === "active") },
@@ -1758,6 +1815,7 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
     {item.coachContact && <a href={`tel:${item.coachContact}`}>Телефон тренера: {item.coachContact}</a>}
     {item.plan && <span>{item.plan.name} · {rub(item.plan.price)}</span>}
     <small className={IS_SPARTA ? `sport-booking-status status-${item.status}` : undefined}>{bookingStatus(item)}</small>
+    {IS_SPARTA && item.kind === "Пробное" && item.status === "came" && <a href={`${APP_BASE_PATH}/buy?${new URLSearchParams({ booking: item.id })}`}>Выбрать абонемент</a>}
   </div>;
   const dashboard = IS_SPARTA && !checkoutOnly && !!account;
   const activePass = memberships.find((item) => membershipState(item, asOf) === "active");
@@ -1772,7 +1830,15 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
       default: return "Пока не действует";
     }
   };
-  const openPayment = (id: string) => { setActivePayment(id); setPaymentOpen(true); setMessage(""); };
+  const openPayment = (id: string) => { setActivePayment(id); setPickedPaymentMethod(undefined); setPaymentOpen(true); setMessage(""); };
+  const renewPass = (item: ClientMembership) => {
+    const available = plans.some((plan) => plan.id === item.planCode && planKind(plan) === "group" && !/сертификат/i.test(plan.name));
+    return available && item.planCode
+      ? `${APP_BASE_PATH}/buy?${new URLSearchParams({ tariff: item.planCode, renew: String(item.id) })}`
+      : `${APP_BASE_PATH}/buy?unavailable=1`;
+  };
+  const previousPass = activePass ?? memberships.find((item) => item.payment?.status === "paid");
+  const purchaseUrl = previousPass ? renewPass(previousPass) : `${APP_BASE_PATH}/buy`;
   const nearest = [...upcoming, ...groupSlots].sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time))[0];
   const week = [...weekBookings, ...weekGroupSlots].sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time));
   const clubDate = new Date(`${today()}T12:00:00`);
@@ -1786,18 +1852,18 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
       childAge: participant.age ? String(participant.age) : undefined,
       name: account?.profile?.name || previous?.name, phone: account?.profile?.phone || previous?.phone } : {});
   };
-  const picker = !!account?.participants.length && <label className="sport-participant-picker">{IS_SPARTA ? <><span className="sport-participant-avatar" aria-hidden="true">{(participant?.name || "У").split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</span><span className="sport-participant-caption">Участник <strong>{participant?.name}</strong></span></> : "Участник"}<select ref={participantPicker} aria-label="Участник" disabled={busy || !!refreshId} value={participant?.id ?? ""} onChange={(event) => { setPreview(undefined); setSelected(event.target.value ? Number(event.target.value) : undefined); setActivePayment(undefined); setPaymentOpen(false); setEditProfile(undefined); setBillingPeriod(undefined); }}>
+  const picker = !!account?.participants.length && <label className="sport-participant-picker">{IS_SPARTA ? <><span className="sport-participant-avatar" aria-hidden="true">{(participant?.name || "У").split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</span><span className="sport-participant-caption">Участник <strong>{participant?.name}</strong></span></> : "Участник"}<select ref={participantPicker} aria-label="Участник" disabled={busy || !!refreshId || !!resumedInvoice} value={participant?.id ?? ""} onChange={(event) => { setPreview(undefined); selectParticipant(event.target.value ? Number(event.target.value) : undefined); setActivePayment(undefined); setPaymentOpen(false); setEditProfile(undefined); setBillingPeriod(undefined); setCoachId(undefined); setPickedVenue(undefined); setLessons(undefined); }}>
     {selectedPlan && <option value="">Выберите спортсмена</option>}
     {account.participants.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
   </select></label>;
   const sections = <nav className="filters" aria-label="Разделы кабинета">
-    {(dashboard ? [["profile", "Обзор"], ["athletes", "Спортсмены"], ["training", "Мои тренировки"], ["payment", "Абонементы и оплата"]] :
+    {(dashboard ? [["profile", "Главная"], ["training", "Тренировки"], ["payment", "Абонементы"], ["athletes", "Профиль"]] :
       [["profile", "Профиль"], ["training", "Мои тренировки"], ["payment", "Абонементы и оплата"]])
-      .map(([key, label], index) => <button key={key} type="button" aria-pressed={section === key} className="btn btn-black" onClick={() => {
-        if (dashboard && CABINET_RETURN) window.history.replaceState(null, "", spartaCabinetSection(key));
+      .map(([key, label]) => <button key={key} type="button" aria-pressed={section === key} className="btn btn-black" onClick={() => {
+        if (dashboard) window.history.replaceState(null, "", spartaCabinetSection(key));
         setSection(key);
       }}>
-        {dashboard && <span className="sport-cabinet-nav-number" aria-hidden="true">0{index + 1}</span>}{label}
+        {label}
         {dashboard && key === "training" && upcoming.length > 0 && <span className="sport-cabinet-count" aria-hidden="true">{upcoming.length}</span>}
       </button>)}
   </nav>;
@@ -1810,7 +1876,7 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
       <div className="account-card">
         <div className="sport-cabinet-title">
           <span>{dashboard ? "Личный кабинет" : `Руми Спорт${CABINET_RETURN || checkoutOnly ? ` · ${GYM_NAME}` : ""}`}</span>
-          <h1>{requestedTariff ? "Оформление абонемента" : section === "athletes" ? "Спортсмены" : dashboard && firstName ? <>Добрый день, <em>{firstName}</em></> : "Личный кабинет"}</h1>
+          <h1>{requestedTariff ? requestedRenewal ? "Продление абонемента" : "Оформление абонемента" : section === "athletes" ? "Профиль" : dashboard && firstName ? <>Добрый день, <em>{firstName}</em></> : "Личный кабинет"}</h1>
           {dashboard && <time dateTime={today()}>{clubDate.toLocaleDateString("ru-RU", { weekday: "long", day: "numeric", month: "long" })}</time>}
           {checkoutOnly && selectedPlan && <p className="sport-public-selected">{selectedPlan.name}</p>}
         </div>
@@ -1837,13 +1903,14 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
                       <p><span>Действует до</span><time dateTime={activePass.endsOn}>{fmtDueDate(activePass.endsOn)}</time></p>
                       <progress max={Math.max(1, daysUntil(activePass.endsOn, activePass.startsOn))} value={daysUntil(activePass.endsOn)} aria-label="Оставшийся срок абонемента" />
                       <small>Дней осталось: {daysUntil(activePass.endsOn)}</small>
+                      {!!participant && !!account.paidLessons?.[participant.id] && <small>Оплачено занятий за текущий месяц: {account.paidLessons[participant.id]}</small>}
                     </>}
-                    {!activePass && openInvoice ? <>
+                    {openInvoice ? <>
                       <p><span>Счёт: {invoiceStatus(reviewedPayment?.id === openInvoice.id ? reviewedPayment : openInvoice)}</span><b>{priceRub(openInvoice.amount)}</b></p>
-                      <small>Абонемент пока не действует</small>
+                      {!activePass && <small>Абонемент пока не действует</small>}
                       <button type="button" className="btn btn-red" onClick={() => openPayment(openInvoice.id)}>{openInvoice.reviewRequestedAt || reviewedPayment?.id === openInvoice.id ? "Посмотреть статус" : "Открыть счёт"}</button>
                     </> : !activePass && nextPass ? <p>{stateLabel(nextPass)}</p>
-                      : <a href={`${APP_BASE_PATH}/prices`}>{activePass ? "Продлить" : "Выбрать тариф"} <Arrow /></a>}
+                      : <a href={purchaseUrl}>{previousPass ? "Продлить" : "Выбрать тариф"} <Arrow /></a>}
                   </div>
                 </section>
                 <section className="sport-cabinet-panel">
@@ -1881,10 +1948,11 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
                   <p className="sport-cabinet-kicker">Быстрые действия</p>
                   <h2>Что хотите сделать?</h2>
                   <button type="button" onClick={bookForParticipant}>Записаться <Arrow /></button>
-                  <a href={`${APP_BASE_PATH}/prices`}>{activePass ? "Продлить абонемент" : "Выбрать абонемент"} <Arrow /></a>
+                  <a href={purchaseUrl}>{previousPass ? "Продлить абонемент" : "Выбрать абонемент"} <Arrow /></a>
                 </section>
               </div>
             </>}
+            {(!dashboard || section === "athletes") && <>
             <h2>Карточка спортсмена</h2>
             {IS_SPARTA && <p>Оплачено занятий за месяц: {account.paidLessons?.[participant?.id ?? 0] ?? 0}</p>}
             <div className="sport-profile-card">
@@ -1910,7 +1978,7 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
                   method: editProfile === "edit" ? "PUT" : "POST", headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({ kind, name: fields.get("name"), age: Number(fields.get("age")) || null, height_cm: Number(fields.get("height_cm")) || null, weight_kg: Number(fields.get("weight_kg")) || null, request_key: editProfile === "child" ? athleteCreateKey.current : undefined }),
                 });
-                await refresh(); setSelected(result.id); setEditProfile(undefined);
+                await refresh(); selectParticipant(result.id); setEditProfile(undefined);
                 if (requestedTariff) setSection("payment");
               });
             }}>
@@ -1920,6 +1988,7 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
               <AthleteMeasurements athlete={editProfile === "edit" ? participant : undefined} />
               <button className="btn btn-red" disabled={busy}>Сохранить</button>
             </form>}
+            </>}
           </div>}
           {section === "training" && <div className="account-records">
             {requestedBooking && (targetBooking ? <div ref={bookingFocus} tabIndex={-1} className="sport-booking-target" aria-label="Выбранная заявка">
@@ -1947,19 +2016,25 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
               <p className="sport-cabinet-kicker">Абонемент</p>
               <h2>{activePass?.plan || "Ваш абонемент"}</h2>
               <p>{activePass ? stateLabel(activePass) : nextPass ? stateLabel(nextPass) : "Действующего абонемента пока нет."}</p>
-              <a className="btn btn-black" href={`${APP_BASE_PATH}/prices`}>{activePass ? "Продлить абонемент" : "Выбрать тариф"} <Arrow /></a>
-            </section> : <h2>Абонементы и оплата</h2>}
+              <a className="btn btn-black" href={purchaseUrl}>{previousPass ? "Продлить абонемент" : "Выбрать тариф"} <Arrow /></a>
+            </section> : !selectedPlan && <h2>Абонементы и оплата</h2>}
             {!dashboard && !selectedPlan && <a className="btn btn-black" href={`${APP_BASE_PATH}/prices`}>Выбрать тариф</a>}
-            {selectedPlan && <div className="sport-checkout-person">
-              {IS_SPARTA && <><h3>Как оплатить абонемент</h3><p>Выберите, кто будет заниматься: вы или ребёнок. Если для тарифа нужен тренер, укажите тренера и зал. Проверьте сумму и переведите её по реквизитам. Затем нажмите «Я оплатил». Когда клуб подтвердит перевод, абонемент появится в кабинете спортсмена.</p></>}
+            {requestedInvoice && !resumedInvoice && <p role="alert">Счёт недоступен в этом аккаунте.</p>}
+            {resumedInvoice?.payment && <section className="sport-checkout-summary">
+              <p>{invoiceStatus(resumedInvoice.payment)} · {priceRub(resumedInvoice.payment.amount)}</p>
+              <button type="button" className="btn btn-red" onClick={() => openPayment(resumedInvoice.payment!.id)}>Открыть заказ</button>
+              <a href={`${APP_BASE_PATH}/account?section=payment`}>К моим абонементам</a>
+            </section>}
+            {selectedPlan && !requestedInvoice && <div className="sport-checkout-person">
+              {IS_SPARTA && <h3>1. Условия абонемента</h3>}
               {!IS_SPARTA && <h3>За кого оформляем абонемент</h3>}
               {!IS_SPARTA && participant && <p>{participant.name}{participant.kind === "child" && participant.age != null ? ` · возраст ${participant.age}` : ""}</p>}
               {participant?.kind === "child" && <p>Представитель: {account.profile?.name || "не указан"} · {account.profile?.phone || "телефон не указан"}</p>}
               {!participant && <p>{account.participants.length ? "Выберите, на кого оформить абонемент." : "Добавьте себя или ребёнка, чтобы продолжить оформление."}</p>}
-              <div className="sport-profile-actions">
+              {!participant && <div className="sport-profile-actions">
                 {!account.participants.some((item) => item.kind === "self") && <button type="button" className="btn btn-black" onClick={() => setCheckoutPerson("self")}>Добавить себя</button>}
                 <button type="button" className="btn btn-black" disabled={busy} onClick={() => { newChild(); setCheckoutPerson("child"); }}>Добавить ребёнка</button>
-              </div>
+              </div>}
               {checkoutPerson && <form className="form sport-checkout-fields" key={checkoutPerson} onSubmit={(event) => {
                 event.preventDefault();
                 const fields = new FormData(event.currentTarget);
@@ -1975,49 +2050,51 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
                     }),
                   });
                   await refresh();
-                  setSelected(created.id);
+                  selectParticipant(created.id);
                   setCheckoutPerson(undefined);
                 });
               }}>
                 <label>{checkoutPerson === "self" ? "Ваше имя и фамилия" : "Имя и фамилия ребёнка"}<input name="name" required minLength={2} maxLength={100} autoComplete={checkoutPerson === "self" ? "name" : "off"} defaultValue={checkoutPerson === "self" ? account.profile?.name : ""} /></label>
                 {checkoutPerson === "child" && <label>Возраст ребёнка<input name="age" type="number" inputMode="numeric" min={5} max={17} placeholder="От 5 до 17 лет" required /></label>}
-                <AthleteMeasurements />
                 <button className="btn btn-red" disabled={busy}>Сохранить участника</button>
               </form>}
             </div>}
-            {assigned && participant && <fieldset className="sport-billing-period sport-checkout-assignment" disabled={busy}>
+            {assigned && participant && !requestedInvoice && <fieldset className="sport-billing-period sport-checkout-assignment" disabled={busy}>
               <legend>Тренер и зал</legend>
-              <label>Тренер<select value={coachId} onChange={event => { setCoachId(Number(event.target.value)); setPickedVenue(0); }}>
+              {coachChoices.length === 1 ? <p>Тренер: {coachChoices[0].coach}</p> : <label>Тренер<select value={coachId} onChange={event => { setCoachId(Number(event.target.value)); setPickedVenue(undefined); }}>
                 <option value={0}>Выберите тренера</option>
-                {[...new Map(choices.map(row => [row.coachId, row])).values()].map(row => <option key={row.coachId} value={row.coachId}>{row.coach}</option>)}
-              </select></label>
-              {!!coachId && <label>Зал<select value={venueId} onChange={event => setPickedVenue(Number(event.target.value))}>
-                {venues.length !== 1 && <option value={0}>Выберите зал</option>}
+                {coachChoices.map(row => <option key={row.coachId} value={row.coachId}>{row.coach}</option>)}
+              </select></label>}
+              {!!coachId && (venues.length === 1 ? <p>Зал: {venues[0].gym}</p> : <label>Зал<select value={venueId} onChange={event => setPickedVenue(Number(event.target.value))}>
+                <option value={0}>Выберите зал</option>
                 {venues.map(row => <option key={row.venueId} value={row.venueId}>{row.gym}</option>)}
-              </select></label>}
+              </select></label>)}
               {choiceError && <p role="alert">{choiceError}</p>}
-              {packagePlan && <label>Занятий за месяц<select value={lessons} onChange={event => setLessons(Number(event.target.value))}>
-                {variants.map(n => <option key={n}>{n}</option>)}
-              </select></label>}
+              {renewal && previousAssignment && !validPrevious && choices.length > 0 && <p>Прежнее сочетание тренера и зала недоступно для этого тарифа. Выберите доступный вариант.</p>}
             </fieldset>}
-            {checkoutPeriod && participant && <fieldset className="sport-billing-period" disabled={busy || !!checkoutInvoice?.payment}>
+            {packagePlan && participant && !requestedInvoice && <div className="sport-billing-period">
+              <label>Занятий за месяц<select value={lessons} disabled={busy} onChange={event => setLessons(Number(event.target.value))}>
+                {variants.map(n => <option key={n}>{n}</option>)}
+              </select></label>
+            </div>}
+            {checkoutPeriod && participant && !requestedInvoice && <fieldset className="sport-billing-period" disabled={busy || !!checkoutInvoice?.payment}>
               <legend>Период оплаты</legend>
               <label><input type="radio" name="membership-period" checked={checkoutPeriod === "current"} onChange={() => { setPreview(undefined); setBillingPeriod("current"); }} /> До конца текущего месяца</label>
               <label><input type="radio" name="membership-period" checked={checkoutPeriod === "current_and_next"} onChange={() => { setPreview(undefined); setBillingPeriod("current_and_next"); }} /> До конца следующего месяца</label>
               {checkoutInvoice?.payment && <small>Для участника уже есть счёт. Его период указан в деталях оплаты.</small>}
             </fieldset>}
-            {IS_SPARTA && selectedPlan && participant && <form className="sport-checkout-promo" onSubmit={(event) => {
+            {IS_SPARTA && selectedPlan && participant && !requestedInvoice && <details className="sport-checkout-promo"><summary>{promo ? `Промокод: ${promo}` : "У меня есть промокод"}</summary><form onSubmit={(event) => {
               event.preventDefault();
               setPromo(promoInput.trim());
             }}>
               <label>Промокод<input maxLength={64} value={promoInput} onChange={event => setPromoInput(event.target.value)} /></label>
               <button type="submit" className="btn btn-black" disabled={busy || !promoInput.trim()}>Применить</button>
               {promo && <button type="button" className="btn btn-black" disabled={busy} onClick={() => { setPromo(""); setPromoInput(""); }}>Убрать код</button>}
-            </form>}
+            </form></details>}
             {selectedPlan && quoteError?.key === quoteKey && <p role="status">{quoteError.message}</p>}
             {account && requestedRefresh && !refreshId && <p role="alert">Счёт недоступен в этом аккаунте.</p>}
-            {selectedPlan && participant && (!requestedRefresh || refreshId) && (!assigned || venueId > 0) && !quote && quoteError?.key !== quoteKey && <p role="status">Рассчитываем стоимость…</p>}
-            {selectedPlan && quote && participant && <div className="sport-checkout-summary">
+            {selectedPlan && participant && !requestedInvoice && (!requestedRefresh || refreshId) && (!assigned || venueId > 0) && !quote && quoteError?.key !== quoteKey && <p role="status">Рассчитываем стоимость…</p>}
+            {selectedPlan && quote && participant && !requestedInvoice && <div className="sport-checkout-summary">
               <b>{checkoutInvoice?.plan || selectedPlan.name}</b>
               <span>Участник: {checkoutInvoice?.payment?.name || participant.name}</span>
               {!refreshId && <button type="button" className="admin-secondary" onClick={() => {
@@ -2025,24 +2102,35 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
                 try { participantPicker.current?.showPicker?.(); } catch { /* The focused native select remains available. */ }
               }}>Изменить участника</button>}
               <span>Период: {fmtDueDate(checkoutInvoice?.startsOn || quote.startsOn)}{quote.endsOn ? ` — ${fmtDueDate(quote.endsOn)}` : ""}</span>
+              {packagePlan && <span>Тренировок в пакете: {lessons}</span>}
               {IS_SPARTA && !assigned && selectedPlan.monthly && <span>Все залы и тренеры клуба. Занятия бронируются отдельно.</span>}
               <PriceSummary amount={Number(quote.amount)} parts={quote.parts} endsOn={quote.endsOn} />
               {!quote.endsOn && <span>Срок действия уточнит клуб</span>}
               {quote.dueDate && <small>Оплатить до {fmtDueDate(quote.dueDate)} включительно</small>}
-              <button ref={paymentTrigger} className="btn btn-red" disabled={busy} onClick={() => {
+              <button ref={paymentTrigger} className="btn btn-red sport-checkout-primary" disabled={busy} onClick={() => {
                 if (checkoutInvoice?.payment) {
-                  const paymentUrl = onlinePaymentUrl(settings, checkoutInvoice.payment);
+                  const paymentUrl = IS_SPARTA ? undefined : onlinePaymentUrl(settings, checkoutInvoice.payment);
                   if (paymentUrl) {
                     window.location.assign(paymentUrl);
                     return;
                   }
-                  setActivePayment(checkoutInvoice.payment.id);
-                  setPaymentOpen(true);
+                  openPayment(checkoutInvoice.payment.id);
                   return;
                 }
                 void perform(async () => {
                 const details = JSON.stringify([quoteKey, quote]);
-                if (purchaseRequest.current?.details !== details) purchaseRequest.current = { details, key: crypto.randomUUID() };
+                const attempt = search.get("attempt");
+                if (purchaseRequest.current?.details !== details) {
+                  const key = crypto.randomUUID();
+                  purchaseRequest.current = { details, key, participantId: participant.id, coachId, venueId,
+                    lessons: packagePlan ? lessons : undefined, promo, period: checkoutPeriod, quoteKey, quote };
+                  try {
+                    if (attempt) sessionStorage.removeItem(`sport:${GYM_SLUG}:attempt:${attempt}`);
+                    sessionStorage.setItem(`sport:${GYM_SLUG}:attempt:${key}`, JSON.stringify(purchaseRequest.current));
+                  } catch { /* Storage is optional. */ }
+                  search.set("attempt", key);
+                  window.history.replaceState(null, "", `${location.pathname}?${search}`);
+                }
                 const response = await fetch(`/api/v1/sport/organizations/${encodeURIComponent(GYM_SLUG)}/account/memberships`, {
                   method: "POST", headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({ participant_id: participant.id, plan_code: selectedPlan.id, request_key: purchaseRequest.current.key, promo_code: promo, coach_id: assigned ? coachId : undefined, venue_id: assigned ? venueId : undefined, lessons: packagePlan ? lessons : undefined, billing_period: checkoutPeriod, refresh_payment_id: refreshId ? Number(refreshId) : undefined, expected: quote }),
@@ -2054,24 +2142,24 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
                   return;
                 }
                 if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "Не удалось оформить абонемент");
-                if (requestedRefresh) {
-                  search.delete("refresh");
-                  window.history.replaceState(null, "", `${location.pathname}?${search}`);
-                }
-                const paymentUrl = onlinePaymentUrl(settings, result.payment);
+                try { sessionStorage.removeItem(`sport:${GYM_SLUG}:attempt:${purchaseRequest.current.key}`); } catch { /* Storage is optional. */ }
+                search.delete("attempt");
+                search.delete("refresh");
+                search.set("invoice", result.payment.id);
+                window.history.replaceState(null, "", `${location.pathname}?${search}`);
+                const paymentUrl = IS_SPARTA ? undefined : onlinePaymentUrl(settings, result.payment);
                 if (paymentUrl) {
                   window.location.assign(paymentUrl);
                   return;
                 }
                 await refresh();
                 setPreview({ key: quoteKey, quote: { ...quote, paymentId: result.payment.id } });
-                setActivePayment(result.payment.id);
-                setPaymentOpen(true);
+                openPayment(result.payment.id);
                 });
-              }}>{checkoutInvoice?.payment ? onlinePaymentUrl(settings, checkoutInvoice.payment) ? "Оплатить онлайн" : "Открыть счёт" : refreshId ? "Подтвердить новый расчёт" : "Перейти к оплате"}</button>
+              }}>{checkoutInvoice?.payment ? "Открыть счёт" : refreshId ? "Подтвердить новый расчёт" : "Перейти к оплате"}</button>
             </div>}
             {!memberships.length && !selectedPlan && <p>Абонементов пока нет.</p>}
-            {membershipSections.map(({ title, items }) => <section className="sport-membership-list" key={title}>
+            {!checkoutOnly && membershipSections.map(({ title, items }) => <section className="sport-membership-list" key={title}>
               <h3>{title}</h3>
               {items.map((membership) => {
               const payment = membership.payment?.status === "pending" && reviewedPayment?.id === membership.payment.id ? reviewedPayment : membership.payment;
@@ -2097,48 +2185,51 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
   </main>
     {paymentOpen && activeMembership?.payment && <Modal centered className={IS_SPARTA ? "sport-payment-modal sparta-payment" : "sport-payment-modal"} labelledBy={paymentHeading} returnFocus={paymentTrigger} onClose={() => { setPaymentOpen(false); setMessage(""); }}>
       {IS_SPARTA && (activeMembership.payment.status === "paid" || activeMembership.payment.reviewRequestedAt) ? <div className="sport-payment-confirmation">
-        <h2 id={paymentHeading}>{invoiceStatus(activeMembership.payment)}</h2>
+        <h2 id={paymentHeading}>3. {invoiceStatus(activeMembership.payment)}</h2>
         <p>{activeMembership.payment.name} · {activeMembership.plan}</p>
         <p>Период: {fmtDueDate(activeMembership.startsOn)}{activeMembership.endsOn ? ` — ${fmtDueDate(activeMembership.endsOn)}` : ""}</p>
         <p role="status">{activeMembership.payment.status === "paid" ? stateLabel(activeMembership) : "Платёж передан клубу на проверку."}</p>
         {checkoutOnly ? <a className="btn btn-red" href={`${APP_BASE_PATH}/account`}>Вернуться в кабинет</a> : <button className="btn btn-red" type="button" onClick={() => setPaymentOpen(false)}>Вернуться в кабинет</button>}
       </div> : <>
-      <h2 id={paymentHeading}>{IS_SPARTA ? "Оплата абонемента" : settings?.methods?.includes("qr") && settings.qr_url ? "Оплатите по этому QR-коду" : "Оплата абонемента"}</h2>
+      <h2 id={paymentHeading}>{IS_SPARTA ? "2. Оплата абонемента" : "Оплата абонемента"}</h2>
       <p className="sport-payment-person">Спортсмен: {activeMembership.payment.name} · {activeMembership.plan}</p>
       {account?.profile && <p>Владелец аккаунта: {account.profile.name || account.profile.phone}</p>}
       <p>Счёт: {invoiceStatus(activeMembership.payment)}</p>
       {IS_SPARTA && <p>Период с {fmtDueDate(activeMembership.startsOn)}{activeMembership.endsOn ? ` по ${fmtDueDate(activeMembership.endsOn)}` : ""}</p>}
       <PriceSummary amount={activeMembership.payment.amount} parts={activeMembership.payment.parts} endsOn={activeMembership.endsOn} />
-      <BankTransferDetails payment={activeMembership.payment} settings={settings} />
       {activeMembership.payment.overdue ? <div className="sport-payment-actions">
         <p>Срок оплаты счёта истёк. Если перевод уже сделан, сообщите клубу об оплате этого счёта.</p>
         {activeMembership.planCode ? <a className="btn btn-black" href={`${APP_BASE_PATH}/buy?${new URLSearchParams({ tariff: activeMembership.planCode, refresh: activeMembership.payment.id })}`}>Обновить расчёт</a>
           : <p>Для нового расчёта по этому тарифу обратитесь в клуб.</p>}
       </div> : <>
-      {IS_SPARTA && allowsQr && !settings?.qr_url && <p>Клуб ещё не настроил QR-код.</p>}
-      {IS_SPARTA && allowsLink && !settings?.payment_url && <p>Ссылка для оплаты пока недоступна.</p>}
-      {(settings?.methods?.includes("cash") || settings?.methods?.includes("card") || (!settings?.methods && settings?.method === "club") || !settings) && <p>В клубе: {[settings?.methods?.includes("cash") && "наличные", settings?.methods?.includes("card") && "карта"].filter(Boolean).join(" или ") || "оплата в клубе"}.</p>}
-      {allowsQr && settings?.qr_url && (IS_SPARTA ? <div className="sport-payment-qr-block"><b>Оплата по QR-коду</b><img className="sport-payment-qr" src={settings.qr_url} width={220} height={220} alt="QR клуба для оплаты" /><p>Откройте приложение банка и наведите камеру на QR-код</p></div> : <img className="sport-payment-qr" src={settings.qr_url} width={220} height={220} alt="QR клуба для оплаты" />)}
+      {paymentMethods.length > 1 && <fieldset className="sport-billing-period">
+        <legend>Способ оплаты</legend>
+        {paymentMethods.map((method) => <label key={method.id}><input type="radio" name="payment-method" checked={paymentMethod === method.id} onChange={() => setPickedPaymentMethod(method.id)} /> {method.label}</label>)}
+      </fieldset>}
+      {!paymentMethod && <p>Уточните способ оплаты у клуба.</p>}
+      {paymentMethod === "club" && <p>Счёт сохранён. Оплатите его у администратора клуба.</p>}
+      {paymentMethod === "transfer" && <BankTransferDetails payment={activeMembership.payment} settings={settings} />}
+      {paymentMethod === "qr" && settings?.qr_url && <div className="sport-payment-qr-block"><img className="sport-payment-qr" src={settings.qr_url} width={220} height={220} alt="QR клуба для оплаты" /><p>Наведите камеру в приложении банка на QR-код.</p></div>}
       <div className="sport-payment-links">
         {!IS_SPARTA && <button className="btn btn-black" type="button" onClick={() => void perform(async () => {
           await navigator.clipboard.writeText(activeMembership.payment!.amount.toFixed(2).replace(".", ","));
           setMessage("Сумма скопирована.");
         })}>Скопировать сумму</button>}
-        {activePaymentUrl && <a className="btn btn-red" href={activePaymentUrl}>Оплатить онлайн</a>}
+        {paymentMethod === "link" && <a className="btn btn-red" href={onlinePaymentUrl(settings, activeMembership.payment)}>Открыть платёжную ссылку</a>}
       </div>
       </>}
       <div className="sport-payment-actions">
-        <button className="btn btn-red" disabled={busy || !!activeMembership.payment.reviewRequestedAt} onClick={() => void perform(async () => {
+        {(activeMembership.payment.overdue || (paymentMethod && paymentMethod !== "club")) && <button className="btn btn-red" disabled={busy || !!activeMembership.payment.reviewRequestedAt} onClick={() => void perform(async () => {
           const result = await sportRequest<{ payment: Payment }>(GYM_SLUG, `/account/payments/${activeMembership.payment!.id}/review`, { method: "POST" });
           setReviewedPayment(result.payment);
           void refresh().then(() => {
             setReviewedPayment((current) => current?.id === result.payment.id ? undefined : current);
           }).catch(() => {});
-        })}>{activeMembership.payment.reviewRequestedAt ? "На проверке" : activeMembership.payment.overdue ? "Я уже оплатил" : "Я оплатил"} <Arrow /></button>
+        })}>{activeMembership.payment.reviewRequestedAt ? "На проверке" : activeMembership.payment.overdue ? "Я уже оплатил" : "Я оплатил"} <Arrow /></button>}
         <button className="btn btn-black" type="button" onClick={() => setPaymentOpen(false)}>Закрыть</button>
       </div>
       {IS_SPARTA && message && <p className="sport-payment-note" role="status">{message}</p>}
-      {IS_SPARTA && <p className="sport-payment-note">Администратор проверит поступление</p>}</>}
+      {IS_SPARTA && paymentMethod && paymentMethod !== "club" && <p className="sport-payment-note">Администратор проверит поступление</p>}</>}
     </Modal>}
   </>;
 }

@@ -1140,8 +1140,7 @@ body:has(.sparta-header) .modal-box:has(.sport-booking-form) > .m-title {
 .sport-checkout-promo input:focus-visible,
 .sport-checkout-assignment select:focus-visible,
 .sport-billing-period input:focus-visible { outline: 2px solid #b41414; outline-offset: 3px; }
-.sport-checkout-promo { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
-.sport-checkout-promo label { flex: 1 1 12rem; min-width: 0; }
+.sport-checkout-promo label { min-width: 0; }
 .sport-checkout-promo .btn { min-height: 48px; }
 .sport-gift-form label:has(input[type="checkbox"]) { display: flex; align-items: center; gap: 10px; }
 .sport-gift-form input[type="checkbox"] { width: auto; }
@@ -1673,4 +1672,27 @@ body:has(.sparta-header) .modal-box:has(.sport-booking-form) > .m-title {
   .sport-overview-membership + .sport-cabinet-panel { border-top: 1px solid #b9b8b2; }
   .sport-cabinet-week li { grid-template-columns: auto minmax(0, 1fr); }
   .sport-cabinet-week li > .sport-booking-status { grid-column: 2; }
+}
+.sport-checkout-promo > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.sport-checkout-promo > form {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+@media (max-width: 640px) {
+  .sparta-account.sport-public-checkout:has(.sport-checkout-primary) {
+    padding-bottom: calc(76px + env(safe-area-inset-bottom));
+  }
+
+  .sparta-account.sport-public-checkout .sport-checkout-primary {
+    position: fixed;
+    inset-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right));
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    z-index: 5;
+  }
 }
