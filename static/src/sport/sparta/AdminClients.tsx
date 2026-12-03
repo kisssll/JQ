@@ -1,3 +1,4 @@
+import { PhoneInput } from "./PhoneInput";
 import { useEffect, useState } from "react";
 import AdminPagination from "./AdminPagination";
 import ReportLinks from "./ReportLinks";
@@ -172,8 +173,8 @@ function ManualClient({ slug, onOpen }: { slug: string; onOpen: (id: number, nam
   return <details className="admin-editor admin-active-members">
     <summary>Добавить клиента</summary>
     <form className="admin-active-toolbar" onSubmit={(event) => { event.preventDefault(); setLookup(phone.trim()); }}>
-      <label>Телефон семьи <input type="tel" required maxLength={32} value={phone} disabled={saving} onChange={(event) => {
-        setPhone(event.target.value); setLookup(""); setError("");
+      <label>Телефон семьи <PhoneInput required value={phone} disabled={saving} onValueChange={phone => {
+        setPhone(phone); setLookup(""); setError("");
       }} /></label>
       <button className="admin-secondary" type="submit" disabled={saving}>Найти в клубе</button>
     </form>

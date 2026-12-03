@@ -57,7 +57,7 @@
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 
-.adm .adm-side nav button:hover,
+.adm .adm-side nav button:hover:not(.on) { background: #263750; color: white; }
 .adm .adm-side nav button.on {
   background: var(--sport-accent-light);
   color: var(--sport-heading);
@@ -1069,3 +1069,37 @@
   }
 }
 .adm .admin-data-table thead th { position: sticky; top: 0; z-index: 1; background: var(--sport-surface-alt, white); }
+
+.adm .admin-filter-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: .75rem;
+  padding: .75rem 0;
+}
+.adm .admin-extra-filters[open] { flex-basis: 100%; }
+.adm .admin-filter-fields label { display: grid; gap: .25rem; }
+.adm .admin-filter-fields :is(input:not([type="checkbox"]), select) {
+  min-height: 42px;
+  max-width: 100%;
+  border: 1px solid #c5d1e4;
+  border-radius: 8px;
+  padding: .5rem .75rem;
+  font: inherit;
+}
+.adm :is(.admin-extra-filters, .admin-staff-card details, .admin-disclosure) > summary {
+  padding: .5rem 0;
+  cursor: pointer;
+}
+.adm :is(.admin-editor-grid, .admin-filter-fields) label:has(> input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+}
+.adm .admin-plan-conditions > fieldset {
+  margin-top: .75rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem 1rem;
+}
+.adm .admin-plan-conditions legend { margin-bottom: .35rem; }

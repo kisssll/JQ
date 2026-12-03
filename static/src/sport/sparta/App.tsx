@@ -1,3 +1,4 @@
+import { PhoneInput } from "./PhoneInput";
 import AdminIndividual from "./AdminIndividual";
 import AdminPagination from "./AdminPagination";
 import AdminReports from "./AdminReports";
@@ -1624,8 +1625,8 @@ function GiftPage({ plan, account, loginRequired }: { plan: Plan; account?: Clie
         <label className="full"><input type="checkbox" checked={anonymous} onChange={(event) => setAnonymous(event.target.checked)} /> Анонимно для получателя</label>
         {anonymous && <p className="full">Получатель увидит сертификат без имени дарителя.</p>}
         <h3 className="full">Контакт покупателя для клуба</h3>
-        <label>ФИО покупателя<input name="buyer_name" required minLength={2} maxLength={100} autoComplete="name" defaultValue={account.profile?.name} /></label>
-        <label>Телефон<input name="buyer_phone" type="tel" required minLength={10} maxLength={24} autoComplete="tel" placeholder="+7 (999) 123-45-67" defaultValue={account.profile?.phone} /></label>
+        <label>ФИО покупателя<input name="buyer_name" required minLength={2} maxLength={100} defaultValue={account.profile?.name} /></label>
+        <label>Телефон<PhoneInput name="buyer_phone" required defaultValue={account.profile?.phone} /></label>
         <label className="full"><input type="checkbox" name="pd_consent" required /> Согласен на обработку контактных данных для оформления заказа</label>
         <button className="btn btn-red full" disabled={busy}>Перейти к оплате</button>
       </form>}
@@ -2394,7 +2395,7 @@ function IndividualBooking({ plan, coaches, agreements, onClose }: {
           setPersonId(event.target.value); setAccepted("");
         }}><option value="">Записать себя</option>{account.participants.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
         <label>{person?.kind === "child" ? "ФИО представителя" : "Имя и фамилия"}<input key={`name:${personId}`} required name="name" autoComplete="name" minLength={2} maxLength={100} defaultValue={person ? account?.profile?.name : undefined} /></label>
-        <label>Телефон<input key={`phone:${personId}`} required type="tel" name="phone" autoComplete="tel" minLength={6} maxLength={24} defaultValue={person ? account?.profile?.phone : undefined} readOnly={!!person && !!account?.profile?.phone} /></label>
+        <label>Телефон<PhoneInput key={`phone:${personId}`} required name="phone" defaultValue={person ? account?.profile?.phone : undefined} readOnly={!!person && !!account?.profile?.phone} /></label>
         {agreement && <div className="full">
           <details><summary>{agreement.title}</summary><p style={{ whiteSpace: "pre-wrap" }}>{agreement.text}</p></details>
           <label><input type="checkbox" required checked={accepted === agreement.version} onChange={(event) => setAccepted(event.target.checked ? agreement.version : "")} /> Принимаю согласие на посещение тренировок</label>
@@ -2537,7 +2538,7 @@ function BookingModal({
         </>}
         <label>
           Телефон
-          <input required type="tel" inputMode="tel" autoComplete="tel" minLength={10} maxLength={24} placeholder="+7 ___ ___-__-__" value={f.phone} readOnly={!!initial.participantId} onChange={set("phone")} />
+          <PhoneInput required value={f.phone} readOnly={!!initial.participantId} onValueChange={phone => setF(current => ({ ...current, phone }))} />
         </label>
         <details className="booking-extra"><summary>Добавить почту и опыт занятий <span aria-hidden="true">+</span></summary><div>
           <label>Почта · необязательно<input type="email" autoComplete="email" placeholder="name@example.ru" value={f.email} onChange={set("email")} /></label>
@@ -2725,6 +2726,16 @@ function Admin({
   const canSeePayroll = permissions.manage_payroll === true || trainer;
   const defaults: PanelOptions = { order: [], hidden: [], trials: "new", payments: "review", clients: "active" };
   const prefs = organization.panel_settings || defaults;
+  const panelSections = [
+    ...(slug === "sparta" ? [{ id: "general", label: "Общие" }] : []),
+    { id: "overview", label: "Сводка" },
+    ...(slug === "sparta" && role === "owner" ? [
+      { id: "bookings", label: "Записи" }, { id: "payments", label: "Оплаты" }, { id: "clients", label: "Клиенты" },
+    ] : []),
+    { id: "visits", label: "Посещения" },
+  ];
+  const [selectedPanelSection, setPanelSection] = useState("general");
+  const panelSection = panelSections.find(section => section.id === selectedPanelSection) ?? panelSections[0];
   const [panelDraft, setPanelDraft] = useState<PanelOptions>(prefs);
   const [tab, setTab] = useState<"overview" | "bookings" | "schedule" | "individual" | "payments" | "team" | "clients" | "settings" | "visits" | "promotions" | "panel" | "reports" | "documents" | "reviews">(trainer || new URLSearchParams(location.search).has("booking") ? "schedule" : "overview");
   const [settingsSection, setSettingsSection] = useState<"site" | "plans" | "payment" | "documents">(permissions.edit_site ? "site" : "payment");
@@ -3124,7 +3135,7 @@ function Admin({
             Сводка
           </button>,
     bookings: (canManageBookings || trainer) && <button key="bookings" className={tab === "bookings" ? "on" : ""} onClick={() => openTab("bookings")}>
-            {trainer ? "Записи" : "Записи на пробное занятие"} {newCount > 0 && <i>{newCount}</i>}
+            Записи {newCount > 0 && <i>{newCount}</i>}
           </button>,
     payments: canManagePayments && <button key="payments" className={tab === "payments" ? "on" : ""} onClick={() => openTab("payments")}>
             Оплаты {!!journal?.summary.reviewCount && <i aria-label="Ожидают проверки">{journal.summary.reviewCount}</i>}
@@ -3235,13 +3246,19 @@ function Admin({
           {settingsSection === "payment" && canAssignPermissions && <ClubPaymentSettings slug={slug} />}
           {settingsSection === "documents" && canAssignPermissions && <AdminDocuments slug={slug} onSaved={onAgreementsSaved} />}
         </>}
-          {tab === "panel" && permissions.edit_site && <form className="admin-editor" onSubmit={async (event) => {
+          {tab === "panel" && permissions.edit_site && <>
+          <nav className="admin-settings-nav" aria-label="Разделы настроек панели">
+            {panelSections.map(section => <button key={section.id} type="button" className="admin-secondary"
+              aria-pressed={section.id === panelSection.id} onClick={() => { setPanelSection(section.id); setPanelMessage(""); }}>
+              {section.label}
+            </button>)}
+          </nav>
+          <form className="admin-editor" onSubmit={async (event) => {
             event.preventDefault();
-            const fields = new FormData(event.currentTarget);
             setPanelSaving(true);
             setPanelMessage("");
             try {
-              const result = await send<{ organization: ClubProfile }>("/manage/profile", "POST", { track_attendance: fields.has("track_attendance"), ...(slug === "sparta" ? { panel_settings: panelDraft } : {}) });
+              const result = await send<{ organization: ClubProfile }>("/manage/profile", "POST", { track_attendance: attendanceDraft ?? trackAttendance, ...(slug === "sparta" ? { panel_settings: panelDraft } : {}) });
               onProfileSaved(result.organization);
               setAttendanceDraft(undefined);
               try { if (panelDraftKey) sessionStorage.removeItem(panelDraftKey); } catch { /* Storage is optional. */ }
@@ -3250,9 +3267,9 @@ function Admin({
               setPanelMessage(error instanceof Error ? error.message : "Не удалось сохранить настройки.");
             } finally { setPanelSaving(false); }
           }}>
-            <h1 className="adm-h">Настройки панели</h1>
-            <details className="admin-disclosure"><summary>Карточки сводки</summary>{cardOptions}</details>
-            {slug === "sparta" && <fieldset disabled={panelSaving}><legend>Разделы меню</legend>
+            <h1 className="adm-h">{panelSection.label}</h1>
+            {panelSection.id === "overview" && <fieldset><legend>Карточки сводки</legend>{cardOptions}</fieldset>}
+            {panelSection.id === "general" && <fieldset disabled={panelSaving}><legend>Порядок и видимость разделов меню</legend>
               {draftOrder.map((key, index) => <div key={key} className="admin-form-actions">
                 <strong>{tabLabels[key as keyof typeof tabLabels]}</strong>
                 <button type="button" disabled={!index} onClick={() => moveMenu(key, -1)}>Выше</button>
@@ -3262,26 +3279,23 @@ function Admin({
               </div>)}
               <button type="button" onClick={() => setPanelDraft({ ...panelDraft, order: [], hidden: [] })}>Восстановить порядок по умолчанию</button>
             </fieldset>}
-            {slug === "sparta" && role === "owner" && <fieldset disabled={panelSaving}><legend>Стартовые отборы</legend>
-              <label>Пробные<select value={panelDraft.trials} onChange={e => setPanelDraft({ ...panelDraft, trials: e.target.value as PanelOptions["trials"] })}>
-                <option value="new">Новые</option><option value="unscheduled">Без назначенного времени</option><option value="all">Все пробные</option></select></label>
-              <label>Оплаты<select value={panelDraft.payments} onChange={e => setPanelDraft({ ...panelDraft, payments: e.target.value as PanelOptions["payments"] })}>
-                {Object.entries({ review: "На проверке", all: "Все", paid: "Оплачено", pending: "Ожидают оплаты", outstanding: "Все неоплаченные", received: "Поступления" }).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</select></label>
-              <label>Клиенты<select value={panelDraft.clients} onChange={e => setPanelDraft({ ...panelDraft, clients: e.target.value as PanelOptions["clients"] })}>
-                <option value="active">Активные абонементы</option><option value="trial">Посетили пробное</option></select></label></fieldset>}
-            <fieldset disabled={panelSaving}>
+            {["bookings", "payments", "clients"].includes(panelSection.id) && <fieldset className="admin-editor-grid" disabled={panelSaving}>
+              {panelSection.id === "bookings" && <label>Какие пробные записи показывать при открытии<select value={panelDraft.trials} onChange={e => setPanelDraft({ ...panelDraft, trials: e.target.value as PanelOptions["trials"] })}>
+                <option value="new">Новые</option><option value="unscheduled">Без назначенного времени</option><option value="all">Все пробные</option></select></label>}
+              {panelSection.id === "payments" && <label>Какие оплаты показывать при открытии<select value={panelDraft.payments} onChange={e => setPanelDraft({ ...panelDraft, payments: e.target.value as PanelOptions["payments"] })}>
+                {Object.entries({ review: "На проверке", all: "Все", paid: "Оплачено", pending: "Ожидают оплаты", outstanding: "Все неоплаченные", received: "Поступления" }).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</select></label>}
+              {panelSection.id === "clients" && <label>Какой список клиентов открывать<select value={panelDraft.clients} onChange={e => setPanelDraft({ ...panelDraft, clients: e.target.value as PanelOptions["clients"] })}>
+                <option value="active">Активные абонементы</option><option value="trial">Посетили пробное</option></select></label>}</fieldset>}
+            {panelSection.id === "visits" && <fieldset disabled={panelSaving}>
               <label><input type="checkbox" name="track_attendance" checked={attendanceDraft ?? trackAttendance} onChange={(event) => {
                 const checked = event.target.checked;
                 setAttendanceDraft(checked);
                 try { if (panelDraftKey) sessionStorage.setItem(panelDraftKey, String(checked)); } catch { /* Storage is optional. */ }
               }} /> Вести общий журнал посещений</label>
-              <button className="btn btn-black" type="submit">Сохранить</button>
-            </fieldset>
+            </fieldset>}
+            {panelSection.id !== "overview" && <button className="btn btn-black" disabled={panelSaving} type="submit">Сохранить</button>}
             {panelMessage && <p role="status">{panelMessage}</p>}
-          </form>}
-        {tab === "reports" && (canManageBookings || canManagePayments) && <AdminReports key={reportKind ?? "default"} slug={slug} gyms={gyms} coaches={coaches} disciplines={disciplines} current={current} initialKind={reportKind} finances={canManagePayments} attendance={canManageBookings}
-          onClient={canManageBookings ? (client) => { setPaymentClient(client); openTab("clients"); } : undefined} />}
-        {tab === "documents" && canAssignPermissions && <AdminDocuments slug={slug} onSaved={onAgreementsSaved} />}
+          </form></>}\n        {tab === "reports" && (canManageBookings || canManagePayments) && <AdminReports key={reportKind ?? "default"} slug={slug} gyms={gyms} coaches={coaches} disciplines={disciplines} current={current} initialKind={reportKind} finances={canManagePayments} attendance={canManageBookings}\n          onClient={canManageBookings ? (client) => { setPaymentClient(client); openTab("clients"); } : undefined} />}\n        {tab === "documents" && canAssignPermissions && <AdminDocuments slug={slug} onSaved={onAgreementsSaved} />}
         {tab === "reviews" && permissions.manage_reviews && <ClubReviews slug={slug} />}
 
         {tab === "promotions" && permissions.manage_promotions && <AdminPromotions slug={slug} current={current}
@@ -3322,13 +3336,18 @@ function Admin({
                   </option>
                 ))}
               </select>
-              <label>С <input type="date" value={bookingStart} onChange={(e) => { setBookingPage(1); setBookingStart(e.target.value); }} /></label>
-              <label>По <input type="date" value={bookingEnd} onChange={(e) => { setBookingPage(1); setBookingEnd(e.target.value); }} /></label>
-              <label>Тренер <input type="search" value={bookingCoach} maxLength={120} onChange={(e) => { setBookingPage(1); setBookingCoach(e.target.value); }} /></label>
-              <label><input type="checkbox" checked={needsTime} onChange={(e) => { setBookingPage(1); setNeedsTime(e.target.checked); }} /> Нужно согласовать время</label>
-              {canManagePayments && <label>Оплата <select value={bookingPayment} onChange={(e) => { setBookingPage(1); setBookingPayment(e.target.value); }}>
-                <option value="all">Все статусы оплаты</option><option value="paid">Подтверждена</option><option value="pending">Ожидает</option><option value="none">Счёт не выставлен</option>
-              </select></label>}
+              <details className="admin-extra-filters">
+                <summary>Дополнительные фильтры{(bookingStart || bookingEnd || bookingCoach || needsTime || (canManagePayments && bookingPayment !== "all")) && " · применены"}</summary>
+                <div className="admin-filter-fields">
+                  <label>С <input type="date" value={bookingStart} onChange={(e) => { setBookingPage(1); setBookingStart(e.target.value); }} /></label>
+                  <label>По <input type="date" value={bookingEnd} onChange={(e) => { setBookingPage(1); setBookingEnd(e.target.value); }} /></label>
+                  <label>Тренер <input type="search" value={bookingCoach} maxLength={120} onChange={(e) => { setBookingPage(1); setBookingCoach(e.target.value); }} /></label>
+                  <label><input type="checkbox" checked={needsTime} onChange={(e) => { setBookingPage(1); setNeedsTime(e.target.checked); }} /> Нужно согласовать время</label>
+                  {canManagePayments && <label>Оплата <select value={bookingPayment} onChange={(e) => { setBookingPage(1); setBookingPayment(e.target.value); }}>
+                    <option value="all">Все статусы оплаты</option><option value="paid">Подтверждена</option><option value="pending">Ожидает</option><option value="none">Счёт не выставлен</option>
+                  </select></label>}
+                </div>
+              </details>
                 <div className="seg">
                 {(["all", "new", "confirmed", "came", "no_show", "cancelled"] as const).map((s) => (
                   <button key={s} className={status === s ? "on" : ""} aria-pressed={status === s} onClick={() => { setBookingPage(1); setStatus(s); }}>
@@ -3489,19 +3508,24 @@ function Admin({
                   </button>
                 ))}
               </div>
-              <label>Способ оплаты<select value={payMethod} onChange={(event) => { setPayMethod(event.target.value); setPaymentPage(1); }}>
-                <option value="all">Все способы</option>
-                {Object.entries(paymentMethodLabels).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
-              </select></label>
               <label>Поиск по ФИО или телефону<input type="search" maxLength={100} value={paySearch} onChange={(event) => { setPaySearch(event.target.value); setPaymentPage(1); }} /></label>
-              <label>Сумма, ₽<input type="number" min="0" step=".01" value={payAmount} onChange={event => { setPayAmount(event.target.value); setPaymentPage(1); }} /></label>
-              <label>Тип покупки<select value={payPurchase} onChange={(event) => { setPayPurchase(event.target.value); setPaymentPage(1); }}>
-                <option value="all">Все покупки</option>{Object.entries(purchaseLabels).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
-              </select></label>
-              <label>Зал<select value={payGym} onChange={(event) => { setPayGym(event.target.value); setPaymentPage(1); }}>
-                <option value="">Любой зал</option><option value="all-club-venues">Общие тарифы клуба</option>
-                {gyms.map((gym) => <option key={gym.id} value={gym.address}>{gym.address}</option>)}
-              </select></label>
+              <details className="admin-extra-filters">
+                <summary>Дополнительные фильтры{(payMethod !== "all" || payAmount || payPurchase !== "all" || payGym) && " · применены"}</summary>
+                <div className="admin-filter-fields">
+                  <label>Способ оплаты<select value={payMethod} onChange={(event) => { setPayMethod(event.target.value); setPaymentPage(1); }}>
+                    <option value="all">Все способы</option>
+                    {Object.entries(paymentMethodLabels).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+                  </select></label>
+                  <label>Сумма, ₽<input type="number" min="0" step=".01" value={payAmount} onChange={event => { setPayAmount(event.target.value); setPaymentPage(1); }} /></label>
+                  <label>Тип покупки<select value={payPurchase} onChange={(event) => { setPayPurchase(event.target.value); setPaymentPage(1); }}>
+                    <option value="all">Все покупки</option>{Object.entries(purchaseLabels).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+                  </select></label>
+                  <label>Зал<select value={payGym} onChange={(event) => { setPayGym(event.target.value); setPaymentPage(1); }}>
+                    <option value="">Любой зал</option><option value="all-club-venues">Общие тарифы клуба</option>
+                    {gyms.map((gym) => <option key={gym.id} value={gym.address}>{gym.address}</option>)}
+                  </select></label>
+                </div>
+              </details>
             </div>
             {payFilter === "review" && <p className="admin-hint">Показаны все необработанные оплаты, включая прошлые месяцы.</p>}
             {journalError && <p role="alert">{journalError}</p>}

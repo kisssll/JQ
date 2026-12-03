@@ -1,3 +1,4 @@
+import { PhoneInput } from "./PhoneInput";
 import { useEffect, useState } from "react";
 import type { Coach } from "./App";
 import { sportRequest } from "./admin-api";
@@ -115,7 +116,7 @@ export function ClubSettings({ slug, profile, catalog, onSaved, onCatalogSaved }
       <fieldset disabled={saving}><div className="admin-editor-grid">
         <label>Название<input name="name" defaultValue={profile.name} required minLength={2} maxLength={160} /></label>
         <label>Адрес<input name="address" defaultValue={profile.address ?? ""} maxLength={300} /></label>
-        <label>Телефон<input name="phone" type="tel" defaultValue={profile.phone ?? ""} maxLength={24} /></label>
+        <label>Телефон<PhoneInput name="phone" defaultValue={profile.phone ?? ""} /></label>
         <label>Электронная почта<input name="email" type="email" defaultValue={profile.email ?? ""} /></label>
         <label className="admin-editor-wide">Описание<textarea name="description" rows={5} maxLength={4000} defaultValue={profile.description} /></label>
         <label>Сообщество ВКонтакте<input name="vk_url" type="url" defaultValue={profile.vk_url ?? ""} placeholder="https://vk.com/..." maxLength={500} /></label>
@@ -419,7 +420,7 @@ export function SiteCatalogEditor({ slug, catalog, onSaved, sections }: {
               <label>Сценарий записи<select name="booking_kind" value={planKind} onChange={(event) => setKindOverride(event.target.value)}>
                 <option value="group">Групповая</option><option value="trial">Пробная</option><option value="individual">Индивидуальная</option>
               </select></label>
-              {slug === "sparta" && planKind === "group" && !/сертификат/i.test(editor.item?.name || "") && <fieldset>
+              {slug === "sparta" && planKind === "group" && !/сертификат/i.test(editor.item?.name || "") && <fieldset className="admin-plan-conditions admin-editor-wide">
                 <legend>Условия покупки</legend>
                 <label><input type="checkbox" name="assignment" defaultChecked={editor.item?.checkout_settings?.assignment ?? editor.item?.code !== "unlimited"}/>Требуется выбор тренера и зала</label>
                 <fieldset><legend>Варианты пакета на 12 занятий</legend>{[3,6,8,12].map(n => <label key={n}><input type="checkbox" name="variants" value={n}
