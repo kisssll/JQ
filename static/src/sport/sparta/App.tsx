@@ -83,7 +83,7 @@ type MembershipQuote = {
   amount: string; startsOn: string; endsOn: string | null; dueDate: string | null; parts: PaymentPart[];
   paymentId?: string;
 };
-type Participant = { id: number; name: string; kind: "self" | "child"; age?: number | null };
+type Participant = { height_cm?: number; weight_kg?: number; id: number; name: string; kind: "self" | "child"; age?: number | null };
 type ClientMembership = {
   id: number; participantId: number; club: string; plan: string; startsOn: string; endsOn: string | null;
   planCode?: string | null; membershipStatus?: "inactive" | "active" | "upcoming" | "expired" | "undated";
@@ -1469,7 +1469,7 @@ function BuyPage({ account, plans, loading, refresh, book, loginRequired, error,
     error={error} exceptions={exceptions} checkoutOnly />;
 }
 
-type GiftOrder = { payment: Payment; gift: { recipient: string; giver: string | null; anonymous: boolean }; paymentSettings: ClubPaymentInstructions };
+type GiftOrder = { certificateCode?: string; payment: Payment; gift: { recipient: string; giver: string | null; anonymous: boolean }; paymentSettings: ClubPaymentInstructions };
 
 function BankTransferDetails({ payment, settings }: { payment: Payment; settings?: ClubPaymentInstructions }) {
   const [message, setMessage] = useState("");
@@ -1518,6 +1518,9 @@ function GiftPage({ plan, account, loginRequired }: { plan: Plan; account?: Clie
         {(order.paymentSettings.methods?.includes("cash") || order.paymentSettings.methods?.includes("card") || (!order.paymentSettings.methods && order.paymentSettings.method === "club")) && <p>Оплата в клубе: {[order.paymentSettings.methods?.includes("cash") && "наличные", order.paymentSettings.methods?.includes("card") && "карта"].filter(Boolean).join(" или ") || "у администратора"}.</p>}
         {(order.paymentSettings.methods?.includes("qr") || (!order.paymentSettings.methods && order.paymentSettings.method === "qr")) && order.paymentSettings.qr_url && <img src={order.paymentSettings.qr_url} width={220} height={220} alt="QR клуба для оплаты" />}
         {(order.paymentSettings.methods?.includes("link") || (!order.paymentSettings.methods && order.paymentSettings.method === "link")) && order.paymentSettings.payment_url && <a href={order.paymentSettings.payment_url} target="_blank" rel="noreferrer">Оплатить с телефона</a>}
+        {order.certificateCode && <div><p>Код сертификата: <b>{order.certificateCode}</b></p>
+          <a className="btn btn-red" download href={`/api/v1/sport/organizations/${GYM_SLUG}/account/gifts/${order.payment.id}/card.pdf`}>Скачать сертификат</a>
+          <a href={`/api/v1/sport/organizations/${GYM_SLUG}/certificates/${order.certificateCode}`}>Проверить код</a></div>}
         {order.payment.status === "paid" ? <p role="status">Оплата сертификата подтверждена{order.payment.orderNumber && ` · ${order.payment.orderNumber}`}</p> : order.payment.reviewRequestedAt ? <p role="status">Ожидает проверки</p> : <div className="sport-payment-actions">
         <button className="btn btn-black" onClick={async () => {
           try { await navigator.clipboard.writeText(Number(order.payment.amount).toFixed(2).replace(".", ",")); setCopied(true); setError(""); }
@@ -1830,14 +1833,16 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
               ? item.payment.parts?.find(part => part.month === asOf.slice(0, 7))?.lessons ?? 0 : 0), 0)}</p>}
             <div className="sport-profile-card">
               <div className="sport-profile-details">
-                <div><small>{participant?.kind === "child" ? "Ребёнок" : "Участник"}</small><strong>{participant?.name || account.profile?.name || "Имя не указано"}</strong>{participant?.kind === "child" && participant.age != null && <small>Возраст: {participant.age}</small>}</div>
+                <div><small>{participant?.kind === "child" ? "Ребёнок" : "Участник"}</small><strong>{participant?.name || account.profile?.name || "Имя не указано"}</strong>{participant?.age != null && <small>Возраст: {participant.age}</small>}</div>
                 {participant?.kind === "child" && <div><small>Представитель</small><strong>{account.profile?.name || "ФИО не указано"}</strong></div>}
+                {participant?.height_cm && <div><small>Рост</small><strong>{participant.height_cm} см</strong></div>}
+                {participant?.weight_kg && <div><small>Вес</small><strong>{participant.weight_kg} кг</strong></div>}
                 <div><small>Телефон</small><strong>{account.profile?.phone || "Не указан"}</strong></div>
               </div>
               <div className="sport-profile-actions">
                 <button type="button" className="btn btn-black" onClick={() => setEditProfile("child")}>Добавить ребёнка</button>
                 {!account.participants.some((item) => item.kind === "self") && <button type="button" className="btn btn-black" onClick={() => setEditProfile("self")}>Добавить себя</button>}
-                {participant && <button type="button" className="btn btn-black" onClick={() => setEditProfile("edit")}>Изменить ФИО</button>}
+                {participant && <button type="button" className="btn btn-black" onClick={() => setEditProfile("edit")}>Изменить данные спортсмена</button>}
               </div>
             </div>
             {editProfile && <form key={editProfile + participant?.id} className="form" onSubmit={(event) => {
@@ -1847,7 +1852,7 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
               void perform(async () => {
                 const result = await sportRequest<{ id: number }>(GYM_SLUG, editProfile === "edit" ? `/account/participants/${participant?.id}` : "/account/participants", {
                   method: editProfile === "edit" ? "PUT" : "POST", headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ kind, name: fields.get("name"), age: kind === "child" ? Number(fields.get("age")) : null }),
+                  body: JSON.stringify({ kind, name: fields.get("name"), age: Number(fields.get("age")) || null, height_cm: Number(fields.get("height_cm")) || null, weight_kg: Number(fields.get("weight_kg")) || null }),
                 });
                 await refresh(); setSelected(result.id); setEditProfile(undefined);
                 if (requestedTariff) setSection("payment");
@@ -1855,6 +1860,9 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
             }}>
               <label>ФИО<input name="name" required maxLength={100} defaultValue={editProfile === "edit" ? participant?.name : editProfile === "self" ? account.profile?.name : ""}/></label>
               {(editProfile === "child" || (editProfile === "edit" && participant?.kind === "child")) && <label>Возраст<input name="age" type="number" min={5} max={17} required defaultValue={editProfile === "edit" ? participant?.age ?? undefined : undefined}/></label>}
+              {(editProfile === "self" || editProfile === "edit" && participant?.kind === "self") && <label>Возраст<input type="number" min={18} max={120} name="age" defaultValue={participant?.age ?? ""}/></label>}
+              <label>Рост, см<input type="number" step=".1" min=".1" max="300" name="height_cm" defaultValue={editProfile === "edit" ? participant?.height_cm : ""}/></label>
+              <label>Вес, кг<input type="number" step=".1" min=".1" max="600" name="weight_kg" defaultValue={editProfile === "edit" ? participant?.weight_kg : ""}/></label>
               <button className="btn btn-red" disabled={busy}>Сохранить</button>
             </form>}
           </div>}
@@ -2212,6 +2220,7 @@ function IndividualBooking({ plan, coaches, agreements, onClose }: {
         <label>Время<select required disabled={!slots.length} value={slot} onChange={(event) => setSlot(event.target.value)}>
           <option value="">Выберите время</option>{slots.map((time) => <option key={time}>{time}</option>)}
         </select></label>
+        {!!service && date && !slots.length && !loading && !error && <p className="full">У тренера пока нет свободного времени для записи. Выберите другую дату или тренера.</p>}
         {!!account?.participants.length && <label className="full">За кого запись<select value={personId} onChange={(event) => {
           setPersonId(event.target.value); setAccepted("");
         }}><option value="">Записать себя</option>{account.participants.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}

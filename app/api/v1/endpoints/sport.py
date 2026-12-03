@@ -575,7 +575,8 @@ async def get_sport_account(
     return {
         "asOf": today,
         "profile": {"name": user.full_name or "", "phone": user.phone},
-        "participants": [{"id": item.id, "name": item.name, "kind": item.kind, "age": item.age} for item in participants],
+        "participants": [{"id": item.id, "name": item.name, "kind": item.kind, "age": item.age,
+                          **({key: getattr(item, key) for key in ("height_cm", "weight_kg") if getattr(item, key) is not None})} for item in participants],
         "paymentSettings": _sport_payment_settings(organization),
         "memberships": [{
             "id": item.id, "participantId": item.participant_id, "club": organization.name,
@@ -2010,8 +2011,10 @@ async def add_sport_participant(request: Request, slug: str, data: SportParticip
     if len(name) < 2 or (data.kind == "child" and data.age is None):
         raise HTTPException(400, "Укажите ФИО и возраст ребёнка")
     participant_id = await _sport_participant(db, club, user, data.kind, name, data.age if data.kind == "child" else None)
-    if data.kind == "self":
-        user.full_name = name
+    person = await db.get(SportParticipant, participant_id)
+    for key in ("age", "height_cm", "weight_kg"):
+        if key in data.model_fields_set:
+            setattr(person, key, getattr(data, key))
     await db.commit()
     return {"id": participant_id}
 
@@ -2029,9 +2032,9 @@ async def edit_sport_participant(request: Request, slug: str, participant_id: in
     if len(data.name.strip()) < 2 or (person.kind == "child" and data.age is None):
         raise HTTPException(400, "Укажите ФИО и возраст ребёнка")
     person.name = data.name.strip()
-    person.age = data.age if person.kind == "child" else None
-    if person.kind == "self":
-        user.full_name = person.name
+    for key in ("age", "height_cm", "weight_kg"):
+        if key in data.model_fields_set:
+            setattr(person, key, getattr(data, key))
     await db.commit()
     return {"id": person.id}
 
@@ -2323,10 +2326,37 @@ class SportGiftCheckout(BaseModel):
 def _gift_order_card(order: SportGiftOrder, payment: SportPayment, club: SportOrganization) -> dict:
     return {
         "payment": _sport_payment_card(payment, club),
+        **({"certificateCode": order.certificate_code} if club.slug == "sparta" and payment.status == "paid" else {}),
         "gift": {"recipient": order.recipient_name, "anonymous": order.anonymous,
                  "giver": None if order.anonymous else order.giver_name},
         "paymentSettings": _sport_payment_settings(club),
     }
+
+
+@router.get("/organizations/{slug}/certificates/{code}")
+async def verify_sport_certificate(slug: str, code: UUID, db: AsyncSession = Depends(get_db)):
+    club = await _organization(db, slug)
+    paid = club and club.slug == "sparta" and await db.scalar(select(SportPayment.id).join(SportGiftOrder,
+        SportGiftOrder.payment_id == SportPayment.id).where(SportGiftOrder.certificate_code == str(code),
+        SportPayment.organization_id == club.id, SportPayment.status == "paid"))
+    return {"status": "Действителен" if paid else "Недействителен"}
+
+
+@router.get("/organizations/{slug}/account/gifts/{payment_id}/card.pdf")
+async def download_sport_certificate(request: Request, slug: str, payment_id: int, db: AsyncSession = Depends(get_db)):
+    club, user = await _checkout_club(request, db, slug)
+    row = (await db.execute(select(SportGiftOrder, SportPayment).join(SportPayment, SportPayment.id == SportGiftOrder.payment_id)
+        .where(SportPayment.id == payment_id, SportPayment.organization_id == club.id,
+               SportGiftOrder.buyer_id == user.id, SportPayment.status == "paid"))).one_or_none()
+    if not row or slug != "sparta":
+        raise HTTPException(404, "Сертификат не найден")
+    gift, payment = row
+    rows = [("Клуб", club.name), ("Кому", gift.recipient_name)]
+    if not gift.anonymous:
+        rows.append(("От кого", gift.giver_name))
+    rows.extend([("Тариф", payment.plan_name), ("Код проверки", gift.certificate_code)])
+    return Response(table_pdf("Подарочный сертификат", rows), media_type="application/pdf",
+                    headers={"Content-Disposition": 'attachment; filename="certificate.pdf"', "Cache-Control": "private, no-store"})
 
 
 @router.post("/organizations/{slug}/account/gifts")

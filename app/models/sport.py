@@ -337,6 +337,8 @@ class SportParticipant(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), index=True)
     identity_key: Mapped[str] = mapped_column(String(128))
     name: Mapped[str] = mapped_column(String(100))
+    height_cm: Mapped[Optional[float]] = mapped_column(Numeric(5, 1, asdecimal=False))
+    weight_kg: Mapped[Optional[float]] = mapped_column(Numeric(5, 1, asdecimal=False))
     manual_contact_name: Mapped[Optional[str]] = mapped_column(String(100))
     kind: Mapped[str] = mapped_column(String(12))
     age: Mapped[Optional[int]] = mapped_column(Integer)
@@ -408,6 +410,7 @@ class SportPayment(Base):
 
 
 class SportGiftOrder(Base):
+    certificate_code: Mapped[str] = mapped_column(String(36), unique=True, server_default=text("gen_random_uuid()::text"))
     __tablename__ = "sport_gift_orders"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

@@ -209,9 +209,17 @@ class SportMembershipCheckout(BaseModel):
 
 
 class SportParticipantInput(BaseModel):
+    height_cm: float | None = Field(None, gt=0, le=300)
+    weight_kg: float | None = Field(None, gt=0, le=600)
     kind: Literal["self", "child"] = "child"
     name: str = Field(min_length=2, max_length=100)
-    age: int | None = Field(default=None, ge=5, le=17)
+    age: int | None = Field(default=None, ge=5, le=120)
+
+    @model_validator(mode="after")
+    def check_age(self):
+        if self.age is not None and (self.kind == "child" and self.age > 17 or self.kind == "self" and self.age < 18):
+            raise ValueError("Проверьте возраст спортсмена")
+        return self
 
 
 class SportManualClientInput(SportParticipantInput):
