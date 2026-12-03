@@ -187,7 +187,7 @@ async def test_sparta_profile_keeps_return_link_after_saving(client):
     phone = "+79995550102"
     await register_user(client, phone)
     await _login(client, phone)
-    return_link = 'href="/sport/bookings?club=sparta"'
+    return_link = 'href="/sport/sparta/account"'
 
     profile = await client.get("/profile?direction=sport&club=sparta")
     assert profile.status_code == 200

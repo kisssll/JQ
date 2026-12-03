@@ -1,11 +1,12 @@
 # tests/test_otp_max.py
-"""Блок 18, этап 2: подтверждение телефона через MAX-бота.
+"""Подтверждение телефона через MAX и регистрация на сайте."""
+import hmac
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
-Механика зеркальна Telegram (см. test_otp_telegram.py): бот эмулируется
-чистой функцией check_max_contact + переводом записи в confirmed в Redis.
-"""
 import httpx
 import pytest
+from maxapi.types.attachments.contact import Contact
 
 import app.services.otp as otp_mod
 from app.max_bot import (
@@ -14,8 +15,9 @@ from app.max_bot import (
     VERDICT_OK,
     VERDICT_PHONE_MISMATCH,
     check_max_contact,
+    on_contact,
 )
-from app.services.otp import TG_STATUS_CONFIRMED, _hash, _key
+from app.services.otp import _hash
 
 PHONE = "+79997778899"
 PASSWORD = "Testpass1"
@@ -72,11 +74,26 @@ async def test_max_full_flow(client: httpx.AsyncClient, max_enabled):
     r = await client.get("/api/v1/auth/register/tg-status", params={"request_id": request_id})
     assert r.json()["status"] == "pending"
 
-    # «Бот»: собственный подписанный контакт с совпадающим номером
     redis = otp_mod.get_redis()
-    record = await redis.hgetall(_key(request_id))
-    assert check_max_contact(record, 42, 42, "79997778899", True) == VERDICT_OK
-    await redis.hset(_key(request_id), "status", TG_STATUS_CONFIRMED)
+    await redis.set("otp:max-pending:42", request_id, ex=60)
+    vcard = "BEGIN:VCARD\r\nVERSION:3.0\r\nTEL;TYPE=cell:79997778899\r\nEND:VCARD\r\n"
+    payload = {
+        "vcf_info": vcard,
+        "max_info": {"user_id": 42, "first_name": "Тест", "is_bot": False, "last_activity_time": 0},
+        "hash": "0" * 64,
+    }
+    event = SimpleNamespace(
+        get_ids=lambda: (84, 42), message=SimpleNamespace(link=None),
+        bot=SimpleNamespace(send_message=AsyncMock()),
+    )
+    await on_contact(event, Contact.model_validate({"type": "contact", "payload": payload}))
+    r = await client.get("/api/v1/auth/register/tg-status", params={"request_id": request_id})
+    assert r.json()["status"] == "pending"
+
+    payload["hash"] = hmac.new(settings.MAX_BOT_TOKEN.encode(), vcard.encode(), "sha256").hexdigest()
+    await on_contact(event, Contact.model_validate({"type": "contact", "payload": payload}))
+    r = await client.get("/api/v1/auth/register/tg-status", params={"request_id": request_id})
+    assert r.json()["status"] == "confirmed"
 
     r = await client.post(
         "/api/v1/auth/register-web",

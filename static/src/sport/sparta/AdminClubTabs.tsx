@@ -126,7 +126,7 @@ export function ClubSettings({ slug, profile, catalog, onSaved, onCatalogSaved }
       </div><div className="admin-form-actions"><button className="btn btn-black" type="submit">Сохранить</button></div></fieldset>
       {status && <p role="alert">{status}</p>}
     </form></AdminDialog>}
-    <SiteCatalogEditor slug={slug} catalog={catalog} onSaved={onCatalogSaved} />
+    <SiteCatalogEditor slug={slug} catalog={catalog} onSaved={onCatalogSaved} sections={["venues", "disciplines", "gallery"]} />
   </section>;
 }
 
@@ -136,6 +136,7 @@ type PaymentSettings = {
   transfer_recipient?: string | null; transfer_details?: string | null;
   due_day?: number | null; timezone: string;
   proration_method?: "daily" | "weekly" | null; proration_start_day?: number;
+  custom_proration?: boolean;
   include_next_month?: boolean;
   proration_bands?: { start: number; end: number; numerator: number; denominator: number }[];
 };
@@ -153,6 +154,8 @@ export function ClubPaymentSettings({ slug }: { slug: string }) {
   const [settings, setSettings] = useState<PaymentSettings>();
   const [methods, setMethods] = useState<NonNullable<PaymentSettings["methods"]>>(["cash", "card"]);
   const [proration, setProration] = useState<PaymentSettings["proration_method"]>(null);
+  const [customProration, setCustomProration] = useState(false);
+  const standardSparta = slug === "sparta" && !customProration;
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<ProrationPreviewRow[]>([]);
@@ -166,15 +169,22 @@ export function ClubPaymentSettings({ slug }: { slug: string }) {
     }
     return {
       proration_method: proration || null,
+      custom_proration: slug === "sparta" && customProration,
       include_next_month: fields.has("include_next_month"),
-      proration_start_day: slug === "sparta" ? 11 : Number(fields.get("proration_start_day") ?? settings?.proration_start_day ?? 11),
+      proration_start_day: standardSparta ? 11 : Number(fields.get("proration_start_day") ?? settings?.proration_start_day ?? 11),
       proration_bands: proration === "weekly" ? weeklyBands : [],
     };
   }
   useEffect(() => {
     const controller = new AbortController();
     sportRequest<PaymentSettings>(slug, "/manage/payment-settings", { signal: controller.signal })
-      .then((data) => { setSettings(data); setMethods(data.methods ?? (data.method === "qr" ? ["qr"] : data.method === "link" ? ["link"] : ["cash", "card"])); setProration(data.proration_method); setWeeklyBands(data.proration_bands ?? []); })
+      .then((data) => {
+        setSettings(data);
+        setMethods(data.methods ?? (data.method === "qr" ? ["qr"] : data.method === "link" ? ["link"] : ["cash", "card"]));
+        setProration(data.proration_method);
+        setWeeklyBands(data.proration_bands ?? []);
+        setCustomProration(!!data.custom_proration);
+      })
       .catch((error) => { if (!controller.signal.aborted) setStatus(error.message); });
     return () => controller.abort();
   }, [slug]);
@@ -204,6 +214,7 @@ export function ClubPaymentSettings({ slug }: { slug: string }) {
         });
         setSettings(result);
         setMethods(result.methods ?? methods);
+        setProration(result.proration_method);
         setWeeklyBands(result.proration_bands ?? []);
         setStatus("Настройки оплаты сохранены.");
       } catch (error) {
@@ -225,13 +236,18 @@ export function ClubPaymentSettings({ slug }: { slug: string }) {
             {methods.includes("link") && <label>Ссылка на оплату<input type="url" name="payment_url" defaultValue={settings.payment_url ?? ""} required /></label>}
           </div>
         </section>
-        <section className="payment-settings-block"><h2 className="adm-sub">Сроки и перерасчёт</h2><div className="admin-editor-grid">
+        <section className="payment-settings-block"><h2 className="adm-sub">Сроки и перерасчёт</h2>
+        {slug === "sparta" && <label className="payment-settings-toggle"><input type="checkbox" checked={customProration} onChange={(event) => {
+          setCustomProration(event.target.checked);
+          if (!event.target.checked) setProration("daily");
+        }} /> Свои правила перерасчёта</label>}
+        <div className="admin-editor-grid">
           <label>Последний день оплаты месячных абонементов<input type="number" min={1} max={28} name="due_day" defaultValue={settings.due_day ?? ""} placeholder="Срок выключен" /></label>
           <label>Перерасчёт<select name="proration_method" value={proration ?? ""} onChange={(event) => setProration((event.target.value || null) as PaymentSettings["proration_method"])}>
-            {slug !== "sparta" && <option value="">Выключен</option>}<option value="daily">По дням</option><option value="weekly">По неделям</option>
+            {!standardSparta && <option value="">Полная стоимость</option>}<option value="daily">По дням</option><option value="weekly">По долям за периоды</option>
           </select></label>
-          {proration && <label>Первый день перерасчёта<input name="proration_start_day" type="number" min={2} max={31} required readOnly={slug === "sparta"} defaultValue={settings.proration_start_day ?? 11} /></label>}
-          {proration && slug !== "sparta" && <label><input name="include_next_month" type="checkbox" defaultChecked={settings.include_next_month} /> Включать следующий месяц в оплату после начала перерасчёта</label>}
+          {proration && <label>Первый день перерасчёта<input key={String(standardSparta)} name="proration_start_day" type="number" min={2} max={31} required readOnly={standardSparta} defaultValue={standardSparta ? 11 : settings.proration_start_day ?? 11} /></label>}
+          {proration && !standardSparta && <label className="payment-settings-toggle"><input name="include_next_month" type="checkbox" defaultChecked={settings.include_next_month} /> По умолчанию включать следующий месяц после начала перерасчёта</label>}
           {proration === "weekly" && <div className="admin-editor-wide">
             <h3>Диапазоны и доли</h3>
             <p className="admin-hint">Укажите периоды подряд до 31-го числа. Доля 2/3 означает две трети полной цены.</p>
@@ -253,7 +269,7 @@ export function ClubPaymentSettings({ slug }: { slug: string }) {
         <section className="payment-settings-block"><h2 className="adm-sub">Предварительный расчёт</h2><div className="admin-editor-grid">
           <label>Месяц для примера<input type="month" name="preview_month" defaultValue={new Date().toISOString().slice(0, 7)} /></label>
           <label>Цена для примера, ₽<input name="preview_price" type="number" min={0} max={100000000} defaultValue={3000} /></label>
-          {slug === "sparta" && <label>Период для примера<select name="preview_period"><option value="current">Текущий месяц</option><option value="current_and_next">Текущий и следующий</option></select></label>}
+          {slug === "sparta" && <label>Период для примера<select name="preview_period"><option value={standardSparta ? "current" : ""}>{standardSparta ? "Текущий месяц" : "По настройкам клуба"}</option>{!standardSparta && <option value="current">Текущий месяц</option>}<option value="current_and_next">Текущий и следующий</option></select></label>}
           <button type="button" className="admin-secondary" onClick={async (event) => {
             const fields = new FormData(event.currentTarget.form!);
             setBusy(true);
@@ -263,7 +279,7 @@ export function ClubPaymentSettings({ slug }: { slug: string }) {
               if (!fields.get("preview_month") || !fields.get("preview_price")) throw new Error("Укажите месяц и цену для примера.");
               const { rows } = await saveJson<{ rows: ProrationPreviewRow[] }>(slug, "/manage/payment-settings/preview", {
                 ...prorationData(fields), month: String(fields.get("preview_month")) + "-01", price: Number(fields.get("preview_price")),
-                billing_period: fields.get("preview_period"),
+                billing_period: fields.get("preview_period") || null,
                 due_day: fields.get("due_day") ? Number(fields.get("due_day")) : null,
               });
               setPreview(rows);
@@ -286,7 +302,9 @@ export function ClubPaymentSettings({ slug }: { slug: string }) {
   </section>;
 }
 
-function SiteCatalogEditor({ slug, catalog, onSaved }: { slug: string; catalog: SiteCatalog; onSaved: (value: SiteCatalog) => void }) {
+export function SiteCatalogEditor({ slug, catalog, onSaved, sections }: {
+  slug: string; catalog: SiteCatalog; onSaved: (value: SiteCatalog) => void; sections: SiteSection[];
+}) {
   const [editor, setEditor] = useState<{ section: SiteSection; item?: SiteItem } | null>(null);
   const [galleryVenueId, setGalleryVenueId] = useState<number>();
   const galleryVenue = catalog.venues.find((item) => item.id === galleryVenueId);
@@ -345,7 +363,7 @@ function SiteCatalogEditor({ slug, catalog, onSaved }: { slug: string; catalog: 
     <label>{label}<input name={name} required={required} defaultValue={value ?? ""} maxLength={maxLength} /></label>;
   return <section aria-label="Контент сайта">
     {message && !editor && <p role="status">{message}</p>}
-    {(Object.entries(SECTION_LABELS) as [SiteSection, string][]).map(([section, title]) => <div className="admin-editor" key={section}>
+    {sections.map((section) => [section, SECTION_LABELS[section]] as const).map(([section, title]) => <div className="admin-editor" key={section}>
       <div className="admin-site-item"><h2 className="adm-sub">{title}</h2><a href={`/sport/${encodeURIComponent(slug)}/${SITE_SECTION_PATHS[section]}`} target="_blank" rel="noreferrer">Открыть страницу ↗</a><button className="admin-secondary" disabled={busy || !!editor || (section === "gallery" && catalog.gallery.length >= 16)} onClick={() => { setMessage(""); setKindOverride(undefined); setEditor({ section }); }}>Добавить</button></div>
       {section === "gallery" && <p className="admin-hint">{catalog.gallery.length} из 16 фото · файл до 5 МБ</p>}
       <div className="admin-site-photo-strip">{catalog[section].map((item) => <div className="admin-site-item" key={item.id}>

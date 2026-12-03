@@ -1357,6 +1357,32 @@ def test_sport_membership_quote_uses_independent_deadline_and_daily_proration(da
     assert quote.payload()["endsOn"] == "2026-12-31"
 
 
+async def test_sparta_owner_can_save_custom_proration(client, db_session):
+    base, _ = await _sport_owner_panel(client, db_session, slug="sparta")
+    endpoint = f"{base}/manage/payment-settings"
+    default = (await client.get(endpoint)).json()
+    assert default["proration_start_day"] == 11
+    assert default["include_next_month"] is True
+
+    saved = await client.put(endpoint, json={
+        "custom_proration": True, "proration_method": "daily",
+        "proration_start_day": 17, "include_next_month": False,
+    })
+    assert saved.status_code == 200, saved.text
+    result = (await client.get(endpoint)).json()
+    assert result["custom_proration"] is True
+    assert result["proration_start_day"] == 17
+    assert result["include_next_month"] is False
+    preview = await client.post(f"{endpoint}/preview", json={
+        "month": "2026-04-01", "price": 3000, "custom_proration": True,
+        "proration_method": "daily", "proration_start_day": 17,
+    })
+    assert preview.status_code == 200, preview.text
+    rows = preview.json()["rows"]
+    assert rows[15]["amount"] == "3000.00"
+    assert rows[16]["amount"] == "1400.00"
+
+
 def test_sport_membership_weekly_bands_end_at_short_month_boundary():
     from datetime import date
     from pydantic import ValidationError
@@ -1868,10 +1894,10 @@ async def test_sparta_cabinet_keeps_guest_booking_and_schedule_context_after_reg
     ))
     assert guest.status_code == 201, guest.text
     booking_id = str(guest.json()["booking_id"])
-    old = await client.get(f"/sport/sparta/account?from=schedule&coach=Тренер&booking={booking_id}", follow_redirects=False)
+    old = await client.get(f"/sport/bookings?club=sparta&from=schedule&coach=Тренер&booking={booking_id}", follow_redirects=False)
     target = old.headers["location"]
-    assert target.startswith("/sport/bookings?")
-    assert parse_qs(urlsplit(target).query) == {"club": ["sparta"], "from": ["schedule"], "coach": ["Тренер"], "booking": [booking_id]}
+    assert target.startswith("/sport/sparta/account?")
+    assert parse_qs(urlsplit(target).query) == {"from": ["schedule"], "coach": ["Тренер"], "booking": [booking_id]}
     gate = await client.get(target, follow_redirects=False)
     login = gate.headers["location"]
     assert parse_qs(urlsplit(login).query)["redirect"] == [target]
@@ -1905,9 +1931,9 @@ async def test_sparta_cabinet_keeps_guest_booking_and_schedule_context_after_reg
     assert (await client.get(f"{base}/account")).json()["bookings"] == []
     client.cookies.set("access_token", owner_cookie)
 
-    fallback = await client.get("/sport/bookings?club=sparta&from=documents")
+    fallback = await client.get("/sport/sparta/account?from=documents")
     assert 'data-cabinet-return="/sport/sparta"' in fallback.text
-    unsafe = await client.get("/sport/bookings?club=sparta&from=//example.com/")
+    unsafe = await client.get("/sport/sparta/account?from=//example.com/")
     assert 'data-cabinet-return="/sport/sparta"' in unsafe.text
     assert "Перейти в Руми Спорт" in (await client.get("/sport/bookings")).text
 
@@ -1920,7 +1946,7 @@ async def test_sparta_cabinet_keeps_guest_booking_and_schedule_context_after_reg
 
 async def test_sport_cabinet_panel_link_is_scoped_to_active_club_staff(client, db_session):
     base, club_id = await _sport_owner_panel(client, db_session, slug="sparta")
-    owner_page = await client.get("/sport/bookings?club=sparta&from=schedule")
+    owner_page = await client.get("/sport/sparta/account?from=schedule")
     assert 'data-can-open-panel="true"' in owner_page.text
 
     async with db_session() as db:
@@ -1943,8 +1969,35 @@ async def test_sport_cabinet_panel_link_is_scoped_to_active_club_staff(client, d
 
     for index, user_id in enumerate(ids):
         client.cookies.set("access_token", create_access_token(user_id))
-        page = await client.get("/sport/bookings?club=sparta&from=schedule")
+        page = await client.get("/sport/sparta/account?from=schedule")
         assert f'data-can-open-panel="{"true" if index < 2 else "false"}"' in page.text
+
+
+async def test_sparta_athlete_details_are_independent_for_children_with_same_name(client, db_session):
+    base, _ = await _sport_owner_panel(client, db_session, slug="sparta")
+    endpoint = f"{base}/account/participants"
+
+    async def create(payload):
+        response = await client.post(endpoint, json=payload)
+        assert response.status_code == 200, response.text
+        return response.json()["id"]
+
+    parent = await create({"kind": "self", "name": "Имя Родителя", "height_cm": 175, "weight_kg": 70})
+    first_details = {
+        "kind": "child", "name": "Имя Ребёнка", "age": 10, "height_cm": 140,
+        "request_key": "20b109b3-b72c-4a46-901a-580ac28f36d0",
+    }
+    first = await create(first_details)
+    assert await create(first_details) == first
+    second = await create({"kind": "child", "name": "Имя Ребёнка", "age": 12, "height_cm": 155})
+    assert first != second
+    updated = await client.put(f"{endpoint}/{first}", json={**first_details, "weight_kg": 35})
+    assert updated.status_code == 200, updated.text
+    account = (await client.get(f"{base}/account")).json()
+    people = {item["id"]: item for item in account["participants"]}
+    assert people[parent]["weight_kg"] == 70
+    assert people[first]["height_cm"] == 140 and people[first]["weight_kg"] == 35
+    assert people[second]["height_cm"] == 155 and "weight_kg" not in people[second]
 
 
 async def test_weekly_payment_preview_checks_calendar_boundaries_without_saving(client, db_session):

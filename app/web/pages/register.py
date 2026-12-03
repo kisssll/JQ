@@ -1,5 +1,4 @@
 # app/web/register.py
-from app.web.components.escaping import e
 import html
 from urllib.parse import quote
 from fastapi import Request
@@ -7,9 +6,6 @@ from app.core.config import settings
 from app.web.components.styles import get_base_styles
 from app.web.components.consent import render_consent_block
 from app.services.auth_redirect import safe_sport_redirect
-from app.web.components.icons import (
-    ICON_X,
-)
 
 
 def _alert(msg: str) -> str:
@@ -26,9 +22,9 @@ def _sms_code_block() -> str:
     доступен (live-провайдер, либо mock вне production для разработки)."""
     return """
             <div class="form-group" id="codeGroup" style="display:none">
-                <label for="code">Код из SMS / звонка</label>
-                <input type="text" id="code" name="code" placeholder="1234" inputmode="numeric" autocomplete="one-time-code">
-                <p id="codeHint" style="font-size:0.75rem;color:var(--color-muted);margin-top:0.375rem"></p>
+                <label for="code">Код подтверждения</label>
+                <input type="text" id="code" name="code" placeholder="1234" inputmode="numeric" autocomplete="one-time-code" aria-describedby="codeHint">
+                <p id="codeHint" class="auth-field-hint" role="status"></p>
             </div>"""
 
 
@@ -49,14 +45,15 @@ def _messenger_verify_block(tg: bool, max_: bool) -> str:
             <div class="form-group" id="msgrVerifyGroup">
                 <div style="display:flex;gap:0.5rem;flex-wrap:wrap">{buttons}
                 </div>
-                <p id="msgrHint" style="font-size:0.75rem;color:var(--color-muted);margin-top:0.375rem">Откроется наш бот — нажмите в нём «Поделиться контактом», код вводить не нужно</p>
+                <p id="msgrHint" class="auth-field-hint" role="status">В мессенджере номер подтверждается кнопкой «Поделиться контактом».</p>
+                <a id="msgrOpenLink" target="_blank" rel="noopener" hidden>Открыть бот</a>
             </div>"""
 
 
 def render_register_page(request: Request) -> str:
     """Страница регистрации."""
     q = request.query_params
-    phone = html.escape(q.get("phone") or "+7", quote=True)
+    phone = html.escape(q.get("phone") or "", quote=True)
     full_name = html.escape(q.get("full_name", ""), quote=True)
     # Адрес возврата после регистрации (страница подключения тарифа и т.п.).
     # Проверка на open redirect — на сервере, здесь только переносим значение.
@@ -83,7 +80,7 @@ def render_register_page(request: Request) -> str:
     )
     errors = {
         "phone_exists": "Пользователь с таким телефоном уже зарегистрирован",
-        "weak_password": "Пароль не отвечает требованиям сложности",
+        "weak_password": "Придумайте другой пароль. Нужно от 8 символов, большая и маленькая буквы и цифра.",
         "bad_phone": "Неверный формат телефона. Пример: +7 (999) 123-45-67",
         "no_code": "Подтвердите телефон перед регистрацией",
         "no_consent": "Отметьте согласие на обработку персональных данных",
@@ -124,15 +121,13 @@ def render_register_page(request: Request) -> str:
     max_available = otp_enabled and settings.MAX_VERIFY_ENABLED
 
     # Кнопка «Получить код» рядом с телефоном — только при доступном СМС-канале
-    phone_input = f'<input type="tel" id="phone" name="phone" value="{phone}" placeholder="+7 (___) ___-__-__" class="phone-input" required>'
+    phone_input = f'<input type="tel" id="phone" name="phone" value="{phone}" placeholder="+7 (999) 123-45-67" class="phone-input" autocomplete="tel" minlength="11" required>'
     if sms_available:
         phone_group = f"""
             <div class="form-group">
                 <label for="phone">Телефон</label>
-                <div style="display:flex;gap:0.5rem">
-                    <div style="flex:1">{phone_input}</div>
-                    <button type="button" id="sendCodeBtn" class="btn-primary" style="white-space:nowrap;padding:0 1rem;font-size:0.8rem">Получить код</button>
-                </div>
+                {phone_input}
+                <button type="button" id="sendCodeBtn" class="btn-primary auth-code-btn">Получить код</button>
             </div>"""
     else:
         phone_group = f"""
@@ -145,7 +140,11 @@ def render_register_page(request: Request) -> str:
     # verify-messenger.js), поэтому hidden-поле рендерится при любом OTP
     verify_blocks = ""
     if otp_enabled:
-        verify_blocks = '<input type="hidden" id="request_id" name="request_id" value="">'
+        verify_blocks = (
+            '<input type="hidden" id="request_id" name="request_id" value="">'
+            '<p id="verifyRequired" class="auth-field-hint" role="alert" tabindex="-1" hidden>'
+            'Сначала подтвердите номер телефона.</p>'
+        )
         if tg_available or max_available:
             verify_blocks = _messenger_verify_block(tg_available, max_available) + verify_blocks
         if sms_available:
@@ -173,25 +172,22 @@ def render_register_page(request: Request) -> str:
         <form action="/api/v1/auth/register-web" method="post" data-submit-lock>
             {redirect_field}
             {'<input type="hidden" name="auth_variant" value="sport">' if sport_flow else ''}
+            {phone_group}{verify_blocks}
             <div class="form-group">
-                <label for="full_name">Имя</label>
-                <input type="text" id="full_name" name="full_name" value="{e(full_name)}" placeholder="Ваше имя">
-            </div>{phone_group}{verify_blocks}
+                <label for="pw">Придумайте пароль</label>
+                <input type="password" id="pw" name="password" required minlength="8"
+                    autocomplete="new-password" aria-describedby="passwordHint">
+                <p id="passwordHint" class="auth-field-hint">От 8 символов, с большой и маленькой буквами и цифрой.</p>
+            </div>
             <div class="form-group">
-                <label for="password">Пароль</label>
-                <input type="password" id="pw" name="password" required minlength="8">
-                <ul class="password-rules">
-                    <li data-rule="len"><span class="mark">{ICON_X}</span> Минимум 8 символов</li>
-                    <li data-rule="lower"><span class="mark">{ICON_X}</span> Строчная буква</li>
-                    <li data-rule="upper"><span class="mark">{ICON_X}</span> Заглавная буква</li>
-                    <li data-rule="digit"><span class="mark">{ICON_X}</span> Цифра</li>
-                </ul>
+                <label for="full_name">Имя (по желанию)</label>
+                <input type="text" id="full_name" name="full_name" value="{full_name}" autocomplete="name">
             </div>
             {render_consent_block(action="Регистрируясь")}
-            <button type="submit" id="submitBtn" class="btn-primary auth-btn" disabled>Зарегистрироваться</button>
+            <button type="submit" id="submitBtn" class="btn-primary auth-btn">Создать аккаунт</button>
         </form>
         <div class="auth-links">
-            <a href="{login_href}">Вход</a> · <a href="{home_href}">На главную</a>
+            Уже есть аккаунт? <a href="{login_href}">Войти</a> · <a href="{home_href}">На главную</a>
         </div>
     </div>
     {scripts}

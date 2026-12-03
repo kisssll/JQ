@@ -188,7 +188,7 @@ def _selector_html(salon: Salon, active_masters: int, editable: bool) -> str:
             <button id="billingSelectPlanBtn" class="btn-primary billing-btn" data-salon-id="{salon.id}"
                     data-active-masters="{active_masters}" data-mode="{'init' if first_time else 'change'}"
                     {'disabled' if not editable else ''}>{button_label}</button>
-            <p class="checkout-note billing-note" id="billing-note">{note}</p>
+            <p class="checkout-note billing-note" id="billing-note" role="status">{note}</p>
         </section>"""
 
 
@@ -309,7 +309,7 @@ async def render_billing_tab(
             f'<label for="billingOrderEmail" class="billing-muted">Почта для уведомлений об автопродлении</label> '
             f'<input id="billingOrderEmail" type="email" autocomplete="email" value="{e(salon.email or "")}">'
             f'<div class="billing-actions">{"".join(buttons)}</div>'
-            f'<p class="checkout-note billing-note" id="billing-note"></p>'
+            f'<p class="checkout-note billing-note" id="billing-note" role="status"></p>'
         )
 
     plan_name = (TARIFF_CATALOG.get(salon.business_tier).name

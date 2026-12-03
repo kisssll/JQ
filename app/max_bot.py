@@ -8,8 +8,7 @@ Redis-запись otp:{request_id} (channel=max), бот переводит pen
 Проверки контакта:
 - контакт принадлежит отправителю (payload.max_info.user_id == sender_id) —
   пересланный чужой контакт не проходит;
-- у собственного контакта из кнопки request_contact платформа проставляет
-  hash (подпись) — контакты без него не принимаем;
+- подпись vCard проверяется по токену бота;
 - номер из vcf совпадает с ожидаемым в записи верификации.
 """
 import asyncio
@@ -302,19 +301,21 @@ async def on_contact(event: MessageCreated, contact) -> None:
         return
 
     payload = getattr(contact, "payload", None)
-    max_info = getattr(payload, "max_info", None)
-    contact_user_id = getattr(max_info, "user_id", None)
-    vcf = getattr(payload, "vcf", None)
-    contact_phone = getattr(vcf, "phone", None) or ""
-    has_hash = bool(getattr(payload, "hash", None))
+    link = event.message.link
+    contact_phone = None if link and link.type == MessageLinkType.FORWARD else max_login.verified_phone(payload, user_id)
 
     if token == LINK_MODE:
-        await _link_existing_account(event, chat_id, user_id,
-                                     contact_user_id, contact_phone)
+        if not contact_phone:
+            await event.bot.send_message(
+                chat_id=chat_id, text="Нажмите «Поделиться контактом», чтобы отправить свой номер из MAX.",
+                attachments=_contact_kb(),
+            )
+            return
+        await _link_existing_account(event, chat_id, user_id, user_id, contact_phone)
         return
 
     record = await r.hgetall(_key(token))
-    verdict = check_max_contact(record, contact_user_id, user_id, contact_phone, has_hash)
+    verdict = check_max_contact(record, user_id, user_id, contact_phone or "", bool(contact_phone))
 
     if verdict == VERDICT_OK:
         await r.hset(_key(token), "status", TG_STATUS_CONFIRMED)
@@ -332,7 +333,7 @@ async def on_contact(event: MessageCreated, contact) -> None:
         )
         await event.bot.send_message(
             chat_id=chat_id,
-            text="Номер подтверждён ✅\nВернитесь на сайт — регистрация продолжится сама.",
+            text="Номер подтверждён ✅\nВернитесь на сайт и нажмите «Создать аккаунт».",
         )
     elif verdict == VERDICT_FOREIGN_CONTACT:
         await event.bot.send_message(

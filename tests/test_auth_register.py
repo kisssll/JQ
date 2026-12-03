@@ -1,7 +1,12 @@
 # tests/test_auth_register.py
 """Регистрация + OTP: подтверждение телефона, лимиты, A01 (роль не из запроса)."""
+from types import SimpleNamespace
+from urllib.parse import parse_qs
+
+import httpx
 import pytest
 
+from app.services import sms_provider
 from tests.conftest import register_user
 
 PHONE = "+79995550101"
@@ -12,6 +17,32 @@ async def test_register_happy_path(client):
     assert data["user"]["phone"] == PHONE
     assert data["user"]["role"] == "client"
     assert data["access_token"]
+
+
+async def test_register_with_smsc_voice_code(client, monkeypatch):
+    def voice_call(request):
+        body = parse_qs(request.content.decode())
+        assert body["call"] == ["1"]
+        assert body["mes"] == ["code"]
+        return httpx.Response(200, json={"id": 123, "cnt": 1, "code": "0186"})
+
+    monkeypatch.setattr(sms_provider.settings, "SMS_MODE", "live")
+    monkeypatch.setattr(sms_provider.settings, "OTP_METHOD", "flash_call")
+    transport = httpx.MockTransport(voice_call)
+    monkeypatch.setattr(sms_provider, "httpx", SimpleNamespace(
+        AsyncClient=lambda **kwargs: httpx.AsyncClient(transport=transport, **kwargs),
+    ))
+
+    sent = await client.post("/api/v1/auth/register/send-code", json={"phone": PHONE})
+    assert sent.status_code == 200, sent.text
+    result = sent.json()
+    assert result["delivery_method"] == "flash_call"
+    assert result["dev_code"] is None
+    registered = await client.post("/api/v1/auth/register-web", data={
+        "phone": PHONE, "password": "Testpass1", "pd_consent": "1",
+        "request_id": result["request_id"], "code": "0186",
+    })
+    assert registered.headers["location"] == "/profile"
 
 
 async def test_register_role_is_never_taken_from_request(client):

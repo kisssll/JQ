@@ -8,7 +8,7 @@ from collections import Counter
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Literal, Optional
-from uuid import UUID
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, Request, UploadFile
@@ -219,9 +219,11 @@ async def _sport_booking_replay(
 
 async def _sport_participant(
     db: AsyncSession, organization: SportOrganization, user: User, kind: str, name: str, age: int | None,
-    *, manual_contact_name: str | None = None,
+    *, manual_contact_name: str | None = None, child_key: UUID | None = None,
 ) -> int:
     identity = "self" if kind == "self" else f"child:{name.strip().lower()}"
+    if kind == "child" and child_key is not None:
+        identity = f"athlete:{child_key}"
     statement = pg_insert(SportParticipant).values(
         organization_id=organization.id, user_id=user.id, identity_key=identity,
         kind=kind, name=name, age=age, manual_contact_name=manual_contact_name,
@@ -244,13 +246,14 @@ def _sport_payment_settings(organization: SportOrganization) -> dict:
     config = {"method": "club", "timezone": settings.DEFAULT_TIMEZONE, **(organization.payment_settings or {})}
     if not config.get("methods"):
         config["methods"] = {"club": ["cash", "card"], "qr": ["qr"], "link": ["link"]}.get(config["method"], ["cash"])
-    if organization.slug == "sparta":
+    if organization.slug == "sparta" and not config.get("custom_proration"):
         if config.get("proration_method") == "weekly" and config.get("proration_start_day") != 11:
             bands = sorted((band for band in config["proration_bands"] if band["end"] >= 11),
                            key=lambda band: band["start"])
             config["proration_bands"] = [{**bands[0], "start": 11}, *bands[1:]]
         config.update(include_next_month=True, proration_start_day=11)
         config["proration_method"] = config.get("proration_method") or "daily"
+    if organization.slug == "sparta":
         config.setdefault("due_day", 5)
     return config
 
@@ -2077,7 +2080,10 @@ async def add_sport_participant(request: Request, slug: str, data: SportParticip
     name = data.name.strip()
     if len(name) < 2 or (data.kind == "child" and data.age is None):
         raise HTTPException(400, "Укажите ФИО и возраст ребёнка")
-    participant_id = await _sport_participant(db, club, user, data.kind, name, data.age if data.kind == "child" else None)
+    participant_id = await _sport_participant(
+        db, club, user, data.kind, name, data.age if data.kind == "child" else None,
+        child_key=(data.request_key or uuid4()) if data.kind == "child" else None,
+    )
     person = await db.get(SportParticipant, participant_id)
     for key in ("age", "height_cm", "weight_kg"):
         if key in data.model_fields_set:
@@ -3346,7 +3352,7 @@ async def update_sport_payment_settings(
 
 
 def _sport_submitted_proration(slug: str, config: dict) -> dict:
-    if slug == "sparta":
+    if slug == "sparta" and not config.get("custom_proration"):
         if config["proration_method"] == "weekly" and config["proration_start_day"] != 11:
             raise HTTPException(422, "Для «Спарты» недельные доли должны начинаться с 11-го числа")
         config.update(include_next_month=True, proration_start_day=11,

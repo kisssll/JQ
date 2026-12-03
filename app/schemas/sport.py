@@ -214,6 +214,7 @@ class SportParticipantInput(BaseModel):
     kind: Literal["self", "child"] = "child"
     name: str = Field(min_length=2, max_length=100)
     age: int | None = Field(default=None, ge=5, le=120)
+    request_key: UUID | None = None
 
     @model_validator(mode="after")
     def check_age(self):
@@ -229,6 +230,7 @@ class SportManualClientInput(SportParticipantInput):
 
 class SportProrationSettings(BaseModel):
     proration_method: Literal["daily", "weekly"] | None = None
+    custom_proration: bool = False
     include_next_month: bool = False
     proration_start_day: int = Field(default=11, ge=2, le=31)
     proration_bands: list[SportProrationBand] = Field(default_factory=list, max_length=30)

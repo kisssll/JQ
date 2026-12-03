@@ -50,6 +50,10 @@ async def send_code(phone: str) -> dict:
     code = "".join(str(secrets.randbelow(10)) for _ in range(settings.OTP_LENGTH))
     request_id = str(uuid.uuid4())
 
+    code = await send_otp_code(phone, code, settings.OTP_METHOD)
+    if code is None:
+        raise OTPError("Не удалось отправить код")
+
     try:
         r = get_redis()
         key = _key(request_id)
@@ -65,13 +69,11 @@ async def send_code(phone: str) -> dict:
     except Exception as e:
         raise OTPError(f"Хранилище кодов недоступно: {e}") from e
 
-    if not await send_otp_code(phone, code, settings.OTP_METHOD):
-        raise OTPError("Не удалось отправить код")
-
     return {
         "request_id": request_id,
         "masked_phone": _mask_phone(phone),
         "expires_in_seconds": settings.OTP_TTL_MINUTES * 60,
+        "delivery_method": settings.OTP_METHOD,
         # Код в открытом виде — ТОЛЬКО в mock-режиме и НИКОГДА в production
         # (вторая линия к guard'у в config: иначе код на чужой номер получает
         # любой, кто его запросил). Для разработки/smoke-тестов.

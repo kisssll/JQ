@@ -1104,7 +1104,45 @@ body:has(.sparta-header) .modal-box:has(.sport-booking-form) > .m-title {
 .sport-public-tariffs a:hover { border-color: #e31810; }
 .sport-public-price { font-size: clamp(28px, 4vw, 42px); font-weight: 900; }
 .sport-public-checkout { padding-top: 70px; }
-.sport-gift-form { margin-top: 25px; }
+.sport-gift-form,
+.sport-checkout-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 1rem;
+  margin-top: 1.25rem;
+  padding: clamp(1rem, 3vw, 1.5rem);
+  border: 1px solid #e3e1dc;
+  border-radius: 12px;
+  background: #f8f7f4;
+  color: #171717;
+}
+.sport-gift-form h2,
+.sport-gift-form .full,
+.sport-checkout-fields > button { grid-column: 1 / -1; }
+.sport-gift-form label,
+.sport-checkout-fields label,
+.sport-checkout-promo label { display: grid; align-content: start; gap: .45rem; font-weight: 600; }
+.sport-gift-form input:not([type="checkbox"]),
+.sport-checkout-fields input,
+.sport-checkout-promo input,
+.sport-checkout-assignment select {
+  width: 100%;
+  min-height: 48px;
+  padding: .65rem .85rem;
+  border: 1px solid #bdbab3;
+  border-radius: 8px;
+  background: #fff;
+  color: #171717;
+  font-size: 1rem;
+}
+.sport-gift-form input:focus-visible,
+.sport-checkout-fields input:focus-visible,
+.sport-checkout-promo input:focus-visible,
+.sport-checkout-assignment select:focus-visible,
+.sport-billing-period input:focus-visible { outline: 2px solid #b41414; outline-offset: 3px; }
+.sport-checkout-promo { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
+.sport-checkout-promo label { flex: 1 1 12rem; min-width: 0; }
+.sport-checkout-promo .btn { min-height: 48px; }
 .sport-gift-form label:has(input[type="checkbox"]) { display: flex; align-items: center; gap: 10px; }
 .sport-gift-form input[type="checkbox"] { width: auto; }
 .sport-gift-payment { display: grid; justify-items: start; gap: 14px; }
@@ -1248,7 +1286,8 @@ body:has(.sparta-header) .modal-box:has(.sport-booking-form) > .m-title {
 .sport-cabinet .filters button[aria-pressed="true"] { background: #e31710; }
 .sport-cabinet .account-card h2 { font-size: clamp(26px, 3vw, 38px); }
 .sport-cabinet .account-records { max-width: 100%; }
-.sport-cabinet .account-records > div {
+.sport-cabinet .account-records > div,
+.sport-cabinet .sport-membership-list > .sport-membership-record {
   display: grid;
   align-items: start;
   gap: 10px;
@@ -1416,9 +1455,17 @@ body:has(.sparta-header) .modal-box:has(.sport-booking-form) > .m-title {
 .sport-overview-membership progress::-webkit-progress-value { background: #d91d18; }
 .sport-overview-membership progress::-moz-progress-bar { background: #d91d18; }
 .sport-overview-membership a { display: inline-flex; gap: 12px; align-items: center; justify-self: start; color: #fff; font-weight: 700; }
-.sparta-account .sport-billing-period { display: grid; min-width: 0; gap: 8px; padding: 12px; border: 1px solid #d4d3cf; }
+.sparta-account .sport-billing-period { display: grid; min-width: 0; gap: 8px; padding: 12px; border: 1px solid #d4d3cf; border-radius: 12px; }
 .sport-billing-period legend { padding-inline: 5px; font-weight: 700; }
-.sport-billing-period label { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
+.sport-billing-period label { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 8px 12px; border: 1px solid #dfdcd6; border-radius: 8px; background: #fff; color: #171717; cursor: pointer; }
+.sport-billing-period label:has(input:checked) { border-color: #b41414; background: #fff4f3; }
+.sport-billing-period label:has(input:disabled) { cursor: default; }
+.sparta-account .sport-checkout-assignment { grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); }
+.sport-checkout-assignment label { display: grid; align-content: start; border: 0; padding: 0; background: transparent; cursor: default; }
+.sport-checkout-assignment [role="alert"] { grid-column: 1 / -1; }
+.sparta-account .sport-checkout-summary { padding: clamp(1rem, 3vw, 1.5rem); border: 1px solid #dfdcd6; border-radius: 12px; background: #f8f7f4; color: #171717; }
+.sport-membership-list { display: grid; gap: .75rem; min-width: 0; }
+.sport-membership-list > h3 { margin: .5rem 0 0; }
 .sport-billing-period input { accent-color: #b41414; flex: none; }
 .sparta-account .sport-booking-status { color: #595959; }
 .sparta-account .sport-booking-status.status-confirmed { color: #21613d; }

@@ -822,7 +822,7 @@ def render_profile_page(user=None, master_profile=None, salon=None, stats=None,
     )
 
     page_title = "Мой профиль — Руми Спорт" if sport else "Мой профиль — руми"
-    return_link = (ui.button("Вернуться в кабинет «Спарты»", kind="secondary", href="/sport/bookings?club=sparta")
+    return_link = (ui.button("Вернуться в кабинет «Спарты»", kind="secondary", href="/sport/sparta/account")
                    if sparta_return else "")
     body_cls = "page-body sport-directory" if sport else "page-body"
     header_page = "sport_profile" if sport else "profile"
