@@ -245,6 +245,7 @@ class SportVenue(Base):
 
 
 class SportCoach(Base):
+    individual_contact: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     __tablename__ = "sport_coaches"
     __table_args__ = (
         UniqueConstraint("organization_id", "user_id", name="uq_sport_coach_org_user"),

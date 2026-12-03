@@ -16,6 +16,7 @@ export type ClubProfile = {
 
 export type CheckoutSettings = { assignment: boolean; variants: number[]; coaches: number[]; venues: number[] };
 type SiteItem = {
+  is_active?: boolean;
   checkout_settings?: CheckoutSettings;
   id: number; name?: string; address?: string; description?: string; hours?: string;
   photo_url?: string | null; level?: string; code?: string; price?: number;
@@ -374,7 +375,7 @@ function SiteCatalogEditor({ slug, catalog, onSaved }: { slug: string; catalog: 
           const body = section === "gallery"
             ? { image_url: await uploadSitePhoto(slug, fields, "image_url"), alt_text: value("alt_text"), caption: value("caption"), sort_order: Number(value("sort_order")) }
             : section === "plans"
-              ? { name: value("name"), price: Number(value("price")), unit: value("unit"), items: value("items").split(/\r?\n/).map(line => line.trim()).filter(Boolean), code: item?.code ?? crypto.randomUUID(), featured: item?.featured ?? false, booking_kind: value("booking_kind"), service_ids: fields.getAll("service_ids").map(Number), monthly: fields.get("monthly") === "on",
+              ? { name: value("name"), price: Number(value("price")), unit: value("unit"), items: value("items").split(/\r?\n/).map(line => line.trim()).filter(Boolean), code: item?.code ?? crypto.randomUUID(), featured: item?.featured ?? false, booking_kind: value("booking_kind"), service_ids: fields.getAll("service_ids").map(Number), monthly: fields.get("monthly") === "on", ...(slug === "sparta" ? { is_active: fields.has("is_active") } : {}),
                   ...(slug === "sparta" && planKind === "group" && assignments ? { checkout_settings: {
                     assignment: fields.has("assignment"), variants: fields.getAll("variants").map(Number),
                     coaches: fields.getAll("coaches").map(Number), venues: fields.getAll("venues").map(Number),
@@ -394,6 +395,7 @@ function SiteCatalogEditor({ slug, catalog, onSaved }: { slug: string; catalog: 
               {section === "disciplines" && <SitePhotoField name="photo_url" label="Фото карточки" url={editor.item?.photo_url} />}
             </>}
             {section === "plans" && <>
+              {slug === "sparta" && <label><input type="checkbox" name="is_active" defaultChecked={editor.item?.is_active !== false}/>Опубликовать на странице цен</label>}
               <label>Цена, ₽<input type="number" name="price" min={0} max={2147483647} required defaultValue={editor.item?.price} /></label>
               {field("unit", "Подпись цены", editor.item?.unit, false, 80)}
               <label>Сценарий записи<select name="booking_kind" value={planKind} onChange={(event) => setKindOverride(event.target.value)}>
@@ -431,7 +433,10 @@ function SiteCatalogEditor({ slug, catalog, onSaved }: { slug: string; catalog: 
           <div className="admin-form-actions"><button className="btn btn-black" type="submit" disabled={section === "plans" && planKind === "individual" && !services}>Сохранить</button></div>
         </fieldset>
         {message && <p role="alert">{message}</p>}
-      </form></AdminDialog>}
+      </form>
+      {section === "venues" && editor.item && <VenuePhotos embedded slug={slug} venue={catalog.venues.find(v => v.id === editor.item!.id) ?? editor.item}
+        onClose={() => {}} onSaved={photos => onSaved({ ...catalog, venues: catalog.venues.map(v => v.id === editor.item!.id ? { ...v, photos, photo_url: photos[0] ?? null } : v) })} />}
+      </AdminDialog>}
     </div>)}
     {galleryVenue && <VenuePhotos slug={slug} venue={galleryVenue} onClose={() => setGalleryVenueId(undefined)} onSaved={(photos) => {
       onSaved({ ...catalog, venues: catalog.venues.map((item) => item.id === galleryVenue.id ? { ...item, photos, photo_url: photos[0] ?? null } : item) });
@@ -439,7 +444,8 @@ function SiteCatalogEditor({ slug, catalog, onSaved }: { slug: string; catalog: 
   </section>;
 }
 
-function VenuePhotos({ slug, venue, onSaved, onClose }: {
+function VenuePhotos({ slug, venue, onSaved, onClose, embedded = false }: {
+  embedded?: boolean;
   slug: string; venue: SiteItem; onSaved: (photos: string[]) => void; onClose: () => void;
 }) {
   const [replace, setReplace] = useState<number>();
@@ -463,7 +469,7 @@ function VenuePhotos({ slug, venue, onSaved, onClose }: {
   }
   const update = (next: string[]) => save({ method: "PUT", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ expected: photos, photos: next }) });
-  return <AdminDialog title={`Фотографии · ${venue.name ?? venue.address}`} onClose={onClose} busy={busy}>
+  const contents = <>
     <p>{photos.length} из 10 фотографий</p>
     {!!photos.length && <ul className="admin-venue-photos">{photos.map((photo, index) => <li key={photo}>
       <img src={photo} alt={index === 0 ? "Обложка зала" : `Фото зала ${index + 1}`} />
@@ -494,7 +500,9 @@ function VenuePhotos({ slug, venue, onSaved, onClose }: {
     </form> : <p>Достигнут лимит в 10 фотографий. Чтобы добавить новую, удалите или замените одну из текущих.</p>}
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
-  </AdminDialog>;
+  </>;
+  return embedded ? <section><h3>Фотографии зала</h3>{contents}</section>
+    : <AdminDialog title={`Фотографии · ${venue.name ?? venue.address}`} onClose={onClose} busy={busy}>{contents}</AdminDialog>;
 }
 
 type Review = { id: number; author: string; rating: number; comment: string; admin_response: string | null };

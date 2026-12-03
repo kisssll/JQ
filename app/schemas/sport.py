@@ -336,6 +336,7 @@ class SportPlanCheckoutSettings(BaseModel):
 
 
 class SportPlanCreate(BaseModel):
+    is_active: bool = True
     checkout_settings: SportPlanCheckoutSettings | None = None
     service_ids: list[int] = Field(default_factory=list, max_length=200)
     booking_kind: Literal["group", "individual", "trial"] | None = None

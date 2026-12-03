@@ -69,11 +69,12 @@ async def discount_parts(db, club, plan, person_id, today, parts, code, refresh_
         if offer.code:
             if terms["account_limit"] and not owner:
                 raise HTTPException(422, "Для проверки кода выберите спортсмена")
+            expires = func.coalesce(SportPayment.due_date, SportPayment.valid_until)
             used = select(func.count()).select_from(SportPayment).where(
                 SportPayment.organization_id == club.id,
                 SportPayment.period_parts[SportPayment.month]["promotion"]["id"].as_integer() == offer.id,
                 or_(SportPayment.status == "paid", (SportPayment.status == "pending") &
-                    or_(SportPayment.due_date.is_(None), SportPayment.due_date >= today)))
+                    or_(expires.is_(None), expires >= today)))
             if refresh_id:
                 used = used.where(SportPayment.id != refresh_id)
             if terms["total_limit"] and await db.scalar(used) >= terms["total_limit"]:

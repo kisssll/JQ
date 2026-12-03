@@ -18,6 +18,7 @@ import { sportRequest } from "./admin-api";
 type Page = "/" | "/gyms" | "/coaches" | "/disciplines" | "/schedule" | "/prices" | "/gallery" | "/documents" | "/account" | "/admin" | "/book" | "/buy";
 type BookingStatus = "new" | "confirmed" | "came" | "no_show" | "cancelled";
 export type Booking = {
+  coachContact?: string;
   id: string;
   name: string;
   phone: string;
@@ -92,7 +93,7 @@ type ClientMembership = {
   payment: Payment | null; group: Training | null;
 };
 type ClubPaymentInstructions = { method: "club" | "qr" | "link"; methods?: ("cash" | "qr" | "card" | "link" | "transfer")[]; qr_url?: string; payment_url?: string; transfer_recipient?: string; transfer_details?: string };
-type ClientAccount = { asOf?: string; profile?: { name: string; phone: string }; bookings: Booking[]; participants: Participant[]; memberships: ClientMembership[]; paymentSettings: ClubPaymentInstructions };
+type ClientAccount = { paidLessons?: Record<number, number>; asOf?: string; profile?: { name: string; phone: string }; bookings: Booking[]; participants: Participant[]; memberships: ClientMembership[]; paymentSettings: ClubPaymentInstructions };
 type Plan = {
   checkout_settings?: CheckoutSettings;
   service_ids?: number[];
@@ -457,7 +458,7 @@ export default function App() {
         setDisciplines(disciplines);
         setGyms(data.venues.map((item) => ({ ...item, id: String(item.id), note: item.description,
           photo: item.photo_url, photos: item.photos, disciplines: disciplines.map((discipline) => discipline.key) })));
-        setPlans(data.plans.map((item) => ({ ...item, id: item.code })));
+        setPlans(data.plans.filter(item => item.is_active !== false).map((item) => ({ ...item, id: item.code })));
         setManagementState("ready");
       } catch (error) {
         if (!refresh && !controller.signal.aborted) {
@@ -592,7 +593,7 @@ export default function App() {
         setDisciplines(updated);
         setGyms(catalog.venues.map((item) => ({ id: String(item.id), name: item.name ?? "", address: item.address ?? "", note: item.description ?? "",
           hours: item.hours ?? "", photo: item.photo_url, photos: item.photos, disciplines: updated.map((discipline) => discipline.key) })));
-        setPlans(catalog.plans.map((item) => ({ ...item, id: item.code ?? "", name: item.name ?? "", price: item.price ?? 0, unit: item.unit ?? "", items: item.items ?? [], featured: item.featured })));
+        setPlans(catalog.plans.filter(item => item.is_active !== false).map((item) => ({ ...item, id: item.code ?? "", name: item.name ?? "", price: item.price ?? 0, unit: item.unit ?? "", items: item.items ?? [], featured: item.featured })));
       }} current={managementDate} onExit={() => go("/")}
     />;
   }
@@ -1699,6 +1700,7 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
   const showBooking = (item: Booking) => <div key={item.id}>
     <b>{item.date ? `${fmtDate(item.date)}${item.time && item.time !== "По согласованию" ? ` · ${item.time}` : ""}` : "Время уточняется"}</b>
     <span>{[item.kind === "individual" ? "Индивидуальная тренировка" : item.kind === "Пробное" ? "Пробная тренировка" : "Групповая тренировка", item.discipline, item.gym, item.coach].filter(Boolean).join(" · ")}</span>
+    {item.coachContact && <a href={`tel:${item.coachContact}`}>Телефон тренера: {item.coachContact}</a>}
     {item.plan && <span>{item.plan.name} · {rub(item.plan.price)}</span>}
     <small className={IS_SPARTA ? `sport-booking-status status-${item.status}` : undefined}>{bookingStatus(item)}</small>
   </div>;
@@ -1831,8 +1833,7 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
               </div>
             </>}
             <h2>Карточка спортсмена</h2>
-            {IS_SPARTA && <p>Оплачено занятий за месяц: {memberships.reduce((sum, item) => sum + (item.payment?.status === "paid"
-              ? item.payment.parts?.find(part => part.month === asOf.slice(0, 7))?.lessons ?? 0 : 0), 0)}</p>}
+            {IS_SPARTA && <p>Оплачено занятий за месяц: {account.paidLessons?.[participant?.id ?? 0] ?? 0}</p>}
             <div className="sport-profile-card">
               <div className="sport-profile-details">
                 <div><small>{participant?.kind === "child" ? "Ребёнок" : "Участник"}</small><strong>{participant?.name || account.profile?.name || "Имя не указано"}</strong>{participant?.age != null && <small>Возраст: {participant.age}</small>}</div>
@@ -2130,6 +2131,7 @@ function IndividualBooking({ plan, coaches, agreements, onClose }: {
   }, []);
   const [coach, setCoach] = useState("");
   const [services, setServices] = useState<IndividualService[]>([]);
+  const [slotLoading, setSlotLoading] = useState(false);
   const [serviceId, setServiceId] = useState("");
   const [date, setDate] = useState("");
   const [slots, setSlots] = useState<string[]>([]);
@@ -2160,6 +2162,7 @@ function IndividualBooking({ plan, coaches, agreements, onClose }: {
   useEffect(() => {
     if (!coach || !service || !date) return;
     const controller = new AbortController();
+    setSlotLoading(true);
     const params = new URLSearchParams({ date, service_id: String(service.id), duration_minutes: String(service.duration_minutes) });
     fetch(`/api/v1/sport/coaches/${coach}/available-slots?${params}`, { signal: controller.signal })
       .then(async (response) => {
@@ -2167,7 +2170,8 @@ function IndividualBooking({ plan, coaches, agreements, onClose }: {
         const data = await response.json();
         if (!controller.signal.aborted) setSlots(data.slots);
       })
-      .catch((reason: Error) => { if (!controller.signal.aborted) setError(reason.message); });
+      .catch((reason: Error) => { if (!controller.signal.aborted) setError(reason.message); })
+      .finally(() => { if (!controller.signal.aborted) setSlotLoading(false); });
     return () => controller.abort();
   }, [coach, service, date, reload]);
 
@@ -2222,7 +2226,7 @@ function IndividualBooking({ plan, coaches, agreements, onClose }: {
         <label>Время<select required disabled={!slots.length} value={slot} onChange={(event) => setSlot(event.target.value)}>
           <option value="">Выберите время</option>{slots.map((time) => <option key={time}>{time}</option>)}
         </select></label>
-        {!!service && date && !slots.length && !loading && !error && <p className="full">У тренера пока нет свободного времени для записи. Выберите другую дату или тренера.</p>}
+        {!!service && date && !slots.length && !slotLoading && !loading && !error && <p className="full">У тренера пока нет свободного времени для записи. Выберите другую дату или тренера.</p>}
         {!!account?.participants.length && <label className="full">За кого запись<select value={personId} onChange={(event) => {
           setPersonId(event.target.value); setAccepted("");
         }}><option value="">Записать себя</option>{account.participants.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
@@ -2434,6 +2438,50 @@ const STATUS: Record<BookingStatus, string> = {
   cancelled: "Отменена",
 };
 
+function ManualMembershipTerms({ slug, plan, person, month }: { slug: string; plan: Plan; person: number; month: string }) {
+  const assigned = plan.checkout_settings?.assignment ?? plan.id !== "unlimited";
+  const variants = plan.checkout_settings?.variants ?? (plan.id === "base" ? [3, 6, 8, 12] : []);
+  const [choices, setChoices] = useState<Assignment[]>([]);
+  const [coach, setCoach] = useState(0);
+  const [selectedVenue, setSelectedVenue] = useState(0);
+  const [count, setCount] = useState(variants.at(-1) || 0);
+  const [code, setCode] = useState("");
+  const [preview, setPreview] = useState<{ key: string; quote: MembershipQuote }>();
+  const [error, setError] = useState("");
+  const venues = choices.filter(row => row.coachId === coach);
+  const venue = venues.length === 1 ? venues[0].venueId : selectedVenue;
+  const params = new URLSearchParams({ participant_id: String(person), month: month + "-01", promo_code: code });
+  if (assigned) { params.set("coach_id", String(coach)); params.set("venue_id", String(venue)); }
+  if (count) params.set("lessons", String(count));
+  const key = params.toString();
+  useEffect(() => {
+    if (!assigned) return;
+    const controller = new AbortController();
+    sportRequest<Assignment[]>(slug, `/membership-assignments?plan_code=${encodeURIComponent(plan.id)}`, { signal: controller.signal })
+      .then(setChoices).catch(e => { if (!controller.signal.aborted) setError(e.message); });
+    return () => controller.abort();
+  }, [plan.id, slug, assigned]);
+  useEffect(() => {
+    if (!month || assigned && !venue) return;
+    const controller = new AbortController();
+    setError("");
+    sportRequest<MembershipQuote>(slug, `/manage/membership-quote/${encodeURIComponent(plan.id)}?${key}`, { signal: controller.signal })
+      .then(quote => { if (!controller.signal.aborted) setPreview({ key, quote }); })
+      .catch(e => { if (!controller.signal.aborted) setError(e.message); });
+    return () => controller.abort();
+  }, [slug, plan.id, key]);
+  const quote = preview?.key === key ? preview.quote : undefined;
+  return <><div className="admin-editor-grid admin-editor-wide">
+    {assigned && <><label>Тренер<select name="coach_id" value={coach || ""} required onChange={e => { setCoach(Number(e.target.value)); setSelectedVenue(0); }}>
+      <option value="">Выберите тренера</option>{[...new Map(choices.map(row => [row.coachId,row])).values()].map(row => <option key={row.coachId} value={row.coachId}>{row.coach}</option>)}</select></label>
+      <label>Зал<select name="venue_id" value={venue || ""} required onChange={e => setSelectedVenue(Number(e.target.value))}>
+        <option value="">Выберите зал</option>{venues.map(row => <option value={row.venueId} key={row.venueId}>{row.gym}</option>)}</select></label></>}
+    {!!variants.length && <label>Занятий<select name="lessons" value={count} onChange={e => setCount(Number(e.target.value))}>{variants.map(n => <option key={n}>{n}</option>)}</select></label>}
+    <label>Промокод<input name="promo_code" maxLength={64} value={code} onChange={e => setCode(e.target.value)}/></label>
+    </div>{quote && <><input type="hidden" name="expected_amount" value={quote.amount}/><p>К оплате: <b>{priceRub(Number(quote.amount))}</b>{quote.parts[0]?.promotion && " · " + quote.parts[0].promotion.name}</p></>}
+    {error && <p role="alert">{error}</p>}</>;
+}
+
 function Admin({
   bookings,
   setBookings,
@@ -2579,6 +2627,9 @@ function Admin({
     setPayMonth(`${target.getUTCFullYear()}-${String(target.getUTCMonth() + 1).padStart(2, "0")}`);
     setPaymentPage(1);
   };
+  const [manualPlanId, setManualPlanId] = useState(plans.find(plan => plan.id === "base")?.id || "");
+  const manualPlan = plans.find(plan => plan.id === manualPlanId);
+  const manualTerms = slug === "sparta" && manualPlan && planKind(manualPlan) === "group" && !/сертификат/i.test(manualPlan.name);
   const [newMember, setNewMember] = useState("");
   const [linkPayment, setLinkPayment] = useState<Payment>();
   const [paymentParticipant, setPaymentParticipant] = useState<Pick<Participant, "id" | "name"> & { phone: string }>();
@@ -2788,6 +2839,10 @@ function Admin({
     if (paymentParticipant) params.set("participant_id", String(paymentParticipant.id));
     if (paymentParticipant && fields.get("group_code")) params.set("group_code", String(fields.get("group_code")));
     if (!linkPayment) {
+      if (manualTerms && !fields.get("expected_amount")) { setActionError("Выберите спортсмена и дождитесь расчёта стоимости"); return; }
+      for (const key of ["coach_id", "venue_id", "lessons", "promo_code", "expected_amount"]) {
+        if (fields.get(key)) params.set(key, String(fields.get(key)));
+      }
       if (paymentReceived && paymentParticipant && canConfirmPayments) {
         params.set("paid_on", String(fields.get("paid_on")));
         params.set("method", String(fields.get("method")));
@@ -3201,7 +3256,7 @@ function Admin({
                   <label>Участник<input aria-label="Имя участника" placeholder="Введите имя или телефон для поиска" maxLength={100} value={newMember} onChange={(event) => {
                     setNewMember(event.target.value); setPaymentParticipant(undefined);
                   }} required /></label>
-                  {!linkPayment && <label>Тариф<select name="plan_code" required defaultValue={plans.find((plan) => plan.id === "base")?.id || ""}>
+                  {!linkPayment && <label>Тариф<select name="plan_code" required value={manualPlanId} onChange={event => setManualPlanId(event.target.value)}>
                     <option value="">Выберите тариф</option>
                     {plans.map((plan) => <option key={plan.id} value={plan.id}>{plan.name} · {rub(plan.price)}</option>)}
                   </select></label>}
@@ -3212,7 +3267,8 @@ function Admin({
                   </ul>}
                   {paymentParticipant && <>
                     <p>Выбран участник: {paymentParticipant.name} · {paymentParticipant.phone}</p>
-                    {!linkPayment && <label>Постоянная группа<select name="group_code"><option value="">Без группы</option>
+                    {!linkPayment && manualTerms && manualPlan && <ManualMembershipTerms key={manualPlan.id + ":" + paymentParticipant.id} slug={slug} plan={manualPlan} person={paymentParticipant.id} month={payMonth}/>}
+                    {!linkPayment && !manualTerms && <label>Постоянная группа<select name="group_code"><option value="">Без группы</option>
                       {trainings.filter((item) => item.active).map((item) => <option key={item.id} value={item.id}>{item.discipline} · {item.gym} · {item.coach} · {item.time}</option>)}
                     </select></label>}
                     {!linkPayment && canConfirmPayments && <>

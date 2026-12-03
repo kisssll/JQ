@@ -2263,13 +2263,38 @@ async def test_sparta_package_paid_volume_and_trial_directory(client, db_session
     assert (await client.post(f"{base}/bookings/{trial_id}/status", data={"status": "came"})).status_code == 200
     assert await directory("trial") == await directory("active") == [person]
     assert (await client.delete(f"{base}/bookings/{trial_id}")).status_code == 409
+    month = payment["month"]
+    quote = await client.get(f"{base}/manage/membership-quote/base",
+                             params={**params, "lessons": 3, "month": month + "-01"})
+    assert quote.status_code == 200 and quote.json()["amount"] == "1250.00", quote.text
+    form = {**params, "lessons": 3, "plan_code": "base", "month": month,
+            "member_name": "Анна", "expected_amount": "1250.00", "request_key": str(uuid4()),
+            "paid_on": payment["date"], "method": "QR"}
+    first = await client.post(f"{base}/payments", data=form)
+    again = await client.post(f"{base}/payments", data=form)
+    assert first.status_code == 200 and first.json() == again.json(), first.text
+    assert await volume(month) == 12
 
 
-async def test_last_sport_promo_reservation_is_atomic(client, db_session):
+
+async def test_last_sport_promo_reservation_is_atomic(client, db_session, monkeypatch):
     import asyncio
+    from app.api.v1.endpoints import sport
+
+    class ClubClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2029, 12, 12, 12, tzinfo=timezone.utc).astimezone(tz)
+
+    monkeypatch.setattr(sport, "datetime", ClubClock)
 
     base, club_id = await _sport_owner_panel(client, db_session, slug="sparta")
     async with db_session() as db:
+        club = await db.get(SportOrganization, club_id)
+        club.payment_settings = {"proration_method": "weekly", "proration_start_day": 11, "proration_bands": [
+            {"start": 11, "end": 18, "numerator": 2, "denominator": 3},
+            {"start": 19, "end": 25, "numerator": 1, "denominator": 2},
+            {"start": 26, "end": 31, "numerator": 1, "denominator": 4}]}
         db.add(SportMembershipPlan(organization_id=club_id, code="unlimited", name="Безлимит", price=6000, monthly=True))
         await db.commit()
     people = [(await client.post(f"{base}/account/participants", json={"kind": "child", "name": name, "age": 10})).json()["id"]
@@ -2280,11 +2305,11 @@ async def test_last_sport_promo_reservation_is_atomic(client, db_session):
     offer = (await client.post(f"{base}/manage/promotions", json=limited)).json()["id"]
     bodies = []
     for person in people:
-        args = {"participant_id": person, "promo_code": " LAST "}
+        args = {"participant_id": person, "promo_code": " LAST ", "billing_period": "current"}
         quoted = await client.get(f"{base}/membership-quote/unlimited", params=args)
         assert quoted.status_code == 200, quoted.text
         quote = quoted.json()
-        assert quote["amount"] == "4500.00"
+        assert quote["amount"] == "3000.00" and quote["parts"][0]["originalAmount"] == "4000.00"
         assert quote["parts"][0]["promotion"]["id"] == offer
         bodies.append({**args, "plan_code": "unlimited", "expected": quote, "request_key": str(uuid4())})
     responses = await asyncio.gather(*(client.post(f"{base}/account/memberships", json=body) for body in bodies))
@@ -2298,7 +2323,7 @@ async def test_last_sport_promo_reservation_is_atomic(client, db_session):
         assert result.status_code == 200, result.text
     replay = (await client.post(f"{base}/account/memberships", json=bodies[winner])).json()["payment"]
     assert replay["parts"] == payment["parts"]
-    assert replay["amount"] == 4500 and replay["id"] == payment["id"]
+    assert replay["amount"] == 3000 and replay["id"] == payment["id"]
 
 
 async def test_trial_deletion_preserves_payment_audit_and_visited_booking(client, db_session):
@@ -2326,3 +2351,25 @@ async def test_trial_deletion_preserves_payment_audit_and_visited_booking(client
         events = (await db.scalars(select(SportBookingEvent).order_by(SportBookingEvent.id))).all()
         assert [e.action for e in events] == ["payment_unconfirmed","deleted"]
         assert all(e.booking_id == trial_id and e.details["paymentId"] == payment_id for e in events)
+
+
+async def test_sparta_certificate_requires_paid_order_and_hides_sender(client, db_session):
+    base, club_id = await _sport_owner_panel(client, db_session, slug="sparta")
+    async with db_session() as db:
+        db.add(SportMembershipPlan(organization_id=club_id, code="gift", name="Подарочный сертификат", price=1500))
+        await db.commit()
+    body = {"plan_code": "gift", "request_key": str(uuid4()), "buyer_name": "Покупатель",
+            "buyer_phone": "+79993334455", "giver_name": "Даритель", "recipient_name": "Получатель",
+            "anonymous": True, "pd_consent": True}
+    order = (await client.post(f"{base}/account/gifts", json=body)).json()
+    path = f"{base}/account/gifts/{order['payment']['id']}"
+    assert "certificateCode" not in order and (await client.get(path + "/card.pdf")).status_code == 404
+    assert (await client.post(f"{base}/payments/{order['payment']['id']}/status", data={"status":"paid","method":"QR"})).status_code == 200
+    issued = (await client.get(path)).json()
+    assert issued["gift"]["giver"] is None
+    pdf = await client.get(path + "/card.pdf")
+    assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF-")
+    client.cookies.clear()
+    verified = await client.get(f"{base}/certificates/{issued['certificateCode']}")
+    assert verified.json() == {"status": "Действителен"}
+    assert (await client.get(path + "/card.pdf")).status_code == 401

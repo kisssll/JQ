@@ -25,6 +25,7 @@ export type StaffMember = {
   role: keyof typeof ROLE_LABELS;
   name: string;
   phone: string;
+  individualContact?: boolean;
   hasAccount?: boolean;
   photo?: string | null;
   about: string;
@@ -227,6 +228,7 @@ function StaffEditor({ slug, member, assignableRoles, onCancel, onSave }: {
     event.preventDefault();
     const body = new FormData(event.currentTarget);
     if (!file) body.delete("photo");
+    if (role === "trainer") body.set("individual_contact", String(body.has("individual_contact")));
     body.set("remove_photo", String(removePhoto));
     setSaving(true);
     setError("");
@@ -264,6 +266,7 @@ function StaffEditor({ slug, member, assignableRoles, onCancel, onSave }: {
         {!member && role === "owner" && <p className="admin-hint admin-editor-wide">Совладелец получает права владельца клуба.</p>}
         {!member && role === "trainer" && <p className="admin-hint admin-editor-wide">Чтобы совмещать роли тренера и владельца, укажите тот же телефон для входа.</p>}
         {role === "trainer" && <>
+          <label><input type="checkbox" name="individual_contact" defaultChecked={member?.individualContact}/>Показывать контактный телефон клиенту после индивидуальной записи</label>
           <label>Должность на сайте<input name="title" maxLength={160} defaultValue={member?.title ?? "Тренер"} /></label>
           <label>Опыт и квалификация<input name="experience" maxLength={160} defaultValue={member?.experience} placeholder="Например, 1-й дан" /></label>
           <label>Направления<input name="tags" maxLength={300} defaultValue={member?.tags} placeholder="Например, ММА и грэпплинг" /></label>

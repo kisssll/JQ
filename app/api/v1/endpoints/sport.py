@@ -195,7 +195,7 @@ def _sport_staff_card(staff: SportCoach | SportGymMember, phone: str | None, nam
               "photo": staff.photo_url, "about": staff.bio or ""}
     if isinstance(staff, SportCoach):
         return {**common, "name": staff.name, "role": "trainer", "title": staff.role,
-                "experience": staff.experience, "tags": staff.tags}
+                "experience": staff.experience, "tags": staff.tags, "individualContact": staff.individual_contact}
     return {**common, "name": staff.display_name or name or phone, "role": staff.role,
             "permissions": _sport_permissions(staff), "isCreator": staff.is_creator}
 
@@ -545,7 +545,9 @@ async def get_sport_account(
     if user is None:
         raise HTTPException(status_code=401, detail="Войдите, чтобы увидеть историю заявок")
     booking_rows = (await db.execute(
-        select(SportBooking, SportTraining, SportCoach.name)
+        select(SportBooking, SportTraining, SportCoach.name, case((SportCoach.individual_contact & SportCoach.is_active &
+               (SportCoach.organization_id == organization.id) & (SportBooking.kind == "individual") &
+               (SportBooking.status != "cancelled"), SportCoach.contact_phone)))
         .outerjoin(SportTraining, SportTraining.id == SportBooking.training_id)
         .outerjoin(SportCoach, SportCoach.id == SportBooking.coach_id)
         .where(
@@ -572,7 +574,12 @@ async def get_sport_account(
         .where(SportParticipant.organization_id == organization.id, SportParticipant.user_id == user.id)
         .order_by(SportClientMembership.starts_on.desc(), SportClientMembership.id.desc())
     )).all()
+    paid_lessons = Counter()
+    for membership, payment, _, _, _ in memberships:
+        if payment and payment.status == "paid":
+            paid_lessons[membership.participant_id] += (payment.period_parts or {}).get(today.strftime("%Y-%m"), {}).get("lessons", 0)
     return {
+        "paidLessons": dict(paid_lessons),
         "asOf": today,
         "profile": {"name": user.full_name or "", "phone": user.phone},
         "participants": [{"id": item.id, "name": item.name, "kind": item.kind, "age": item.age,
@@ -606,9 +613,10 @@ async def get_sport_account(
                 "childName": item.child_name,
                 "childAge": str(item.child_age) if item.child_age is not None else "",
                 "coach": training.coach if training else coach_name or "",
+                **({"coachContact": contact} if contact else {}),
                 "sessionId": training.code if training else "",
             }
-            for item, training, coach_name in booking_rows
+            for item, training, coach_name, contact in booking_rows
         ]
     }
 
@@ -767,7 +775,7 @@ async def get_sport_management(
     plan_rows = (await db.execute(
         select(SportMembershipPlan).where(
             SportMembershipPlan.organization_id == organization.id,
-            SportMembershipPlan.is_active.is_(True),
+            *((SportMembershipPlan.is_active.is_(True),) if not (organization.slug == "sparta" and permissions["edit_site"]) else ()),
         ).order_by(SportMembershipPlan.sort_order, SportMembershipPlan.id)
     )).scalars().all()
     gallery_rows = (await db.execute(
@@ -810,7 +818,7 @@ async def get_sport_management(
             for item in discipline_rows
         ],
         "plans": [
-            {"id": item.id, "code": item.code, "name": item.name, "price": item.price,
+            {"id": item.id, "code": item.code, "name": item.name, "price": item.price, "is_active": item.is_active,
              "unit": item.unit, "items": item.items, "featured": item.featured, "booking_kind": _sport_plan_kind(item), "monthly": _sport_plan_monthly(item), "service_ids": item.service_ids, "checkout_settings": item.checkout_settings}
             for item in plan_rows
         ],
@@ -1656,6 +1664,7 @@ async def _save_sport_staff_profile(
     *,
     name: str,
     contact_phone: str | None,
+    individual_contact: bool | None,
     about: str | None,
     title: str | None,
     experience: str | None,
@@ -1668,6 +1677,8 @@ async def _save_sport_staff_profile(
         if contact_phone.strip() and staff.contact_phone is None:
             raise HTTPException(400, "Проверьте контактный телефон")
     if isinstance(staff, SportCoach):
+        if individual_contact is not None:
+            staff.individual_contact = individual_contact
         if staff.name != name and staff.id is not None:
             await db.execute(update(SportTraining).where(
                 SportTraining.organization_id == staff.organization_id,
@@ -1713,6 +1724,7 @@ async def add_sport_staff(
     name: str = Form(...),
     role: str = Form(...),
     contact_phone: str | None = Form(None, max_length=24),
+    individual_contact: bool | None = Form(None),
     about: str | None = Form(None, max_length=4000),
     title: str | None = Form(None, max_length=160),
     experience: str | None = Form(None, max_length=160),
@@ -1835,7 +1847,7 @@ async def add_sport_staff(
                 )
                 db.add(staff)
     await _save_sport_staff_profile(
-        db, staff, name=name, contact_phone=contact_phone, about=about, title=title,
+        db, staff, name=name, contact_phone=contact_phone, individual_contact=individual_contact, about=about, title=title,
         experience=experience, tags=tags, photo=photo,
     )
     return JSONResponse({
@@ -1852,6 +1864,7 @@ async def update_sport_staff(
     staff_id: int,
     name: str = Form(..., min_length=2, max_length=160),
     contact_phone: str = Form("", max_length=24),
+    individual_contact: bool | None = Form(None),
     about: str = Form("", max_length=4000),
     title: str = Form("", max_length=160),
     experience: str = Form("", max_length=160),
@@ -1917,7 +1930,7 @@ async def update_sport_staff(
         staff.user_id = staff_user.id
     account_phone = await db.scalar(select(User.phone).where(User.id == staff.user_id)) if staff.user_id is not None else None
     await _save_sport_staff_profile(
-        db, staff, name=name, contact_phone=contact_phone, about=about, title=title,
+        db, staff, name=name, contact_phone=contact_phone, individual_contact=individual_contact, about=about, title=title,
         experience=experience, tags=tags, photo=photo, remove_photo=remove_photo,
     )
     return JSONResponse({
@@ -2193,7 +2206,7 @@ async def membership_assignments(slug: str, plan_code: str | None = None, db: As
 
 
 async def _monthly_checkout_quote(db, club, plan_code, person_id=None, billing_period=None, refresh_payment_id=None,
-                                  coach_id=None, venue_id=None, lessons=None, promo_code="", issuing=False):
+                                  coach_id=None, venue_id=None, lessons=None, promo_code="", issuing=False, calculation_day=None):
     plan = await db.scalar(select(SportMembershipPlan).where(
         SportMembershipPlan.organization_id == club.id, SportMembershipPlan.code == plan_code,
         SportMembershipPlan.is_active.is_(True),
@@ -2201,7 +2214,8 @@ async def _monthly_checkout_quote(db, club, plan_code, person_id=None, billing_p
     if plan is None or _sport_plan_kind(plan) != "group" or "сертификат" in plan.name.lower():
         raise HTTPException(404, "Абонемент недоступен")
     config = _sport_payment_settings(club)
-    today = datetime.now(sport_club_timezone(club)).date()
+    club_today = datetime.now(sport_club_timezone(club)).date()
+    today = calculation_day or club_today
     if refresh_payment_id is not None:
         original = await db.scalar(select(SportPayment)
             .join(SportClientMembership, SportClientMembership.id == SportPayment.membership_id)
@@ -2276,7 +2290,7 @@ async def _monthly_checkout_quote(db, club, plan_code, person_id=None, billing_p
     if not parts:
         raise HTTPException(409, "Абонемент на эти месяцы уже оплачен")
     if person_id or promo_code:
-        await discount_parts(db, club, plan, person_id, today, parts, promo_code, refresh_payment_id, issuing)
+        await discount_parts(db, club, plan, person_id, club_today, parts, promo_code, refresh_payment_id, issuing)
     breakdown = _sport_checkout_parts_payload(parts)
     first, last = breakdown[0], breakdown[-1]
     total = sum(Decimal(part["amount"]) for part in breakdown)
@@ -2316,6 +2330,9 @@ async def get_sport_membership_quote(
 async def checkout_sport_membership(request: Request, slug: str, data: SportMembershipCheckout,
                                     db: AsyncSession = Depends(get_db)):
     club, user = await _checkout_club(request, db, slug)
+    if data.request_key:
+        await db.execute(select(func.pg_advisory_xact_lock(
+            func.hashtextextended(f"sport-payment:{club.id}:{data.request_key}", 0))))
     person = await db.scalar(select(SportParticipant).where(
         SportParticipant.id == data.participant_id,
         SportParticipant.organization_id == club.id, SportParticipant.user_id == user.id,
@@ -2327,7 +2344,7 @@ async def checkout_sport_membership(request: Request, slug: str, data: SportMemb
                                 SportPayment.request_key == str(data.request_key)))
         if prior:
             membership = await db.get(SportClientMembership, prior.membership_id) if prior.membership_id else None
-            if (not membership or membership.participant_id != person.id or prior.client_id != user.id
+            if (not membership or membership.participant_id != person.id or prior.client_id != user.id or prior.created_by_id is not None
                     or data.expected.get("parts") != _sport_checkout_parts_payload(prior.period_parts or {})):
                 raise HTTPException(409, "Этот запрос уже использован для другого счёта")
             return {"payment": _sport_payment_card(prior, club)}
@@ -2419,9 +2436,10 @@ async def checkout_sport_gift(request: Request, slug: str, data: SportGiftChecko
     club, user = await _checkout_club(request, db, slug)
     existing = await db.scalar(select(SportGiftOrder).where(SportGiftOrder.request_key == str(data.request_key)))
     if existing is not None:
-        if existing.buyer_id != user.id:
+        payment = await db.get(SportPayment, existing.payment_id)
+        if existing.buyer_id != user.id or payment.organization_id != club.id:
             raise HTTPException(409, "Заказ уже существует")
-        return _gift_order_card(existing, await db.get(SportPayment, existing.payment_id), club)
+        return _gift_order_card(existing, payment, club)
     plan = await db.scalar(select(SportMembershipPlan).where(
         SportMembershipPlan.organization_id == club.id,
         SportMembershipPlan.code == data.plan_code,
@@ -2498,6 +2516,26 @@ async def request_sport_payment_review(request: Request, slug: str, payment_id: 
     return {"payment": _sport_payment_card(payment, club)}
 
 
+@router.get("/organizations/{slug}/manage/membership-quote/{plan_code}")
+async def staff_membership_quote(request: Request, slug: str, plan_code: str, participant_id: int, month: date,
+                                coach_id: int | None = None, venue_id: int | None = None, lessons: int | None = None,
+                                promo_code: str = Query("", max_length=64), db: AsyncSession = Depends(get_db)):
+    club = await _organization(db, slug, published_only=False)
+    if club is None:
+        raise HTTPException(404, "Клуб не найден")
+    _, member, _ = await _gym_access(request, db, club.id)
+    if not _can_sport(member, "issue_memberships"):
+        raise HTTPException(403, "Нет права оформлять абонементы")
+    participant = await db.get(SportParticipant, participant_id)
+    if not participant or participant.organization_id != club.id:
+        raise HTTPException(404, "Участник клуба не найден")
+    today = datetime.now(sport_club_timezone(club)).date()
+    day = today if month.replace(day=1) == today.replace(day=1) else month.replace(day=1)
+    _, _, quote, _ = await _monthly_checkout_quote(db, club, plan_code, participant_id, "current",
+        coach_id=coach_id, venue_id=venue_id, lessons=lessons, promo_code=promo_code, calculation_day=day)
+    return quote
+
+
 @router.post("/organizations/{slug}/payments")
 async def create_sport_payment(
     request: Request,
@@ -2506,6 +2544,8 @@ async def create_sport_payment(
     plan_code: str = Form(...),
     month: str = Form(""),
     participant_id: int | None = Form(None),
+    coach_id: int | None = Form(None), venue_id: int | None = Form(None), lessons: int | None = Form(None),
+    promo_code: str = Form("", max_length=64), expected_amount: Decimal | None = Form(None),
     group_code: str | None = Form(None, max_length=64),
     paid_on: date | None = Form(None),
     method: str = Form("", max_length=80),
@@ -2571,6 +2611,13 @@ async def create_sport_payment(
         due_date = date.fromisoformat(part["dueDate"]) if part["dueDate"] else None
     participant = None
     membership_id = None
+    shared_checkout = (
+        organization.slug == "sparta" and _sport_plan_kind(plan) == "group"
+        and "сертификат" not in plan.name.lower()
+        and (plan.checkout_settings is not None or plan.code in {"base", "unlimited"} or expected_amount is not None)
+    )
+    if shared_checkout and not participant_id:
+        raise HTTPException(422, "Выберите спортсмена для оформления абонемента")
     if participant_id is not None:
         participant = await db.scalar(select(SportParticipant).where(
             SportParticipant.id == participant_id, SportParticipant.organization_id == organization.id,
@@ -2590,13 +2637,27 @@ async def create_sport_payment(
             SportClientMembership.plan_id == plan.id,
             SportClientMembership.starts_on.between(month_start, month_start.replace(day=monthrange(month_start.year, month_start.month)[1])),
         ).limit(1))
-        if duplicate:
+        if duplicate and not shared_checkout:
             raise HTTPException(409, "У участника уже есть этот абонемент на выбранный месяц")
-        if is_monthly:
+        if is_monthly and not shared_checkout:
             covering = _sport_participant_month_payments(organization.id, participant.id, plan.id, month, month)
             covered = await db.scalar(covering.limit(1))
             if covered:
                 raise HTTPException(409, "На выбранный месяц уже выставлена оплата")
+        if shared_checkout:
+            day = today if month == today.strftime("%Y-%m") else month_start
+            _, _, quote, existing_invoice = await _monthly_checkout_quote(db, organization, plan.code, participant.id,
+                "current", coach_id=coach_id, venue_id=venue_id, lessons=lessons, promo_code=promo_code,
+                issuing=True, calculation_day=day)
+            if existing_invoice:
+                raise HTTPException(409, "У спортсмена уже есть счёт. Откройте его в журнале оплат")
+            amount = Decimal(quote["amount"])
+            if expected_amount is not None and expected_amount != amount:
+                raise HTTPException(409, "Сумма изменилась. Обновите расчёт")
+            part = {k: v for k, v in quote["parts"][0].items() if k != "month"}
+            starts_on = date.fromisoformat(quote["startsOn"])
+            valid_until = date.fromisoformat(quote["endsOn"]) if quote["endsOn"] else None
+            due_date = date.fromisoformat(quote["dueDate"]) if quote["dueDate"] else None
         membership = SportClientMembership(
             participant_id=participant.id, plan_id=plan.id, training_id=group.id if group else None,
             plan_name=plan.name, starts_on=starts_on, ends_on=valid_until,
@@ -2746,8 +2807,9 @@ async def update_sport_payment_status(
     if status_value == "paid" and payment.status == "paid":
         return {"ok": True, "status": payment.status, "payment": _sport_payment_card(payment, organization)}
     first_part = (payment.period_parts or {}).get(payment.month, {})
-    if (status_value == "paid" and first_part.get("promotion") and payment.due_date
-            and payment.due_date < datetime.now(sport_club_timezone(organization)).date()):
+    reserve_end = payment.due_date or payment.valid_until
+    if (status_value == "paid" and first_part.get("promotion") and reserve_end
+            and reserve_end < datetime.now(sport_club_timezone(organization)).date()):
         raise HTTPException(409, "Резерв скидки истёк. Обновите счёт")
     method = method.strip()
     if status_value == "paid" and not method:
@@ -3434,7 +3496,8 @@ async def upload_sport_site_photo(request: Request, slug: str, photo: UploadFile
 async def _sport_site_item(request, db, slug, model, item_id):
     organization = await _sport_site_editor(request, db, slug)
     item = await db.scalar(select(model).where(
-        model.id == item_id, model.organization_id == organization.id, model.is_active.is_(True),
+        model.id == item_id, model.organization_id == organization.id,
+        *((model.is_active.is_(True),) if model is not SportMembershipPlan or slug != "sparta" else ()),
     ).with_for_update())
     if item is None:
         raise HTTPException(404, "Запись не найдена")
@@ -3556,7 +3619,7 @@ async def list_sport_plan_services(request: Request, slug: str, db: AsyncSession
 async def update_sport_plan(request: Request, slug: str, item_id: int, data: SportPlanCreate, db: AsyncSession = Depends(get_db)):
     item = await _sport_site_item(request, db, slug, SportMembershipPlan, item_id)
     await _validate_sport_plan_services(db, item.organization_id, data, item.code)
-    omit = {"code"} | ({"service_ids", "checkout_settings"} - data.model_fields_set)
+    omit = {"code"} | ({"service_ids", "checkout_settings", "is_active"} - data.model_fields_set)
     return await _save_sport_site_item(db, item, data, omit=omit)
 
 
@@ -3698,7 +3761,7 @@ async def create_sport_plan(
         featured=data.featured,
         booking_kind=data.booking_kind,
         monthly=data.monthly,
-        service_ids=data.service_ids,
+        service_ids=data.service_ids, is_active=data.is_active,
         checkout_settings=data.checkout_settings.model_dump() if data.checkout_settings else None,
     )
     db.add(plan)
