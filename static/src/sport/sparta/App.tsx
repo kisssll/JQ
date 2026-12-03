@@ -9,7 +9,7 @@ import AdminDocuments, { type ClubDocument, type TrainingAgreements } from "./Ad
 import AdminSchedule from "./AdminSchedule";
 import AdminPromotions from "./AdminPromotions";
 import AdminStaff, { type SportPermissions, type StaffMember } from "./AdminStaff";
-import { ClubPaymentSettings, ClubReviews, ClubSettings, CoachPayroll, EMPTY_SITE_CATALOG, type PanelOptions, type ClubProfile, type SiteCatalog } from "./AdminClubTabs";
+import { ClubPaymentSettings, ClubReviews, ClubSettings, CoachPayroll, EMPTY_SITE_CATALOG, type CheckoutSettings, type PanelOptions, type ClubProfile, type SiteCatalog } from "./AdminClubTabs";
 import { sportRequest } from "./admin-api";
 
 /* ---------------- data ---------------- */
@@ -92,6 +92,7 @@ type ClientMembership = {
 type ClubPaymentInstructions = { method: "club" | "qr" | "link"; methods?: ("cash" | "qr" | "card" | "link" | "transfer")[]; qr_url?: string; payment_url?: string; transfer_recipient?: string; transfer_details?: string };
 type ClientAccount = { asOf?: string; profile?: { name: string; phone: string }; bookings: Booking[]; participants: Participant[]; memberships: ClientMembership[]; paymentSettings: ClubPaymentInstructions };
 type Plan = {
+  checkout_settings?: CheckoutSettings;
   service_ids?: number[];
   booking_kind?: "group" | "individual" | "trial";
   monthly?: boolean;
@@ -589,7 +590,7 @@ export default function App() {
         setDisciplines(updated);
         setGyms(catalog.venues.map((item) => ({ id: String(item.id), name: item.name ?? "", address: item.address ?? "", note: item.description ?? "",
           hours: item.hours ?? "", photo: item.photo_url, photos: item.photos, disciplines: updated.map((discipline) => discipline.key) })));
-        setPlans(catalog.plans.map((item) => ({ id: item.code ?? "", name: item.name ?? "", price: item.price ?? 0, unit: item.unit ?? "", items: item.items ?? [], featured: item.featured })));
+        setPlans(catalog.plans.map((item) => ({ ...item, id: item.code ?? "", name: item.name ?? "", price: item.price ?? 0, unit: item.unit ?? "", items: item.items ?? [], featured: item.featured })));
       }} current={managementDate} onExit={() => go("/")}
     />;
   }
@@ -1601,23 +1602,25 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
   const selectedPlan = plans.find((plan) => plan.id === requestedTariff && planKind(plan) === "group" && !/сертификат/i.test(plan.name));
   const participantId = refreshInvoice?.participantId ?? selected ?? targetBooking?.participantId;
   const participant = account?.participants?.find((item) => item.id === participantId) ?? (selectedPlan ? undefined : account?.participants?.[0]);
-  const assigned = IS_SPARTA && !!selectedPlan && selectedPlan.id !== "unlimited";
-  const packagePlan = assigned && selectedPlan?.id === "base";
+  const assigned = IS_SPARTA && !!selectedPlan && (selectedPlan.checkout_settings?.assignment ?? selectedPlan.id !== "unlimited");
+  const variants = selectedPlan?.checkout_settings?.variants ?? (selectedPlan?.id === "base" ? [3, 6, 8, 12] : []);
+  const packagePlan = IS_SPARTA && !!variants.length;
   const [choices, setChoices] = useState<Assignment[]>([]);
   const [choiceError, setChoiceError] = useState("");
   const [coachId, setCoachId] = useState(0);
   const [pickedVenue, setPickedVenue] = useState(0);
   const [promo, setPromo] = useState("");
   const [promoInput, setPromoInput] = useState("");
-  const [lessons, setLessons] = useState(12);
+  const [selectedLessons, setLessons] = useState(12);
+  const lessons = variants.includes(selectedLessons) ? selectedLessons : Math.max(0, ...variants);
   const purchaseRequest = useRef<{ details: string; key: string }>();
   useEffect(() => {
     if (!assigned) return;
     const controller = new AbortController();
-    sportRequest<Assignment[]>(GYM_SLUG, "/membership-assignments", { signal: controller.signal })
+    sportRequest<Assignment[]>(GYM_SLUG, `/membership-assignments?plan_code=${encodeURIComponent(selectedPlan!.id)}`, { signal: controller.signal })
       .then(setChoices).catch(error => { if (!controller.signal.aborted) setChoiceError(error.message); });
     return () => controller.abort();
-  }, [assigned]);
+  }, [assigned, selectedPlan?.id]);
   const venues = choices.filter(row => row.coachId === coachId);
   const venueId = venues.length === 1 ? venues[0].venueId : pickedVenue;
   const checkoutPeriod = !packagePlan && IS_SPARTA && selectedPlan?.monthly ? billingPeriod ?? ((refreshInvoice?.payment?.parts?.length ?? 0) > 1 ? "current_and_next" : "current") : undefined;
@@ -1927,7 +1930,7 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
               </select></label>}
               {choiceError && <p role="alert">{choiceError}</p>}
               {packagePlan && <label>Занятий за месяц<select value={lessons} onChange={event => setLessons(Number(event.target.value))}>
-                {[3, 6, 8, 12].map(n => <option key={n}>{n}</option>)}
+                {variants.map(n => <option key={n}>{n}</option>)}
               </select></label>}
             </fieldset>}
             {checkoutPeriod && participant && <fieldset className="sport-billing-period" disabled={busy || !!checkoutInvoice?.payment}>
@@ -2018,7 +2021,8 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
         {checkoutOnly ? <a className="btn btn-red" href={`${APP_BASE_PATH}/account`}>Вернуться в кабинет</a> : <button className="btn btn-red" type="button" onClick={() => setPaymentOpen(false)}>Вернуться в кабинет</button>}
       </div> : <>
       <h2 id={paymentHeading}>{IS_SPARTA ? "Оплата абонемента" : settings?.methods?.includes("qr") && settings.qr_url ? "Оплатите по этому QR-коду" : "Оплата абонемента"}</h2>
-      <p className="sport-payment-person">{activeMembership.payment.name} · {activeMembership.plan}</p>
+      <p className="sport-payment-person">Спортсмен: {activeMembership.payment.name} · {activeMembership.plan}</p>
+      {account?.profile && <p>Владелец аккаунта: {account.profile.name || account.profile.phone}</p>}
       <p>Счёт: {invoiceStatus(activeMembership.payment)}</p>
       {IS_SPARTA && <p>Период с {fmtDueDate(activeMembership.startsOn)}{activeMembership.endsOn ? ` по ${fmtDueDate(activeMembership.endsOn)}` : ""}</p>}
       <PriceSummary amount={activeMembership.payment.amount} parts={activeMembership.payment.parts} endsOn={activeMembership.endsOn} />

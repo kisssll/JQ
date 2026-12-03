@@ -296,6 +296,7 @@ class SportMembershipPlan(Base):
     code: Mapped[str] = mapped_column(String(64), nullable=False)
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     price: Mapped[int] = mapped_column(Integer, nullable=False)
+    checkout_settings: Mapped[Optional[dict]] = mapped_column(JSONB(none_as_null=True))
     service_ids: Mapped[list[int]] = mapped_column(JSON, default=list, server_default="[]")
     booking_kind: Mapped[Optional[str]] = mapped_column(String(16))
     monthly: Mapped[Optional[bool]] = mapped_column(Boolean)

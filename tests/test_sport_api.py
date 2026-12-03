@@ -1674,7 +1674,8 @@ async def test_sparta_combined_payment_is_one_receipt_with_monthly_allocations(c
     monkeypatch.setattr(sport, "datetime", DecemberClock)
     base, club_id = await _sport_owner_panel(client, db_session, slug="sparta")
     async with db_session() as db:
-        plan = SportMembershipPlan(organization_id=club_id, code="year-end", name="Абонемент", price=3000, monthly=True)
+        plan = SportMembershipPlan(organization_id=club_id, code="year-end", name="Абонемент", price=3000, monthly=True,
+                                   checkout_settings={"assignment": False, "variants": [], "coaches": [], "venues": []})
         db.add(plan)
         await db.commit()
         plan_id = plan.id

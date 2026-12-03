@@ -320,7 +320,15 @@ class SportDisciplineCreate(BaseModel):
     _validate_title = field_validator("name")(_site_title)
 
 
+class SportPlanCheckoutSettings(BaseModel):
+    assignment: bool
+    coaches: list[int] = Field(default_factory=list, max_length=200)
+    venues: list[int] = Field(default_factory=list, max_length=200)
+    variants: list[Literal[3, 6, 8, 12]] = Field(default_factory=list, max_length=4)
+
+
 class SportPlanCreate(BaseModel):
+    checkout_settings: SportPlanCheckoutSettings | None = None
     service_ids: list[int] = Field(default_factory=list, max_length=200)
     booking_kind: Literal["group", "individual", "trial"] | None = None
     monthly: Optional[bool] = None

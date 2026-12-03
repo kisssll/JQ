@@ -516,7 +516,7 @@ async def get_sport_catalog(
         ],
         "plans": [
             {"id": item.code, "name": item.name, "price": item.price, "unit": item.unit,
-             "items": item.items, "featured": item.featured, "booking_kind": _sport_plan_kind(item), "monthly": _sport_plan_monthly(item), "service_ids": item.service_ids}
+             "items": item.items, "featured": item.featured, "booking_kind": _sport_plan_kind(item), "monthly": _sport_plan_monthly(item), "service_ids": item.service_ids, "checkout_settings": item.checkout_settings}
             for item in plans
         ],
         "gallery": [
@@ -810,7 +810,7 @@ async def get_sport_management(
         ],
         "plans": [
             {"id": item.id, "code": item.code, "name": item.name, "price": item.price,
-             "unit": item.unit, "items": item.items, "featured": item.featured, "booking_kind": _sport_plan_kind(item), "monthly": _sport_plan_monthly(item), "service_ids": item.service_ids}
+             "unit": item.unit, "items": item.items, "featured": item.featured, "booking_kind": _sport_plan_kind(item), "monthly": _sport_plan_monthly(item), "service_ids": item.service_ids, "checkout_settings": item.checkout_settings}
             for item in plan_rows
         ],
         "gallery": [
@@ -2110,22 +2110,29 @@ async def save_promotion(request: Request, slug: str, data: PromotionTerms, offe
     return {"id": row.id}
 
 
-async def _assignment_choices(db, club_id):
+async def _assignment_choices(db, club_id, rules=None):
     rows = (await db.execute(select(SportCoach.id, SportCoach.name, SportVenue.id, SportVenue.address)
         .select_from(SportTraining).join(SportCoach, SportCoach.id == SportTraining.coach_id)
         .join(SportVenue, SportVenue.id == SportTraining.venue_id)
         .where(SportTraining.organization_id == club_id, SportCoach.organization_id == club_id,
                SportVenue.organization_id == club_id, SportTraining.is_active, SportCoach.is_active, SportVenue.is_active)
         .distinct().order_by(SportCoach.name, SportCoach.id, SportVenue.address, SportVenue.id))).all()
-    return [{"coachId": c, "coach": name, "venueId": v, "gym": address} for c, name, v, address in rows]
+    return [{"coachId": c, "coach": name, "venueId": v, "gym": address} for c, name, v, address in rows
+            if (not rules or not rules["coaches"] or c in rules["coaches"]) and (not rules or not rules["venues"] or v in rules["venues"])]
 
 
 @router.get("/organizations/{slug}/membership-assignments")
-async def membership_assignments(slug: str, db: AsyncSession = Depends(get_db)):
+async def membership_assignments(slug: str, plan_code: str | None = None, db: AsyncSession = Depends(get_db)):
     club = await _organization(db, slug)
     if club is None:
         raise HTTPException(404, "Клуб не найден")
-    return await _assignment_choices(db, club.id)
+    plan = None
+    if plan_code:
+        plan = await db.scalar(select(SportMembershipPlan).where(SportMembershipPlan.organization_id == club.id,
+                               SportMembershipPlan.code == plan_code, SportMembershipPlan.is_active))
+        if plan is None:
+            raise HTTPException(404, "Тариф недоступен")
+    return await _assignment_choices(db, club.id, plan.checkout_settings if plan else None)
 
 
 async def _monthly_checkout_quote(db, club, plan_code, person_id=None, billing_period=None, refresh_payment_id=None,
@@ -2155,21 +2162,23 @@ async def _monthly_checkout_quote(db, club, plan_code, person_id=None, billing_p
             "endsOn": None, "dueDate": None, "basePrice": f"{plan.price:.2f}",
         }
     }
-    assigned = club.slug == "sparta" and plan.code != "unlimited"
-    package = assigned and plan.code == "base"
+    rules = plan.checkout_settings or {}
+    assigned = club.slug == "sparta" and rules.get("assignment", plan.code != "unlimited")
+    variants = rules.get("variants", [3, 6, 8, 12] if plan.code == "base" else [])
+    package = club.slug == "sparta" and bool(variants)
     if (coach_id or venue_id) and not assigned or lessons is not None and not package:
         raise HTTPException(422, "Выбранные условия недоступны для тарифа")
     if assigned and (person_id or coach_id or venue_id):
-        choices = await _assignment_choices(db, club.id)
+        choices = await _assignment_choices(db, club.id, rules)
         assignment = next((row for row in choices if row["coachId"] == coach_id and row["venueId"] == venue_id), None)
         if assignment is None:
             raise HTTPException(422, "Выберите доступного тренера и зал")
     else:
         assignment = None
     if package:
-        if billing_period == "current_and_next" or (person_id or lessons is not None) and lessons not in (3, 6, 8, 12):
+        if billing_period == "current_and_next" or (person_id or lessons is not None) and lessons not in variants:
             raise HTTPException(422, "Выберите количество занятий за текущий месяц")
-        count = lessons or 12
+        count = lessons or max(variants)
         amount = (Decimal(plan.price) * count / 12).quantize(Decimal(".01"), rounding=ROUND_HALF_UP)
         ends = today.replace(day=monthrange(today.year, today.month)[1])
         parts = {today.strftime("%Y-%m"): {"kind": "package", "lessons": count, "amount": str(amount),
@@ -2186,6 +2195,7 @@ async def _monthly_checkout_quote(db, club, plan_code, person_id=None, billing_p
                    SportClientMembership.participant_id == person_id,
                    SportPayment.month == today.strftime("%Y-%m"), SportPayment.status.in_(("pending", "paid"))))
         payments = (await db.execute(existing_payments.order_by(SportPayment.id))).all()
+        payments = [(p, start) for p, start in payments if not any(part.get("kind") == "package" for part in (p.period_parts or {}).values())]
         for payment, _ in payments:
             if payment.status == "paid":
                 for month in payment.period_parts or {payment.month: None}:
@@ -2264,7 +2274,7 @@ async def checkout_sport_membership(request: Request, slug: str, data: SportMemb
                     or data.expected.get("parts") != _sport_checkout_parts_payload(prior.period_parts or {})):
                 raise HTTPException(409, "Этот запрос уже использован для другого счёта")
             return {"payment": _sport_payment_card(prior, club)}
-    if club.slug == "sparta" and data.plan_code == "base" and not data.request_key:
+    if data.lessons is not None and not data.request_key:
         raise HTTPException(422, "Для пакета нужен идентификатор покупки")
     plan, today, quote, existing = await _monthly_checkout_quote(db, club, data.plan_code, person.id, data.billing_period, data.refresh_payment_id,
                                                             data.coach_id, data.venue_id, data.lessons, data.promo_code, issuing=True)
@@ -3413,6 +3423,15 @@ async def update_sport_discipline(request: Request, slug: str, item_id: int, dat
 
 
 async def _validate_sport_plan_services(db: AsyncSession, club_id: int, data: SportPlanCreate, code: str):
+    if data.checkout_settings:
+        rules = data.checkout_settings
+        for model, ids in ((SportCoach, rules.coaches), (SportVenue, rules.venues)):
+            valid = await db.scalar(select(func.count()).select_from(model).where(model.organization_id == club_id,
+                                    model.id.in_(ids), model.is_active)) if ids else 0
+            if valid != len(ids):
+                raise HTTPException(422, "Проверьте доступных тренеров и залы")
+        if rules.variants and not rules.assignment:
+            raise HTTPException(422, "Пакету занятий требуется назначение")
     if not data.service_ids:
         return
     if (data.booking_kind or code) != "individual":
@@ -3439,7 +3458,8 @@ async def list_sport_plan_services(request: Request, slug: str, db: AsyncSession
 async def update_sport_plan(request: Request, slug: str, item_id: int, data: SportPlanCreate, db: AsyncSession = Depends(get_db)):
     item = await _sport_site_item(request, db, slug, SportMembershipPlan, item_id)
     await _validate_sport_plan_services(db, item.organization_id, data, item.code)
-    return await _save_sport_site_item(db, item, data, omit={"code"} if "service_ids" in data.model_fields_set else {"code", "service_ids"})
+    omit = {"code"} | ({"service_ids", "checkout_settings"} - data.model_fields_set)
+    return await _save_sport_site_item(db, item, data, omit=omit)
 
 
 @router.put("/organizations/{slug}/manage/gallery/{item_id}")
@@ -3581,6 +3601,7 @@ async def create_sport_plan(
         booking_kind=data.booking_kind,
         monthly=data.monthly,
         service_ids=data.service_ids,
+        checkout_settings=data.checkout_settings.model_dump() if data.checkout_settings else None,
     )
     db.add(plan)
     await db.commit()

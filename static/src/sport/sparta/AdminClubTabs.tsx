@@ -14,7 +14,9 @@ export type ClubProfile = {
   track_attendance?: boolean;
 };
 
+export type CheckoutSettings = { assignment: boolean; variants: number[]; coaches: number[]; venues: number[] };
 type SiteItem = {
+  checkout_settings?: CheckoutSettings;
   id: number; name?: string; address?: string; description?: string; hours?: string;
   photo_url?: string | null; level?: string; code?: string; price?: number;
   photos?: string[];
@@ -291,6 +293,15 @@ function SiteCatalogEditor({ slug, catalog, onSaved }: { slug: string; catalog: 
   const [message, setMessage] = useState("");
 
   const [services, setServices] = useState<{ id: number; name: string; coach: string | null }[]>();
+  const [assignments, setAssignments] = useState<{ coachId: number; coach: string; venueId: number; gym: string }[]>();
+  useEffect(() => {
+    if (slug !== "sparta" || editor?.section !== "plans") return;
+    const controller = new AbortController();
+    setAssignments(undefined);
+    sportRequest<NonNullable<typeof assignments>>(slug, "/membership-assignments", { signal: controller.signal })
+      .then(setAssignments).catch(error => { if (!controller.signal.aborted) setMessage(error.message); });
+    return () => controller.abort();
+  }, [editor, slug]);
   const [kindOverride, setKindOverride] = useState<string>();
   const planKind = kindOverride ?? editor?.item?.booking_kind ?? "group";
   useEffect(() => {
@@ -363,7 +374,11 @@ function SiteCatalogEditor({ slug, catalog, onSaved }: { slug: string; catalog: 
           const body = section === "gallery"
             ? { image_url: await uploadSitePhoto(slug, fields, "image_url"), alt_text: value("alt_text"), caption: value("caption"), sort_order: Number(value("sort_order")) }
             : section === "plans"
-              ? { name: value("name"), price: Number(value("price")), unit: value("unit"), items: value("items").split(/\r?\n/).map(line => line.trim()).filter(Boolean), code: item?.code ?? crypto.randomUUID(), featured: item?.featured ?? false, booking_kind: value("booking_kind"), service_ids: fields.getAll("service_ids").map(Number), monthly: fields.get("monthly") === "on" }
+              ? { name: value("name"), price: Number(value("price")), unit: value("unit"), items: value("items").split(/\r?\n/).map(line => line.trim()).filter(Boolean), code: item?.code ?? crypto.randomUUID(), featured: item?.featured ?? false, booking_kind: value("booking_kind"), service_ids: fields.getAll("service_ids").map(Number), monthly: fields.get("monthly") === "on",
+                  ...(slug === "sparta" && planKind === "group" && assignments ? { checkout_settings: {
+                    assignment: fields.has("assignment"), variants: fields.getAll("variants").map(Number),
+                    coaches: fields.getAll("coaches").map(Number), venues: fields.getAll("venues").map(Number),
+                  } } : {}) }
               : { name: value("name"), description: value("description"),
                   ...(section === "venues" ? { address: value("address"), hours: value("hours") } : { level: item?.level ?? "", photo_url: await uploadSitePhoto(slug, fields, "photo_url") }) };
           if (section === "gallery" && !("image_url" in body && body.image_url)) throw new Error("Выберите фотографию или укажите ссылку.");
@@ -384,6 +399,18 @@ function SiteCatalogEditor({ slug, catalog, onSaved }: { slug: string; catalog: 
               <label>Сценарий записи<select name="booking_kind" value={planKind} onChange={(event) => setKindOverride(event.target.value)}>
                 <option value="group">Групповая</option><option value="trial">Пробная</option><option value="individual">Индивидуальная</option>
               </select></label>
+              {slug === "sparta" && planKind === "group" && !/сертификат/i.test(editor.item?.name || "") && <fieldset>
+                <legend>Условия покупки</legend>
+                <label><input type="checkbox" name="assignment" defaultChecked={editor.item?.checkout_settings?.assignment ?? editor.item?.code !== "unlimited"}/>Требуется выбор тренера и зала</label>
+                <fieldset><legend>Варианты пакета на 12 занятий</legend>{[3,6,8,12].map(n => <label key={n}><input type="checkbox" name="variants" value={n}
+                  defaultChecked={editor.item?.checkout_settings?.variants.includes(n) ?? editor.item?.code === "base"}/>{n}</label>)}</fieldset>
+                {assignments && <><fieldset><legend>Доступные тренеры (по умолчанию все)</legend>
+                  {[...new Map(assignments.map(a => [a.coachId,a])).values()].map(a => <label key={a.coachId}><input type="checkbox" name="coaches" value={a.coachId}
+                    defaultChecked={editor.item?.checkout_settings?.coaches.includes(a.coachId)}/>{a.coach}</label>)}</fieldset>
+                  <fieldset><legend>Доступные залы (по умолчанию все)</legend>
+                  {[...new Map(assignments.map(a => [a.venueId,a])).values()].map(a => <label key={a.venueId}><input type="checkbox" name="venues" value={a.venueId}
+                    defaultChecked={editor.item?.checkout_settings?.venues.includes(a.venueId)}/>{a.gym}</label>)}</fieldset></>}
+              </fieldset>}
               {planKind === "individual" && <fieldset>
                 <legend>Доступные услуги</legend>
                 {!services && <p>Загружаем услуги…</p>}
