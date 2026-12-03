@@ -1055,3 +1055,15 @@
 
 .adm .admin-sort { background: transparent; color: inherit; border: 0; padding: .25rem; font: inherit; cursor: pointer; }
 .adm .adm-payments .tbl .th { position: sticky; top: 0; z-index: 1; background: var(--sport-surface-alt, white); }
+
+.adm .admin-records[data-hide-second="true"] .tr > :nth-child(2),
+.adm .admin-records[data-hide-third="true"] .tr > :nth-child(3) { display: none; }
+@media (min-width: 901px) {
+  .adm .admin-records:is([data-hide-second="true"], [data-hide-third="true"]) .tr {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .adm .admin-records[data-hide-second="true"][data-hide-third="true"] .tr {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.adm .admin-data-table thead th { position: sticky; top: 0; z-index: 1; background: var(--sport-surface-alt, white); }

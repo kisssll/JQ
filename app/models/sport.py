@@ -508,7 +508,19 @@ class SportService(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
 
 
+class SportBookingEvent(Base):
+    __tablename__ = "sport_booking_events"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("sport_organizations.id", ondelete="CASCADE"))
+    booking_id: Mapped[int] = mapped_column(Integer)
+    actor_id: Mapped[int] = mapped_column(Integer)
+    action: Mapped[str] = mapped_column(String(32))
+    details: Mapped[dict] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class SportBooking(Base):
+    had_visit: Mapped[bool] = mapped_column(Boolean, server_default="false")
     __tablename__ = "sport_bookings"
     cancelled_by: Mapped[Optional[str]] = mapped_column(String(12), nullable=True)
     cancellation_reason: Mapped[Optional[str]] = mapped_column(String(255))

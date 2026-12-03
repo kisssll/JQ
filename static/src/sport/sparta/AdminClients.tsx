@@ -186,7 +186,15 @@ export default function AdminClients({ slug, current, gyms, initialClient, initi
   const pagination = `offset=${offset}&limit=${ADMIN_PAGE_SIZE}`;
   const [cohort, setCohort] = useState(initialCohort || (slug === "sparta" ? "active" : "all"));
   const [clientMonth, setClientMonth] = useState(current.slice(0, 7));
+  const [cohortAge, setCohortAge] = useState("");
+  const [cohortGym, setCohortGym] = useState("");
+  const [cohortCoach, setCohortCoach] = useState("");
   const clientFilters = new URLSearchParams({ cohort, search, month: clientMonth + "-01" });
+  if (cohort === "active") {
+    if (cohortAge) clientFilters.set("age", cohortAge);
+    if (cohortGym) clientFilters.set("gym", cohortGym);
+    if (cohortCoach) clientFilters.set("coach", cohortCoach);
+  }
   const selection = client ? `client=${client.id}` : day ? `day=${day}` : "";
   const clients = useSportPage<{ clients: Client[]; has_more: boolean }>(slug, selection ? null : `/manage/clients?${pagination}&${clientFilters}`);
   const visits = useSportPage<VisitPage>(slug, day && !client ? `/manage/visits?day=${day}&${pagination}` : null);
@@ -219,10 +227,14 @@ export default function AdminClients({ slug, current, gyms, initialClient, initi
         <option value="active">Активные абонементы</option><option value="trial">Посетили пробное</option><option value="all">Все клиенты</option>
       </select></label>
       {cohort === "active" && <label>Месяц<input type="month" value={clientMonth} onChange={event => { setClientMonth(event.target.value || current.slice(0, 7)); setOffset(0); }} /></label>}
+      {cohort === "active" && <>
+        <label>Возраст<input type="number" min="5" max="120" value={cohortAge} onChange={e => { setCohortAge(e.target.value); setOffset(0); }}/></label>
+        <label>Зал<select value={cohortGym} onChange={e => { setCohortGym(e.target.value); setOffset(0); }}><option value="">Все</option>{gyms.map(g => <option key={g.id}>{g.address}</option>)}</select></label>
+        <label>Тренер<input value={cohortCoach} onChange={e => { setCohortCoach(e.target.value); setOffset(0); }}/></label></>}
     </div>}
     {!selection && <ReportLinks slug={slug} path="/manage/clients" filters={clientFilters} />}
     <ManualClient slug={slug} onOpen={(id, name, phone) => openClient(id, name, id, phone)} />
-    <details className="admin-editor admin-active-members">
+    {slug !== "sparta" && <details className="admin-editor admin-active-members">
       <summary>Активные участники</summary>
       <div className="admin-active-toolbar">
       <label>Дата проверки <input type="date" value={activeDate || active.data?.asOf || current} onChange={(event) => {
@@ -241,7 +253,7 @@ export default function AdminClients({ slug, current, gyms, initialClient, initi
       {active.data?.members.map((member) => <p key={member.id}><button className="admin-text-button" onClick={() => openClient(member.id, member.name, member.id, member.phone)}>{member.name}</button> · {member.phone}{member.representative && member.representative !== member.name ? ` · ${member.representative}` : ""}</p>)}
       {active.data?.total === 0 && <p>На эту дату нет активных участников.</p>}
       {active.data && <AdminPagination page={activePage} total={active.data.total} onChange={setActivePage} />}
-    </details>
+    </details>}
     <div className="admin-clients-layout" style={slug === "sparta" || !trackAttendance ? { gridTemplateColumns: "1fr" } : undefined}>
       {trackAttendance && slug !== "sparta" && <div className="admin-calendar-pane">
         <Calendar current={current} month={month} day={day} counts={calendar.data?.counts ?? {}}
@@ -276,13 +288,13 @@ export default function AdminClients({ slug, current, gyms, initialClient, initi
         </> : <>
           {!clients.data ? <DataMessage error={clients.error} retry={clients.retry} /> : clients.data.clients.length > 0
             ? <div className="admin-table-scroll"><table className="admin-data-table admin-directory-table">
-              <thead><tr><th scope="col">Клиент</th><th scope="col">Телефон</th><th scope="col">Заявка</th><th scope="col">Зал</th><th scope="col">Абонемент</th><th scope="col">Оплата периода</th><th scope="col">Визиты</th></tr></thead>
+              <thead><tr><th scope="col">Клиент</th><th scope="col">Телефон</th><th scope="col">Заявка</th><th scope="col">Зал</th><th scope="col">Абонемент</th><th scope="col">Оплата периода</th>{trackAttendance && <th scope="col">Визиты</th>}</tr></thead>
               <tbody>{clients.data.clients.map((row) => <tr key={`${row.participant_id === null ? "legacy" : "participant"}:${row.id}`}>
                 <td><button className="admin-text-button" onClick={() => openClient(row.id, row.name, row.participant_id ?? undefined, row.phone)}>{row.name}</button>
                   {row.participant === "child" && <small>Контакт: {row.contact}</small>}</td>
                 <td><a href={`tel:${row.phone}`}>{row.phone}</a></td><td>{row.booking_status ? bookingLabels[row.booking_status] || row.booking_status : "—"}</td>
                 <td>{row.gym || "—"}</td><td>{row.active ? "Активен" : "—"}</td><td>{row.payment_status ? paymentLabels[row.payment_status] : "—"}</td>
-                <td>{row.visits}{row.last_visit && <small>{shortDate(row.last_visit)}</small>}</td>
+                {trackAttendance && <td>{row.visits}{row.last_visit && <small>{shortDate(row.last_visit)}</small>}</td>}
               </tr>)}</tbody>
             </table></div>
             : <p className="admin-data-message">{search ? "По этому запросу клиентов нет." : "Клиентов пока нет."}</p>}

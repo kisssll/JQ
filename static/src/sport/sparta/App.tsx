@@ -7,6 +7,7 @@ import AdminVacation from "./AdminVacation";
 import ReportLinks from "./ReportLinks";
 import AdminDocuments, { type ClubDocument, type TrainingAgreements } from "./AdminDocuments";
 import AdminSchedule from "./AdminSchedule";
+import { ColumnOptions, useStoredList } from "./PanelPreferences";
 import AdminPromotions from "./AdminPromotions";
 import AdminStaff, { type SportPermissions, type StaffMember } from "./AdminStaff";
 import { ClubPaymentSettings, ClubReviews, ClubSettings, CoachPayroll, EMPTY_SITE_CATALOG, type CheckoutSettings, type PanelOptions, type ClubProfile, type SiteCatalog } from "./AdminClubTabs";
@@ -37,6 +38,7 @@ export type Booking = {
   coach?: string;
   sessionId?: string;
   plan?: Pick<Plan, "id" | "name" | "price">;
+  paymentId?: number; hadVisit?: boolean;
   paymentStatus?: "paid" | "pending" | "none";
 };
 type Payment = {
@@ -2534,6 +2536,9 @@ function Admin({
   const [reportKind, setReportKind] = useState<"payments" | "attendance" | "trials" | "memberships">();
   const [payFilter, setPayFilter] = useState<"all" | "paid" | "pending" | "review" | "outstanding" | "received">(slug === "sparta" ? prefs.payments : "all");
   const overviewKey = viewerId == null ? undefined : `sport:overview:${slug}:${viewerId}`;
+  const [cardOrder, saveCardOrder] = useStoredList(overviewKey && overviewKey + ":order");
+  const [bookHidden, saveBookHidden] = useStoredList(overviewKey && overviewKey + ":booking-columns");
+  const [payHidden, savePayHidden] = useStoredList(overviewKey && overviewKey + ":payment-columns");
   const panelDraftKey = overviewKey && `${overviewKey}:attendance-draft`;
   const [attendanceDraft, setAttendanceDraft] = useState<boolean | undefined>(() => {
     try {
@@ -2873,7 +2878,21 @@ function Admin({
       { id: "renewals", title: "Абонементы заканчиваются в ближайшие 7 дней", value: attention.renewals, open: () => { setReportKind("memberships"); openTab("reports"); } },
       ...(canManageBookings && trackAttendance ? [{ id: "unconverted", title: "Пробные без покупки за 30 дней", value: attention.unconverted, open: () => { setReportKind("trials"); openTab("reports"); } }] : []),
     ] : []),
-  ];
+  ].sort((a, b) => {
+    const rank = (id: string) => cardOrder.includes(id) ? cardOrder.indexOf(id) : cardOrder.length;
+    return rank(a.id) - rank(b.id);
+  });
+  const cardOptions = overviewCards.map((card, index) => {
+    function move(delta: number) {
+      const next = overviewCards.map(c => c.id);
+      [next[index], next[index + delta]] = [next[index + delta], next[index]];
+      saveCardOrder(next);
+    }
+    return <div key={card.id} className="admin-form-actions"><label>
+      <input type="checkbox" checked={!hiddenCards.includes(card.id)} onChange={() => toggleOverviewCard(card.id)} />{card.title}</label>
+      <button type="button" disabled={!index} onClick={() => move(-1)}>Выше</button>
+      <button type="button" disabled={index === overviewCards.length - 1} onClick={() => move(1)}>Ниже</button></div>;
+  });
 
   const menu: Record<string, React.ReactNode> = {
     overview: !trainer && <button key="overview" className={tab === "overview" ? "on" : ""} onClick={() => openTab("overview")}>
@@ -2935,12 +2954,9 @@ function Admin({
         {tab === "overview" && (
           <>
             <h1 className="adm-h">Сводка</h1>
-            <p className="overview-intro">Заявки, посещения и оплаты клуба</p>
             {!!overviewCards.length && <details className="admin-disclosure">
               <summary>Настроить карточки сводки</summary>
-              {overviewCards.map((card) => <label key={card.id} className="overview-card-option">
-                <input type="checkbox" checked={!hiddenCards.includes(card.id)} onChange={() => toggleOverviewCard(card.id)} /> {card.title}
-              </label>)}
+              {cardOptions}
             </details>}
             <div className="kpis">
               {overviewCards.filter((card) => !hiddenCards.includes(card.id)).map((card) =>
@@ -3006,6 +3022,7 @@ function Admin({
             } finally { setPanelSaving(false); }
           }}>
             <h1 className="adm-h">Настройки панели</h1>
+            <details className="admin-disclosure"><summary>Карточки сводки</summary>{cardOptions}</details>
             {slug === "sparta" && <fieldset disabled={panelSaving}><legend>Разделы меню</legend>
               {draftOrder.map((key, index) => <div key={key} className="admin-form-actions">
                 <strong>{tabLabels[key as keyof typeof tabLabels]}</strong>
@@ -3091,7 +3108,8 @@ function Admin({
               </div>
             </div>
             <ReportLinks slug={slug} path="/manage/bookings" filters={bookingExport} />
-            <div className="tbl admin-records admin-bookings">
+            <ColumnOptions options={{ gym: "Направление и зал", date: "Дата и тренер" }} hidden={bookHidden} save={saveBookHidden}/>
+            <div className="tbl admin-records admin-bookings" data-hide-second={bookHidden.includes("gym")} data-hide-third={bookHidden.includes("date")}>
               <div className="tr th">
                 <span>{headingSort(false, "name", "ФИО")}{headingSort(false, "phone", "Телефон")}</span>
                 <span>{headingSort(false, "gym", "Зал")}</span>
@@ -3139,6 +3157,20 @@ function Admin({
                     {b.status === "new" && <button className="ghost" onClick={() => navigator.clipboard.writeText(b.date && b.time
                       ? `Здравствуйте! Вы записаны на ${b.kind?.toLowerCase() ?? ""} занятие клуба «${organization.name}» ${fmtDate(b.date)} в ${b.time}, зал: ${b.gym}. Подтвердите, пожалуйста, что сможете прийти.`
                       : `Здравствуйте! Мы получили вашу заявку на тренировку в клубе «${organization.name}». Давайте согласуем время занятия.`)}>Скопировать сообщение</button>}
+                    {slug === "sparta" && b.kind === "Пробное" && !b.hadVisit && b.status !== "came" && <>
+                      {b.paymentStatus === "paid" && canConfirmPayments && <button className="ghost" onClick={async () => {
+                        if (!window.confirm("Снять отметку об оплате? Деньги останутся у клуба.")) return;
+                        try { await send(`/payments/${b.paymentId}/status`, "POST", new URLSearchParams({ status: "pending" }));
+                          setBookingRevision(n => n + 1); refreshPayments(n => n + 1);
+                        } catch (e) { setActionError(e instanceof Error ? e.message : "Не удалось изменить оплату"); }
+                      }}>Снять отметку об оплате</button>}
+                      {canManageBookings && b.paymentStatus !== "paid" && <button className="ghost" onClick={async () => {
+                        if (!window.confirm(`Удалить заявку: ${b.childName || b.name}, ${b.discipline}, ${b.date ? fmtDate(b.date) : "дата не назначена"}?`)) return;
+                        try { await sportRequest(slug, `/bookings/${b.id}`, { method: "DELETE" });
+                          setBookings(rows => rows.filter(row => row.id !== b.id)); setBookingRevision(n => n + 1);
+                        } catch (e) { setActionError(e instanceof Error ? e.message : "Не удалось удалить заявку"); }
+                      }}>Удалить заявку</button>}
+                    </>}
                     {(b.status === "new" || b.status === "confirmed") && (
                       <button className="ghost" onClick={() => {
                         const reason = window.prompt("Причина отмены (необязательно)");
@@ -3247,7 +3279,8 @@ function Admin({
             {payMonth && <ReportLinks slug={slug} path="/manage/payment-journal" filters={new URLSearchParams({
               month: payMonth + "-01", status: payFilter, method: payMethod, search: paySearch.trim(), purchase: payPurchase, gym: payGym, sort: paySort.sort, descending: String(paySort.descending), ...(payAmount ? { amount: payAmount } : {}),
             })} />}
-            <div className="tbl admin-records admin-bookings">
+            <ColumnOptions options={{ purchase: "Месяц и покупка", amount: "Сумма и способ" }} hidden={payHidden} save={savePayHidden}/>
+            <div className="tbl admin-records admin-bookings" data-hide-second={payHidden.includes("purchase")} data-hide-third={payHidden.includes("amount")}>
               <div className="tr th">
                 <span>{headingSort(true, "name", "Клиент")}</span>
                 <span>{headingSort(true, "month", "Месяц")}{headingSort(true, "purchase", "Покупка")}{headingSort(true, "gym", "Зал")}</span>

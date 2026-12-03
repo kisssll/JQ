@@ -2262,6 +2262,7 @@ async def test_sparta_package_paid_volume_and_trial_directory(client, db_session
     assert await directory("trial") == []
     assert (await client.post(f"{base}/bookings/{trial_id}/status", data={"status": "came"})).status_code == 200
     assert await directory("trial") == await directory("active") == [person]
+    assert (await client.delete(f"{base}/bookings/{trial_id}")).status_code == 409
 
 
 async def test_last_sport_promo_reservation_is_atomic(client, db_session):
@@ -2298,3 +2299,30 @@ async def test_last_sport_promo_reservation_is_atomic(client, db_session):
     replay = (await client.post(f"{base}/account/memberships", json=bodies[winner])).json()["payment"]
     assert replay["parts"] == payment["parts"]
     assert replay["amount"] == 4500 and replay["id"] == payment["id"]
+
+
+async def test_trial_deletion_preserves_payment_audit_and_visited_booking(client, db_session):
+    from app.models.sport import SportBookingEvent
+    base, club_id = await _sport_owner_panel(client, db_session, slug="sparta")
+    async with db_session() as db:
+        club = await db.get(SportOrganization, club_id)
+        trial = SportBooking(organization_id=club_id, client_id=club.creator_id, contact_name="Спортсмен",
+                             participant="self", kind="Пробное", requested_gym="Зал", requested_discipline="Борьба",
+                             status="confirmed")
+        db.add(trial)
+        await db.flush()
+        payment = SportPayment(organization_id=club_id, client_id=club.creator_id, booking_id=trial.id,
+                               member_name="Спортсмен", plan_name="Пробное", amount=150, status="paid", method="QR",
+                               month="2029-12", payment_date=date(2029,12,1))
+        db.add(payment)
+        await db.commit()
+        trial_id, payment_id = trial.id, payment.id
+    url = f"{base}/bookings/{trial_id}"
+    assert (await client.delete(url)).status_code == 409
+    assert (await client.post(f"{base}/payments/{payment_id}/status", data={"status":"pending"})).status_code == 200
+    assert (await client.delete(url)).status_code == 200
+    async with db_session() as db:
+        assert (await db.get(SportPayment, payment_id)).amount == 150
+        events = (await db.scalars(select(SportBookingEvent).order_by(SportBookingEvent.id))).all()
+        assert [e.action for e in events] == ["payment_unconfirmed","deleted"]
+        assert all(e.booking_id == trial_id and e.details["paymentId"] == payment_id for e in events)

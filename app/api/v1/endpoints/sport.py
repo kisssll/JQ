@@ -30,7 +30,7 @@ from app.models.sport import (
     SPORT_MANAGER_PERMISSIONS,
     SPORT_OWNER_PERMISSIONS,
     SPORT_PERMISSION_KEYS,
-    SportBooking,
+    SportBooking, SportBookingEvent,
     SportClientMembership,
     SportCoach,
     SportCoachNotification,
@@ -976,7 +976,7 @@ async def list_sport_bookings(
     if payment_status != "all" and not can_view_payment:
         raise HTTPException(403, "Нет доступа к оплатам")
     statement = (
-        select(SportBooking, SportTraining, User.phone, SportCoach.name, SportPayment.status)
+        select(SportBooking, SportTraining, User.phone, SportCoach.name, SportPayment.status, SportPayment.id)
         .join(User, User.id == SportBooking.client_id)
         .outerjoin(SportTraining, SportTraining.id == SportBooking.training_id)
         .outerjoin(SportCoach, SportCoach.id == SportBooking.coach_id)
@@ -1033,7 +1033,7 @@ async def list_sport_bookings(
                        item.requested_date, _sport_booking_time(item, training), item.requested_gym,
                        training.coach if training else coach_name, item.kind, labels.get(item.status, item.status),
                        {"paid": "Подтверждена", "pending": "Ожидается"}.get(payment_state, "Счёт не выставлен") if can_view_payment else None)
-                      for item, training, _, coach_name, payment_state in rows)
+                      for item, training, _, coach_name, payment_state, _ in rows)
         return _sport_table_export(format, "Записи", report)
     return {
         "total": total, "page": page,
@@ -1044,13 +1044,13 @@ async def list_sport_bookings(
             "date": item.requested_date.isoformat() if item.requested_date else "",
             "time": _sport_booking_time(item, training),
             "status": "new" if item.status == "pending" else item.status,
-            "kind": item.kind, "participantId": item.participant_id, "plan": item.selected_plan, "cancelledBy": item.cancelled_by, "cancellationReason": item.cancellation_reason,
+            "hadVisit": item.had_visit, "kind": item.kind, "participantId": item.participant_id, "plan": item.selected_plan, "cancelledBy": item.cancelled_by, "cancellationReason": item.cancellation_reason,
             "participant": item.participant, "childName": item.child_name,
             "childAge": str(item.child_age) if item.child_age is not None else "",
             "coach": training.coach if training else coach_name or "",
             "sessionId": training.code if training else "",
-            **({"paymentStatus": payment_state or "none"} if can_view_payment else {}),
-        } for item, training, phone, coach_name, payment_state in rows],
+            **({"paymentStatus": payment_state or "none", "paymentId": payment_id} if can_view_payment else {}),
+        } for item, training, phone, coach_name, payment_state, payment_id in rows],
     }
 
 
@@ -1162,6 +1162,8 @@ async def list_sport_clients(
     search: str = Query("", max_length=160),
     cohort: Literal["all", "active", "trial"] = "all",
     month: date | None = None,
+    age: int | None = Query(None, ge=5, le=120), gym: str = Query("", max_length=300),
+    coach: str = Query("", max_length=160),
     offset: int = Query(0, ge=0),
     limit: int = Query(40, ge=1, le=100),
     format: Literal["json", "xlsx", "print", "pdf"] = "json",
@@ -1189,8 +1191,16 @@ async def list_sport_clients(
         )
     first = (month or today).replace(day=1)
     last = first.replace(day=monthrange(first.year, first.month)[1])
-    paid_month = period.where(SportPayment.status == "paid", SportClientMembership.starts_on <= last,
-                              SportClientMembership.ends_on >= first).exists()
+    month_right = period.where(SportPayment.status == "paid", SportClientMembership.starts_on <= last,
+                              SportClientMembership.ends_on >= first)
+    assignment = SportPayment.period_parts[SportPayment.month]["assignment"]
+    if gym or coach:
+        month_right = month_right.outerjoin(SportTraining, SportTraining.id == SportClientMembership.training_id)
+        if gym:
+            month_right = month_right.where(func.coalesce(assignment["gym"].astext, SportTraining.gym) == gym)
+        if coach:
+            month_right = month_right.where(func.coalesce(assignment["coach"].astext, SportTraining.coach).icontains(coach, autoescape=True))
+    paid_month = month_right.exists()
     trial_visit = (SportBooking.status == "came") & (SportBooking.kind == "Пробное")
     registered = select(
         person.id.label("id"), person.id.label("participant_id"), person.name.label("name"),
@@ -1198,7 +1208,7 @@ async def list_sport_clients(
         User.phone.label("phone"), person.kind.label("participant"),
         visits.label("visits"), last_visit.label("last_visit"), recent.status.label("booking_status"),
         recent.requested_gym.label("gym"),
-        period.where(_sport_membership_is_active(today)).exists().label("active"),
+        (paid_month if cohort == "active" else period.where(_sport_membership_is_active(today)).exists()).label("active"),
         payment_status.label("payment_status"),
     ).select_from(person).join(User, User.id == person.user_id).outerjoin(recent, recent.id == latest).where(
         person.organization_id == organization.id,
@@ -1206,6 +1216,8 @@ async def list_sport_clients(
 
     if cohort == "active":
         registered = registered.where(paid_month)
+        if age is not None:
+            registered = registered.where(person.age == age)
     elif cohort == "trial":
         registered = registered.where(exists(select(SportBooking.id).where(*booking_matches, trial_visit)))
 
@@ -1538,6 +1550,35 @@ async def update_sport_schedule(
     return {"ok": True}
 
 
+@router.delete("/organizations/{slug}/bookings/{booking_id}")
+async def delete_trial_booking(request: Request, slug: str, booking_id: int, db: AsyncSession = Depends(get_db)):
+    club = await _organization(db, slug, published_only=False)
+    if club is None or slug != "sparta":
+        raise HTTPException(404, "Заявка не найдена")
+    actor, member, _ = await _gym_access(request, db, club.id)
+    if not _can_sport(member, "manage_bookings"):
+        raise HTTPException(403, "Нет права удалять заявку")
+    booking = await db.scalar(select(SportBooking).where(SportBooking.organization_id == club.id,
+                              SportBooking.id == booking_id, SportBooking.kind == "Пробное").with_for_update())
+    if not booking:
+        raise HTTPException(404, "Пробная заявка не найдена")
+    if booking.had_visit or booking.status == "came":
+        raise HTTPException(409, "Заявку с фактическим визитом нельзя удалить")
+    payment = await db.scalar(select(SportPayment).where(SportPayment.organization_id == club.id,
+                              SportPayment.booking_id == booking.id).with_for_update())
+    if payment and payment.status == "paid":
+        raise HTTPException(409, "Сначала снимите отметку об оплате")
+    db.add(SportBookingEvent(organization_id=club.id, booking_id=booking.id, actor_id=actor.id, action="deleted",
+           details={"participantId": booking.participant_id, "paymentId": payment.id if payment else None,
+                    "status": booking.status, "date": str(booking.requested_date) if booking.requested_date else None}))
+    if payment:
+        payment.booking_id = None
+        await db.flush()
+    await db.delete(booking)
+    await db.commit()
+    return {"ok": True}
+
+
 @router.post("/organizations/{slug}/bookings/{booking_id}/status")
 async def update_sport_booking_status(
     request: Request,
@@ -1591,6 +1632,8 @@ async def update_sport_booking_status(
         elif training is not None:
             booking.start_time = datetime.combine(booking.requested_date, training.start_time)
             booking.end_time = datetime.combine(booking.requested_date, training.end_time)
+    if status_value == "came":
+        booking.had_visit = True
     previous = booking.status
     if status_value == "cancelled" and previous != "cancelled":
         booking.cancelled_by = "club"
@@ -2689,7 +2732,7 @@ async def update_sport_payment_status(
     organization = await _organization(db, slug, published_only=False)
     if organization is None:
         raise HTTPException(status_code=404, detail="Спортивная организация не найдена")
-    _, membership, _ = await _gym_access(request, db, organization.id)
+    actor, membership, _ = await _gym_access(request, db, organization.id)
     if not _can_sport(membership, "confirm_payments"):
         raise HTTPException(status_code=403, detail="Нет прав для подтверждения оплаты")
     payment = (await db.execute(
@@ -2714,6 +2757,10 @@ async def update_sport_payment_status(
     local_tz = sport_club_timezone(organization)
     if paid_on and paid_on > datetime.now(local_tz).date():
         raise HTTPException(400, "Дата поступления ещё не наступила")
+    if payment.booking_id and payment.status == "paid" and status_value == "pending":
+        db.add(SportBookingEvent(organization_id=organization.id, booking_id=payment.booking_id, actor_id=actor.id,
+               action="payment_unconfirmed", details={"paymentId": payment.id, "amount": str(payment.amount),
+               "method": payment.method, "paidAt": payment.paid_at.isoformat() if payment.paid_at else None}))
     payment.status = status_value
     payment.review_requested_at = None
     payment.method = method if status_value == "paid" else ""
