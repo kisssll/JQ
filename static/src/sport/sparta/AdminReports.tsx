@@ -9,8 +9,9 @@ type PaymentReport = {
   summary: { received: number; pending: number; overdue: number; paidForMonth: number };
   assigned: PaymentReport["summary"];
   unassigned: PaymentReport["summary"];
+  breakdown: ({ gym: string | null; coach: string | null } & PaymentReport["summary"])[];
   comparison: { start: string; end: string; received: number } | null;
-  payments: { id: string; name: string; plan: string; amount: number; month: string; status: string; paidAt: string; gym: string | null; buyerName?: string; paidOn?: string; parts?: { month: string }[] }[];
+  payments: { id: string; name: string; plan: string; amount: number; month: string; status: string; paidAt: string; gym: string | null; coach?: string | null; buyerName?: string; paidOn?: string; parts?: { month: string }[] }[];
 };
 
 type AttendanceReport = {
@@ -126,10 +127,10 @@ export default function AdminReports({ slug, gyms, coaches, disciplines, current
       </dl>}
       <div className="admin-data-panel admin-report-table">
         <table aria-label="Поступления по залам за выбранный период">
-          <thead><tr><th scope="col">Зал</th><th scope="col">Поступило</th><th scope="col">Ожидается</th><th scope="col">Просрочено</th><th scope="col">За абонементы периода</th></tr></thead>
-          <tbody>{[{ name: period.gym || "Все залы", amounts: data.assigned }, { name: "Без привязки к залу", amounts: data.unassigned }].map(({ name, amounts }) =>
-            <tr key={name}><th scope="row">{name}</th><td>{money(amounts.received)}</td><td>{money(amounts.pending)}</td><td>{money(amounts.overdue)}</td><td>{money(amounts.paidForMonth)}</td></tr>
-          )}</tbody>
+          <thead><tr><th scope="col">Зал</th><th scope="col">Тренер</th><th scope="col">Поступило</th><th scope="col">Ожидается</th><th scope="col">Просрочено</th><th scope="col">За абонементы периода</th></tr></thead>
+          <tbody>{data.breakdown?.length ? data.breakdown.map((row) =>
+            <tr key={JSON.stringify([row.gym, row.coach])}><th scope="row">{row.gym || "Без привязки к залу"}</th><td>{row.coach || "Не указан"}</td><td>{money(row.received)}</td><td>{money(row.pending)}</td><td>{money(row.overdue)}</td><td>{money(row.paidForMonth)}</td></tr>
+          ) : <tr><td colSpan={6}>За выбранный период оплат нет.</td></tr>}</tbody>
         </table>
       </div>
       </>}
@@ -137,7 +138,7 @@ export default function AdminReports({ slug, gyms, coaches, disciplines, current
         {data.payments.map((payment) => <li key={payment.id}>
           <span><strong>{payment.name}</strong><small>{payment.plan} · {payment.parts?.map((part) => part.month).join(", ") || payment.month}</small>
             {kind === "membership_sales" && <small>Покупатель: {payment.buyerName || "не указан"}</small>}</span>
-          <span><strong>{money(payment.amount)}</strong><small>{payment.paidOn || payment.paidAt || "Ожидается"} · {payment.gym || "Зал не привязан"}</small></span>
+          <span><strong>{money(payment.amount)}</strong><small>{payment.paidOn || payment.paidAt || "Ожидается"} · {payment.gym || "Зал не привязан"} · {payment.coach || "Тренер не указан"}</small></span>
         </li>)}
       </ul>}
     </>}

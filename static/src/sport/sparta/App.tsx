@@ -7,6 +7,7 @@ import AdminClients, { AdminVisits, type SportClientSelection } from "./AdminCli
 import AdminVacation from "./AdminVacation";
 import ReportLinks from "./ReportLinks";
 import AdminDocuments, { type ClubDocument, type TrainingAgreements } from "./AdminDocuments";
+import AdminDialog from "./AdminDialog";
 import AdminSchedule, { isTrainingClosed, type Closure } from "./AdminSchedule";
 import { ColumnOptions, useStoredList } from "./PanelPreferences";
 import AdminPromotions from "./AdminPromotions";
@@ -66,6 +67,8 @@ type Payment = {
   bookingId?: number | null;
   allGyms?: boolean;
   gym?: string | null;
+  coach?: string | null;
+  reportAssignment?: Assignment | null;
   buyerName?: string;
   buyerPhone?: string;
   giverName?: string;
@@ -80,7 +83,7 @@ type PaymentPart = {
   month: string; amount: string; startsOn: string; endsOn: string | null;
   basePrice?: string;
   kind: "full" | "daily" | "weekly" | "single" | "package"; cutoff?: number;
-  days?: number; monthDays?: number; numerator?: number; denominator?: number;
+  days?: number; monthDays?: number; numerator?: number; denominator?: number; baseLessons?: number;
   bandStart?: string; bandEnd?: string;
 };
 type MembershipQuote = {
@@ -1493,7 +1496,7 @@ function PriceSummary({ amount, parts, endsOn, checkout = false }: { amount: num
 }
 
 function priceExplanation(part: PaymentPart, combined: boolean) {
-  if (part.kind === "package") return "Цена полного пакета × выбранное число занятий ÷ 12.";
+  if (part.kind === "package") return `Цена базового пакета × выбранное число занятий ÷ ${part.baseLessons ?? 12}.`;
   if (part.kind === "single") return "Стоимость абонемента по тарифу клуба. Срок действия уточнит клуб.";
   if (part.kind === "full") return "Тариф оплачивается за календарный месяц по полной цене.";
   const periods = combined ? "оставшиеся дни текущего месяца и следующий месяц целиком" : "оставшиеся дни текущего месяца";
@@ -1710,9 +1713,9 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
   const participantId = refreshInvoice?.participantId ?? resumedInvoice?.participantId ?? selected ?? renewal?.participantId ?? targetBooking?.participantId ?? rememberedParticipant;
   const participant = account?.participants?.find((item) => item.id === participantId)
     ?? ((!selectedPlan || account?.participants.length === 1) ? account?.participants[0] : undefined);
-  const assigned = IS_SPARTA && !!selectedPlan && (selectedPlan.checkout_settings?.assignment ?? selectedPlan.id !== "unlimited");
-  const variants = selectedPlan?.checkout_settings?.variants ?? (selectedPlan?.id === "base" ? [3, 6, 8, 12] : []);
-  const packagePlan = IS_SPARTA && !!variants.length;
+  const assigned = !!selectedPlan && (selectedPlan.checkout_settings?.assignment ?? (IS_SPARTA && selectedPlan.id !== "unlimited"));
+  const variants = selectedPlan?.checkout_settings?.variants ?? (IS_SPARTA && selectedPlan?.id === "base" ? [3, 6, 8, 12] : []);
+  const packagePlan = !!variants.length;
   const [choices, setChoices] = useState<Assignment[]>([]);
   const [choiceError, setChoiceError] = useState("");
   const [pickedCoach, setCoachId] = useState(savedAttempt?.coachId);
@@ -1722,7 +1725,7 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
   const [selectedLessons, setLessons] = useState(savedAttempt?.lessons);
   const previous = refreshInvoice ?? renewal ?? account?.memberships.find((item) => item.participantId === participant?.id && item.planCode === selectedPlan?.id && item.payment?.status === "paid");
   const previousPart = previous?.payment?.parts?.find((part) => part.assignment || part.lessons);
-  const preferredLessons = selectedLessons ?? previousPart?.lessons ?? 12;
+  const preferredLessons = selectedLessons ?? previousPart?.lessons ?? selectedPlan?.checkout_settings?.base_lessons ?? 12;
   const lessons = variants.includes(preferredLessons) ? preferredLessons : Math.max(0, ...variants);
   const purchaseRequest = useRef(savedAttempt);
   useEffect(() => {
@@ -2105,7 +2108,7 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
               {renewal && previousAssignment && !validPrevious && choices.length > 0 && <p>Прежнее сочетание тренера и зала недоступно для этого тарифа. Выберите доступный вариант.</p>}
             </fieldset>}
             {packagePlan && participant && !requestedInvoice && <div className="sport-billing-period">
-              <label>Занятий за месяц<select value={lessons} disabled={busy} onChange={event => setLessons(Number(event.target.value))}>
+              <label>Занятий в пакете<select value={lessons} disabled={busy} onChange={event => setLessons(Number(event.target.value))}>
                 {variants.map(n => <option key={n}>{n}</option>)}
               </select></label>
             </div>}
@@ -2756,6 +2759,9 @@ function Admin({
   const canConfirmPayments = permissions.confirm_payments === true;
   const canIssueMemberships = permissions.issue_memberships === true;
   const [confirmingPayment, setConfirmingPayment] = useState<Payment>();
+  const [assigningPayment, setAssigningPayment] = useState<Payment>();
+  const [savingPaymentAssignment, setSavingPaymentAssignment] = useState(false);
+  const [paymentAssignmentError, setPaymentAssignmentError] = useState("");
   const [confirmationBusy, setConfirmationBusy] = useState(false);
   const [confirmationError, setConfirmationError] = useState("");
   const [paymentClient, setPaymentClient] = useState<SportClientSelection>();
@@ -2767,7 +2773,7 @@ function Admin({
   const defaults: PanelOptions = { order: [], hidden: [], trials: "new", payments: "review", clients: "active" };
   const prefs = organization.panel_settings || defaults;
   const panelSections = [
-    ...(slug === "sparta" ? [{ id: "general", label: "Общие" }] : []),
+    { id: "general", label: "Общие" },
     { id: "overview", label: "Сводка" },
     ...(slug === "sparta" && role === "owner" ? [
       { id: "payments", label: "Оплаты" }, { id: "clients", label: "Клиенты" },
@@ -3211,8 +3217,9 @@ function Admin({
     reports: (canManageBookings || canManagePayments) && <button key="reports" className={tab === "reports" ? "on" : ""} onClick={() => { setReportKind(undefined); openTab("reports"); }}>Аналитика</button>,
     reviews: permissions.manage_reviews && <button key="reviews" className={tab === "reviews" ? "on" : ""} onClick={() => openTab("reviews")}>Отзывы</button>,
   };
-  const allKeys = Object.keys(menu);
-  const ordered = (order: string[]) => [...new Set([...order, ...allKeys])].filter(key => key in menu);
+  const allKeys = Object.keys(menu).filter(key => Boolean(menu[key]));
+  const ordered = (order: string[]) => [...new Set([...order, ...allKeys])].filter(key => Boolean(menu[key]));
+  const fixedMenuTabs = ["overview", "bookings", "schedule", "settings", "panel"];
   const menuOrder = ordered(prefs.order);
   const draftOrder = ordered(panelDraft.order);
   function moveMenu(key: string, delta: number) {
@@ -3237,7 +3244,7 @@ function Admin({
         <button type="button" className="adm-menu-toggle" aria-label={menuOpen ? "Закрыть меню" : "Открыть меню"} aria-expanded={menuOpen} aria-controls="club-navigation" onClick={() => setMenuOpen((open) => !open)}><span aria-hidden="true">{menuOpen ? "×" : "☰"}</span></button></div>
         {slug === "sparta" && <div className="adm-sparta-profile">{accountPerson}</div>}
         <nav id="club-navigation" aria-label="Разделы кабинета">
-          {menuOrder.filter(key => !prefs.hidden.includes(key)).map(key => menu[key])}
+          {menuOrder.filter(key => fixedMenuTabs.includes(key) || !prefs.hidden.includes(key)).map(key => menu[key])}
         </nav>
         <div className={slug === "sparta" ? "adm-account adm-sparta-actions" : "adm-account"}>
           {slug !== "sparta" && accountPerson}
@@ -3341,7 +3348,7 @@ function Admin({
             setPanelSaving(true);
             setPanelMessage("");
             try {
-              const result = await send<{ organization: ClubProfile }>("/manage/profile", "POST", { track_attendance: attendanceDraft ?? trackAttendance, ...(slug === "sparta" ? { panel_settings: panelDraft } : {}) });
+              const result = await send<{ organization: ClubProfile }>("/manage/profile", "POST", { track_attendance: attendanceDraft ?? trackAttendance, panel_settings: panelDraft });
               onProfileSaved(result.organization);
               setAttendanceDraft(undefined);
               try { if (panelDraftKey) sessionStorage.removeItem(panelDraftKey); } catch { /* Storage is optional. */ }
@@ -3356,7 +3363,7 @@ function Admin({
                 <strong>{tabLabels[key as keyof typeof tabLabels]}</strong>
                 <button type="button" disabled={!index} onClick={() => moveMenu(key, -1)}>Выше</button>
                 <button type="button" disabled={index === draftOrder.length - 1} onClick={() => moveMenu(key, 1)}>Ниже</button>
-                {["promotions", "individual", "reviews", "reports"].includes(key) && <label><input type="checkbox" checked={!panelDraft.hidden.includes(key)}
+                {!fixedMenuTabs.includes(key) && <label><input type="checkbox" checked={!panelDraft.hidden.includes(key)}
                   onChange={e => setPanelDraft({ ...panelDraft, hidden: e.target.checked ? panelDraft.hidden.filter(k => k !== key) : [...panelDraft.hidden, key] })}/>В меню</label>}
               </div>)}
               <button type="button" onClick={() => setPanelDraft({ ...panelDraft, order: [], hidden: [] })}>Восстановить порядок по умолчанию</button>
@@ -3601,7 +3608,7 @@ function Admin({
                     <option value="all">Все покупки</option>{Object.entries(purchaseLabels).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
                   </select></label>
                   <label>Зал<select value={payGym} onChange={(event) => { setPayGym(event.target.value); setPaymentPage(1); }}>
-                    <option value="">Любой зал</option><option value="all-club-venues">Общие тарифы клуба</option>
+                    <option value="">Любой зал</option><option value="without-venue">Без привязки к залу</option><option value="all-club-venues">Общие тарифы клуба</option>
                     {gyms.map((gym) => <option key={gym.id} value={gym.address}>{gym.address}</option>)}
                   </select></label>
                 </div>
@@ -3642,7 +3649,10 @@ function Admin({
                     </span>
                     <span><small>{p.planType ? purchaseLabels[p.planType] : "Покупка"}</small><b>{p.plan}</b>{p.parts?.[0]?.promotion && <small>{p.parts[0].promotion.name} · скидка {priceRub(p.parts.reduce((sum, part) => sum + Number(part.discount || 0), 0))}</small>}
                       <small>{new Date(`${p.month ?? p.date.slice(0, 7)}-01`).toLocaleDateString("ru-RU", { month: "long", year: "numeric" })}</small>
-                      {p.planType !== "gift" && <small>{p.allGyms ? "Все залы клуба" : p.gym || "Нет данных о залах"}</small>}
+                      {p.planType !== "gift" && <>
+                        <small>Зал: {p.allGyms ? "Все залы клуба" : p.gym || "Не указан"}</small>
+                        <small>Тренер: {p.coach || (p.allGyms ? "Любой тренер клуба" : "Не указан")}</small>
+                      </>}
                     </span>
                     <span>
                       <b>{rub(p.amount)}</b>
@@ -3658,6 +3668,9 @@ function Admin({
                       {p.status === "paid" && <small>Дата поступления: {p.paidAt ? fmtDate(p.paidAt) : "не указана"}</small>}
                     </span>
                     <span className="acts">
+                      {canConfirmPayments && !p.bookingId && p.planType !== "gift" && <button type="button" onClick={() => {
+                        setPaymentAssignmentError(""); setAssigningPayment(p);
+                      }}>{p.gym && p.coach ? "Изменить зал и тренера" : "Указать зал и тренера"}</button>}
                       {canConfirmPayments && !p.membershipId && !p.bookingId && p.planType !== "gift" && <button onClick={() => {
                         setLinkPayment(p); setNewMember(p.name); setPaymentParticipant(undefined);
                       }}>Привязать к участнику</button>}
@@ -3681,6 +3694,36 @@ function Admin({
         )}
       </main>
 
+      {assigningPayment && <AdminDialog title="Зал и тренер в оплате" busy={savingPaymentAssignment} onClose={() => setAssigningPayment(undefined)}>
+        <p>{assigningPayment.name} · {assigningPayment.plan}</p>
+        <p className="admin-hint">Привязка используется в журнале и отчётах. Сумма, статус оплаты и условия абонемента сохраняются.</p>
+        <form className="admin-editor-grid" onSubmit={async (event) => {
+          event.preventDefault();
+          const fields = new FormData(event.currentTarget);
+          setSavingPaymentAssignment(true);
+          setPaymentAssignmentError("");
+          try {
+            await send(`/manage/payments/${encodeURIComponent(assigningPayment.id)}/assignment`, "PUT", {
+              venue_id: Number(fields.get("venue_id")), coach_id: Number(fields.get("coach_id")),
+            });
+            refreshPayments((value) => value + 1);
+            setAssigningPayment(undefined);
+          } catch (error) {
+            setPaymentAssignmentError(error instanceof Error ? error.message : "Не удалось сохранить привязку");
+          } finally {
+            setSavingPaymentAssignment(false);
+          }
+        }}>
+          <label>Зал<select name="venue_id" required disabled={savingPaymentAssignment} defaultValue={assigningPayment.reportAssignment?.venueId ?? gyms.find((venue) => venue.address === assigningPayment.gym)?.id ?? ""}>
+            <option value="">Выберите зал</option>{gyms.map((venue) => <option key={venue.id} value={venue.id}>{venue.address}</option>)}
+          </select></label>
+          <label>Тренер<select name="coach_id" required disabled={savingPaymentAssignment} defaultValue={assigningPayment.reportAssignment?.coachId ?? coaches.find((coach) => coach.name === assigningPayment.coach)?.id ?? ""}>
+            <option value="">Выберите тренера</option>{coaches.map((coach) => <option key={coach.id} value={coach.id}>{coach.name}</option>)}
+          </select></label>
+          {paymentAssignmentError && <p className="admin-editor-wide" role="alert">{paymentAssignmentError}</p>}
+          <button type="submit" className="btn btn-black" disabled={savingPaymentAssignment}>Сохранить</button>
+        </form>
+      </AdminDialog>}
       {confirmingPayment && <Modal centered label="Подтвердить оплату" onClose={() => { if (!confirmationBusy) setConfirmingPayment(undefined); }}>
         <h2 className="m-title">Подтвердить оплату</h2>
         <p>{confirmingPayment.name} · {confirmingPayment.plan}</p>

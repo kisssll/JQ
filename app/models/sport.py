@@ -386,6 +386,7 @@ class SportPayment(Base):
     plan_name: Mapped[str] = mapped_column(String(120), nullable=False)
     amount: Mapped[float] = mapped_column(Numeric(14, 2, asdecimal=False), nullable=False)
     period_parts: Mapped[Optional[dict]] = mapped_column(JSONB(none_as_null=True))
+    report_assignment: Mapped[Optional[dict]] = mapped_column(JSONB(none_as_null=True))
     review_requested_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     payment_date: Mapped[date] = mapped_column(Date, nullable=False)
     membership_id: Mapped[Optional[int]] = mapped_column(ForeignKey("sport_client_memberships.id", ondelete="RESTRICT"), unique=True)

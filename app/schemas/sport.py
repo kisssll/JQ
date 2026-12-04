@@ -13,7 +13,7 @@ MenuSection = Literal["overview", "bookings", "payments", "promotions", "clients
 
 class SportPanelSettings(BaseModel):
     order: list[MenuSection] = Field(default_factory=list, max_length=13)
-    hidden: list[Literal["individual", "promotions", "reports", "reviews"]] = Field(default_factory=list, max_length=4)
+    hidden: list[MenuSection] = Field(default_factory=list, max_length=13)
     trials: Literal["new", "unscheduled", "all"] = "new"
     payments: Literal["all", "paid", "pending", "review", "outstanding", "received"] = "review"
     clients: Literal["active", "trial"] = "active"
@@ -23,6 +23,13 @@ class SportPanelSettings(BaseModel):
     def unique_sections(cls, value):
         if len(set(value)) != len(value):
             raise ValueError("Разделы не должны повторяться")
+        return value
+
+    @field_validator("hidden")
+    @classmethod
+    def keep_core_sections_visible(cls, value: list[MenuSection]) -> list[MenuSection]:
+        if {"overview", "bookings", "schedule", "settings", "panel"}.intersection(value):
+            raise ValueError("Основные разделы панели нельзя скрыть")
         return value
 
 
@@ -361,7 +368,16 @@ class SportPlanCheckoutSettings(BaseModel):
     assignment: bool
     coaches: list[int] = Field(default_factory=list, max_length=200)
     venues: list[int] = Field(default_factory=list, max_length=200)
-    variants: list[Literal[3, 6, 8, 12]] = Field(default_factory=list, max_length=4)
+    variants: list[int] = Field(default_factory=list, max_length=100)
+    base_lessons: int = Field(default=12, ge=1, le=1000)
+    duration_days: int | None = Field(default=None, ge=1, le=3650)
+
+    @field_validator("variants")
+    @classmethod
+    def valid_variants(cls, value: list[int]) -> list[int]:
+        if any(not 1 <= count <= 1000 for count in value) or len(set(value)) != len(value):
+            raise ValueError("Укажите уникальные числа занятий от 1 до 1000")
+        return value
 
 
 class SportPlanCreate(BaseModel):

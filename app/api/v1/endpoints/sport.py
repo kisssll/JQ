@@ -772,7 +772,7 @@ async def get_sport_management(
     plan_rows = (await db.execute(
         select(SportMembershipPlan).where(
             SportMembershipPlan.organization_id == organization.id,
-            *((SportMembershipPlan.is_active.is_(True),) if not (organization.slug == "sparta" and permissions["edit_site"]) else ()),
+            *((SportMembershipPlan.is_active.is_(True),) if not permissions["edit_site"] else ()),
         ).order_by(SportMembershipPlan.sort_order, SportMembershipPlan.id)
     )).scalars().all()
     gallery_rows = (await db.execute(
@@ -2316,7 +2316,8 @@ async def _assignment_choices(db, club_id, rules=None):
                SportVenue.organization_id == club_id, SportTraining.is_active, SportCoach.is_active, SportVenue.is_active)
         .distinct().order_by(SportCoach.name, SportCoach.id, SportVenue.address, SportVenue.id))).all()
     return [{"coachId": c, "coach": name, "venueId": v, "gym": address} for c, name, v, address in rows
-            if (not rules or not rules["coaches"] or c in rules["coaches"]) and (not rules or not rules["venues"] or v in rules["venues"])]
+            if (not rules or not rules.get("coaches") or c in rules["coaches"]) and
+               (not rules or not rules.get("venues") or v in rules["venues"])]
 
 
 @router.get("/organizations/{slug}/membership-assignments")
@@ -2362,9 +2363,13 @@ async def _monthly_checkout_quote(db, club, plan_code, person_id=None, billing_p
         }
     }
     rules = plan.checkout_settings or {}
-    assigned = club.slug == "sparta" and rules.get("assignment", plan.code != "unlimited")
-    variants = rules.get("variants", [3, 6, 8, 12] if plan.code == "base" else [])
-    package = club.slug == "sparta" and bool(variants)
+    assigned = rules.get("assignment", club.slug == "sparta" and plan.code != "unlimited")
+    variants = rules.get("variants", [3, 6, 8, 12] if club.slug == "sparta" and plan.code == "base" else [])
+    package = bool(variants)
+    duration_days = rules.get("duration_days")
+    if duration_days:
+        ends = today + timedelta(days=duration_days - 1)
+        parts[today.strftime("%Y-%m")]["endsOn"] = ends.isoformat()
     if (coach_id or venue_id) and not assigned or lessons is not None and not package:
         raise HTTPException(422, "Выбранные условия недоступны для тарифа")
     if assigned and (person_id or coach_id or venue_id):
@@ -2378,10 +2383,11 @@ async def _monthly_checkout_quote(db, club, plan_code, person_id=None, billing_p
         if billing_period == "current_and_next" or (person_id or lessons is not None) and lessons not in variants:
             raise HTTPException(422, "Выберите количество занятий за текущий месяц")
         count = lessons or max(variants)
-        amount = (Decimal(plan.price) * count / 12).quantize(Decimal(".01"), rounding=ROUND_HALF_UP)
-        ends = today.replace(day=monthrange(today.year, today.month)[1])
+        base_lessons = rules.get("base_lessons", 12)
+        amount = (Decimal(plan.price) * count / base_lessons).quantize(Decimal(".01"), rounding=ROUND_HALF_UP)
+        ends = today + timedelta(days=duration_days - 1) if duration_days else today.replace(day=monthrange(today.year, today.month)[1])
         parts = {today.strftime("%Y-%m"): {"kind": "package", "lessons": count, "amount": str(amount),
-                 "basePrice": f"{plan.price:.2f}", "startsOn": today.isoformat(), "endsOn": ends.isoformat(), "dueDate": None}}
+                 "basePrice": f"{plan.price:.2f}", "baseLessons": base_lessons, "startsOn": today.isoformat(), "endsOn": ends.isoformat(), "dueDate": None}}
     if assignment:
         for part in parts.values():
             part["assignment"] = assignment
@@ -3014,8 +3020,6 @@ async def update_sport_profile(
     if data.allow_time_requests is not None:
         organization.allow_time_requests = data.allow_time_requests
     if data.panel_settings is not None:
-        if organization.slug != "sparta":
-            raise HTTPException(422, "Эти настройки недоступны для клуба")
         old = organization.panel_settings or {}
         new = data.panel_settings.model_dump()
         if membership.role != "owner" and any(new[k] != old.get(k, default) for k, default in
@@ -3142,12 +3146,18 @@ async def sport_payment_journal(
     known_plan = SportMembershipPlan.id.is_not(None)
     is_monthly = or_(SportMembershipPlan.monthly.is_(True),
                      SportMembershipPlan.monthly.is_(None) & SportMembershipPlan.unit.ilike("%месяц%"))
-    assigned_gym = SportPayment.period_parts[SportPayment.month]["assignment"]["gym"].astext
-    all_gyms = (assigned_gym.is_(None) & ~is_gift & ~is_individual & known_plan & SportClientMembership.id.is_not(None)
-                & or_(SportClientMembership.training_id.is_(None), literal(slug == "sparta") & is_monthly))
-    gym_address = case((is_individual, SportBooking.requested_gym), else_=func.coalesce(assigned_gym, SportTraining.gym))
+    gym_address, coach_name = _sport_payment_assignment()
+    unrestricted = (func.coalesce(SportMembershipPlan.checkout_settings["assignment"].as_boolean(),
+                                  SportMembershipPlan.code != "unlimited").is_(False)
+                    if slug == "sparta" else SportClientMembership.training_id.is_(None))
+    all_gyms = gym_address.is_(None) & ~is_gift & ~is_individual & known_plan & SportClientMembership.id.is_not(None) & unrestricted
     if gym:
-        condition &= (all_gyms if gym == "all-club-venues" else ~is_gift & (all_gyms | (gym_address == gym)))
+        if gym == "all-club-venues":
+            condition &= all_gyms
+        elif gym == "without-venue":
+            condition &= ~is_gift & ~all_gyms & gym_address.is_(None)
+        else:
+            condition &= ~is_gift & (all_gyms | (gym_address == gym))
     if purchase != "all":
         condition &= {"gift": is_gift, "individual": is_individual, "monthly": ~is_gift & ~is_individual & known_plan & is_monthly,
                        "single": ~is_gift & ~is_individual & known_plan & ~is_monthly}[purchase]
@@ -3166,13 +3176,14 @@ async def sport_payment_journal(
             matches.extend((User.phone.contains(number, autoescape=True), SportGiftOrder.buyer_phone.contains(number, autoescape=True)))
         condition &= or_(*matches)
     statement = (select(SportPayment, SportClientMembership.starts_on, func.coalesce(SportParticipant.manual_contact_name, User.full_name),
-                        User.phone, SportMembershipPlan, SportGiftOrder, SportParticipant.id, SportBooking.id, all_gyms, gym_address)
+                        User.phone, SportMembershipPlan, SportGiftOrder, SportParticipant.id, SportBooking.id, all_gyms, gym_address, coach_name)
         .select_from(SportPayment)
         .outerjoin(SportClientMembership, SportClientMembership.id == SportPayment.membership_id)
         .outerjoin(User, User.id == SportPayment.client_id)
         .outerjoin(SportMembershipPlan, SportMembershipPlan.id == SportPayment.plan_id)
         .outerjoin(SportGiftOrder, SportGiftOrder.payment_id == SportPayment.id)
         .outerjoin(SportBooking, SportBooking.id == SportPayment.booking_id)
+        .outerjoin(SportCoach, SportCoach.id == SportBooking.coach_id)
         .outerjoin(SportTraining, SportTraining.id == SportClientMembership.training_id)
         .outerjoin(SportParticipant, SportParticipant.id == func.coalesce(SportClientMembership.participant_id, SportBooking.participant_id))
         .where(in_club, condition))
@@ -3187,24 +3198,67 @@ async def sport_payment_journal(
     ordered = statement.order_by(ordering, SportPayment.id.desc())
     rows = (await db.execute(ordered.limit(30).offset((page - 1) * 30) if format == "json" else ordered)).all()
     if format != "json":
-        report = [("Спортсмен", "Контакт", "Покупка", "Сумма", "Выставлено", "Поступило", "Способ", "Статус", "Охват залов")]
+        report = [("Спортсмен", "Контакт", "Покупка", "Сумма", "Выставлено", "Поступило", "Способ", "Статус", "Охват залов", "Тренер")]
         report.extend((item.member_name, phone or (gift.buyer_phone if gift else None) or contact, item.plan_name,
                        float(item.amount), item.payment_date, item.paid_at.astimezone(zone).date() if item.paid_at else None,
                        item.method, "Оплачено" if item.status == "paid" else "На проверке" if item.review_requested_at else "Ожидается",
-                       "Все залы клуба" if clubwide else address or ("—" if gift else "Нет данных"))
-                      for item, _, contact, phone, _, gift, _, _, clubwide, address in rows)
+                       "Все залы клуба" if clubwide else address or ("—" if gift else "Нет данных"), coach)
+                      for item, _, contact, phone, _, gift, _, _, clubwide, address, coach in rows)
         return _sport_table_export(format, "Журнал оплат", report)
     return {
         "payments": [{**_sport_payment_card(item, club), "startsOn": start, "representative": contact, "phone": phone,
-                      "participantId": person_id, "bookingId": booking_id, "allGyms": bool(clubwide), "gym": address or None,
+                      "participantId": person_id, "bookingId": booking_id, "allGyms": bool(clubwide), "gym": address or None, "coach": coach,
+                      "reportAssignment": item.report_assignment,
                       "planType": "gift" if gift else "individual" if booking_id else ("monthly" if _sport_plan_monthly(plan) else "single") if plan else None,
                       **({"buyerName": gift.buyer_name, "buyerPhone": gift.buyer_phone,
                           "giverName": gift.giver_name, "anonymous": gift.anonymous} if gift else {})}
-                     for item, start, contact, phone, plan, gift, person_id, booking_id, clubwide, address in rows],
+                     for item, start, contact, phone, plan, gift, person_id, booking_id, clubwide, address, coach in rows],
         "total": total,
         "summary": {"received": float(received), "paidForMonth": float(paid_month), "pending": float(pending),
                     "reviewCount": reviews, "monthCount": month_count},
     }
+
+
+def _sport_payment_assignment():
+    purchased = SportPayment.period_parts[SportPayment.month]["assignment"]
+    return (
+        func.coalesce(SportPayment.report_assignment["gym"].astext, purchased["gym"].astext,
+                      SportTraining.gym, func.nullif(SportBooking.requested_gym, "")),
+        func.coalesce(SportPayment.report_assignment["coach"].astext, purchased["coach"].astext,
+                      func.nullif(SportTraining.coach, ""), SportCoach.name),
+    )
+
+
+@router.put("/organizations/{slug}/manage/payments/{payment_id:int}/assignment")
+async def update_sport_payment_assignment(
+    request: Request, slug: str, payment_id: int,
+    venue_id: int = Body(..., ge=1), coach_id: int = Body(..., ge=1),
+    db: AsyncSession = Depends(get_db),
+):
+    club = await _organization(db, slug, published_only=False)
+    if club is None:
+        raise HTTPException(404, "Клуб не найден")
+    _, member, _ = await _gym_access(request, db, club.id)
+    if not (_can_sport(member, "view_finances") and _can_sport(member, "confirm_payments")):
+        raise HTTPException(403, "Нет доступа к редактированию оплаты")
+    payment = await db.scalar(select(SportPayment).where(
+        SportPayment.id == payment_id, SportPayment.organization_id == club.id,
+        SportPayment.booking_id.is_(None),
+        ~exists(select(SportGiftOrder.id).where(SportGiftOrder.payment_id == SportPayment.id)),
+    ).with_for_update())
+    if payment is None:
+        raise HTTPException(404, "Оплата абонемента не найдена")
+    venue = await db.scalar(select(SportVenue).where(
+        SportVenue.id == venue_id, SportVenue.organization_id == club.id, SportVenue.is_active,
+    ))
+    coach = await db.scalar(select(SportCoach).where(
+        SportCoach.id == coach_id, SportCoach.organization_id == club.id, SportCoach.is_active,
+    ))
+    if venue is None or coach is None:
+        raise HTTPException(422, "Выберите действующих тренера и зал этого клуба")
+    payment.report_assignment = {"venueId": venue.id, "gym": venue.address, "coachId": coach.id, "coach": coach.name}
+    await db.commit()
+    return {"ok": True}
 
 
 @router.get("/organizations/{slug}/manage/reports/payments")
@@ -3230,28 +3284,32 @@ async def report_sport_payments(
     pending_in_period = (SportPayment.status == "pending") & membership_month
     overdue = pending_in_period & (SportPayment.due_date < today)
     paid_memberships = (SportPayment.status == "paid") & membership_month
+    gym_address, coach_name = _sport_payment_assignment()
     base = (
-        select(SportPayment, SportTraining.gym)
+        select(SportPayment, gym_address, coach_name)
         .outerjoin(SportClientMembership, SportClientMembership.id == SportPayment.membership_id)
         .outerjoin(SportTraining, SportTraining.id == SportClientMembership.training_id)
+        .outerjoin(SportBooking, SportBooking.id == SportPayment.booking_id)
+        .outerjoin(SportCoach, SportCoach.id == SportBooking.coach_id)
         .where(SportPayment.organization_id == organization.id)
     )
     if scope == "membership_sales":
         base = base.where(SportPayment.membership_id.is_not(None), SportPayment.status == "paid")
     metrics = {"received": paid_in_period, "pending": pending_in_period,
                "overdue": overdue, "paidForMonth": paid_memberships}
-    totals = (await db.execute(base.with_only_columns(*(
+    breakdown_query = base.with_only_columns(gym_address.label("gym"), coach_name.label("coach"), *(
         func.coalesce(func.sum(SportPayment.amount if key == "received" else membership_amount)
-                      .filter(condition, scope), 0).label(f"{prefix}{key}")
-        for prefix, scope in (
-            ("selected_", SportTraining.gym == gym if gym else SportTraining.gym.is_not(None)),
-            ("unassigned_", SportTraining.gym.is_(None)),
-        )
+                      .filter(condition), 0).label(key)
         for key, condition in metrics.items()
-    )))).mappings().one()
+    )).where(or_(paid_in_period, pending_in_period, paid_memberships))
+    if gym:
+        breakdown_query = breakdown_query.where(or_(gym_address == gym, gym_address.is_(None)))
+    breakdown = [{"gym": row.gym, "coach": row.coach, **{key: float(row[key]) for key in metrics}}
+                 for row in (await db.execute(breakdown_query.group_by(gym_address, coach_name)
+                                              .order_by(gym_address, coach_name))).mappings()]
     statement = base.where(paid_in_period if format != "json" or scope == "membership_sales" else or_(paid_in_period, pending_in_period))
     if gym:
-        statement = statement.where(or_(SportTraining.gym == gym, SportTraining.gym.is_(None)))
+        statement = statement.where(or_(gym_address == gym, gym_address.is_(None)))
     total = await db.scalar(select(func.count()).select_from(statement.subquery()))
     statement = statement.order_by(SportPayment.paid_at.desc().nulls_last(), SportPayment.id.desc())
     if format == "json":
@@ -3259,21 +3317,21 @@ async def report_sport_payments(
     if scope == "membership_sales" or format == "xlsx":
         statement = statement.outerjoin(User, User.id == SportPayment.client_id).add_columns(User.full_name)
         payments = [{
-            **_sport_payment_card(item, organization), "gym": venue, "buyerName": buyer,
+            **_sport_payment_card(item, organization), "gym": venue, "coach": coach, "buyerName": buyer,
             "paidOn": item.paid_at.astimezone(local_tz).strftime("%Y-%m-%d %H:%M") if item.paid_at else "",
-        } for item, venue, buyer in (await db.execute(statement)).all()]
+        } for item, venue, coach, buyer in (await db.execute(statement)).all()]
     else:
-        payments = [{**_sport_payment_card(item, organization), "gym": venue}
-                    for item, venue in (await db.execute(statement)).all()]
+        payments = [{**_sport_payment_card(item, organization), "gym": venue, "coach": coach}
+                    for item, venue, coach in (await db.execute(statement)).all()]
 
     if format == "xlsx":
         rows = [["Номер оплаты", "Покупатель", "На чьё имя", "Тариф", "Сумма, ₽", "Дата счёта",
-                 "Дата и время оплаты", "Месяцы", "Действует до", "Способ", "Зал"]]
+                 "Дата и время оплаты", "Месяцы", "Действует до", "Способ", "Зал", "Тренер"]]
         rows.extend([
             int(item["id"]), item["buyerName"], item["name"], item["plan"], item["amount"], item["date"],
             item["paidOn"] or item["paidAt"],
             ", ".join(part["month"] for part in item["parts"]) or item["month"],
-            item["validUntil"], item["method"], item["gym"],
+            item["validUntil"], item["method"], item["gym"], item["coach"],
         ] for item in payments)
         return Response(payment_workbook(rows),
                         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -3282,10 +3340,11 @@ async def report_sport_payments(
     if format == "csv":
         stream = io.StringIO()
         writer = csv.writer(stream)
-        writer.writerow(["Участник", "Тариф", "Сумма", "Месяц", "Статус", "Оплачено", "Оплатить до", "Действует до", "Способ", "Зал"])
+        writer.writerow(["Участник", "Тариф", "Сумма", "Месяц", "Статус", "Оплачено", "Оплатить до", "Действует до", "Способ", "Зал", "Тренер"])
         for item in payments:
             values = [item[key] for key in ("name", "plan", "amount", "month", "status", "paidAt", "dueDate", "validUntil", "method")]
             values.append(item["gym"] or "Зал не привязан")
+            values.append(item["coach"] or "Тренер не указан")
             writer.writerow([
                 "'" + value if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")) else value
                 for value in values
@@ -3294,8 +3353,8 @@ async def report_sport_payments(
             "Content-Disposition": 'attachment; filename="sport-payments.csv"',
         })
 
-    assigned = {key: float(totals[f"selected_{key}"]) for key in metrics}
-    unassigned = {key: float(totals[f"unassigned_{key}"]) for key in metrics}
+    assigned = {key: round(sum(row[key] for row in breakdown if row["gym"] is not None), 2) for key in metrics}
+    unassigned = {key: round(sum(row[key] for row in breakdown if row["gym"] is None), 2) for key in metrics}
     period_length = (end - start).days + 1
     comparison = None
     if scope != "membership_sales" and start.toordinal() > period_length:
@@ -3304,7 +3363,7 @@ async def report_sport_payments(
         previous_paid, _, _ = _sport_payment_period(previous_start, previous_end, local_tz)
         previous_query = base.with_only_columns(func.coalesce(func.sum(SportPayment.amount), 0)).where(previous_paid)
         if gym:
-            previous_query = previous_query.where(SportTraining.gym == gym)
+            previous_query = previous_query.where(gym_address == gym)
         comparison = {
             "start": previous_start, "end": previous_end,
             "received": float(await db.scalar(previous_query)),
@@ -3312,7 +3371,7 @@ async def report_sport_payments(
     return {
         "gym": gym, "assigned": assigned, "unassigned": unassigned,
         "summary": assigned if gym else {key: round(assigned[key] + unassigned[key], 2) for key in metrics},
-        "total": total, "payments": payments, "comparison": comparison,
+        "total": total, "payments": payments, "comparison": comparison, "breakdown": breakdown,
     }
 
 
@@ -3684,7 +3743,7 @@ async def _sport_site_item(request, db, slug, model, item_id):
     organization = await _sport_site_editor(request, db, slug)
     item = await db.scalar(select(model).where(
         model.id == item_id, model.organization_id == organization.id,
-        *((model.is_active.is_(True),) if model is not SportMembershipPlan or slug != "sparta" else ()),
+        *((model.is_active.is_(True),) if model is not SportMembershipPlan else ()),
     ).with_for_update())
     if item is None:
         raise HTTPException(404, "Запись не найдена")
@@ -3778,8 +3837,8 @@ async def _validate_sport_plan_services(db: AsyncSession, club_id: int, data: Sp
                                     model.id.in_(ids), model.is_active)) if ids else 0
             if valid != len(ids):
                 raise HTTPException(422, "Проверьте доступных тренеров и залы")
-        if rules.variants and not rules.assignment:
-            raise HTTPException(422, "Пакету занятий требуется назначение")
+        if rules.duration_days and data.monthly:
+            raise HTTPException(422, "Выберите один способ расчёта срока абонемента")
     if not data.service_ids:
         return
     if (data.booking_kind or code) != "individual":
