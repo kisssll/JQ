@@ -3147,9 +3147,10 @@ async def sport_payment_journal(
     is_monthly = or_(SportMembershipPlan.monthly.is_(True),
                      SportMembershipPlan.monthly.is_(None) & SportMembershipPlan.unit.ilike("%месяц%"))
     gym_address, coach_name = _sport_payment_assignment()
-    unrestricted = (func.coalesce(SportMembershipPlan.checkout_settings["assignment"].as_boolean(),
-                                  SportMembershipPlan.code != "unlimited").is_(False)
-                    if slug == "sparta" else SportClientMembership.training_id.is_(None))
+    legacy_unrestricted = SportClientMembership.training_id.is_(None)
+    if slug == "sparta":
+        legacy_unrestricted |= is_monthly
+    unrestricted = func.coalesce(~SportMembershipPlan.checkout_settings["assignment"].as_boolean(), legacy_unrestricted)
     all_gyms = gym_address.is_(None) & ~is_gift & ~is_individual & known_plan & SportClientMembership.id.is_not(None) & unrestricted
     if gym:
         if gym == "all-club-venues":
@@ -3164,7 +3165,9 @@ async def sport_payment_journal(
     if amount is not None:
         condition &= SportPayment.amount == amount
     if method != "all":
-        condition &= func.lower(SportPayment.method).in_({"cash": ["наличные"], "qr": ["qr"],
+        normalized_method = func.translate(func.lower(SportPayment.method),
+            "АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ", "абвгдеёжзийклмнопрстуфхцчшщъыьэюя")
+        condition &= normalized_method.in_({"cash": ["наличные"], "qr": ["qr"],
             "card": ["карта", "карта в клубе"], "link": ["ссылка на оплату"],
             "transfer": ["перевод по реквизитам", "перевод"]}[method])
     if search.strip():
