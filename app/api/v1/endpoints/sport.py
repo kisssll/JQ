@@ -2235,7 +2235,8 @@ async def _assignment_choices(db, club_id, rules=None):
                SportVenue.organization_id == club_id, SportTraining.is_active, SportCoach.is_active, SportVenue.is_active)
         .distinct().order_by(SportCoach.name, SportCoach.id, SportVenue.address, SportVenue.id))).all()
     return [{"coachId": c, "coach": name, "venueId": v, "gym": address} for c, name, v, address in rows
-            if (not rules or not rules["coaches"] or c in rules["coaches"]) and (not rules or not rules["venues"] or v in rules["venues"])]
+            if (not rules or not rules.get("coaches") or c in rules["coaches"]) and
+               (not rules or not rules.get("venues") or v in rules["venues"])]
 
 
 @router.get("/organizations/{slug}/membership-assignments")
@@ -2281,9 +2282,9 @@ async def _monthly_checkout_quote(db, club, plan_code, person_id=None, billing_p
         }
     }
     rules = plan.checkout_settings or {}
-    assigned = club.slug == "sparta" and rules.get("assignment", plan.code != "unlimited")
-    variants = rules.get("variants", [3, 6, 8, 12] if plan.code == "base" else [])
-    package = club.slug == "sparta" and bool(variants)
+    assigned = rules.get("assignment", club.slug == "sparta" and plan.code != "unlimited")
+    variants = rules.get("variants", [3, 6, 8, 12] if club.slug == "sparta" and plan.code == "base" else [])
+    package = bool(variants)
     if (coach_id or venue_id) and not assigned or lessons is not None and not package:
         raise HTTPException(422, "Выбранные условия недоступны для тарифа")
     if assigned and (person_id or coach_id or venue_id):
@@ -2294,10 +2295,11 @@ async def _monthly_checkout_quote(db, club, plan_code, person_id=None, billing_p
     else:
         assignment = None
     if package:
+        base_lessons = rules.get("base_lessons", 12)
         if billing_period == "current_and_next" or (person_id or lessons is not None) and lessons not in variants:
             raise HTTPException(422, "Выберите количество занятий за текущий месяц")
         count = lessons or max(variants)
-        amount = (Decimal(plan.price) * count / 12).quantize(Decimal(".01"), rounding=ROUND_HALF_UP)
+        amount = (Decimal(plan.price) * count / base_lessons).quantize(Decimal(".01"), rounding=ROUND_HALF_UP)
         ends = today.replace(day=monthrange(today.year, today.month)[1])
         parts = {today.strftime("%Y-%m"): {"kind": "package", "lessons": count, "amount": str(amount),
                  "basePrice": f"{plan.price:.2f}", "startsOn": today.isoformat(), "endsOn": ends.isoformat(), "dueDate": None}}
@@ -2929,8 +2931,6 @@ async def update_sport_profile(
     if data.allow_time_requests is not None:
         organization.allow_time_requests = data.allow_time_requests
     if data.panel_settings is not None:
-        if organization.slug != "sparta":
-            raise HTTPException(422, "Эти настройки недоступны для клуба")
         old = organization.panel_settings or {}
         new = data.panel_settings.model_dump()
         if membership.role != "owner" and any(new[k] != old.get(k, default) for k, default in
@@ -3693,8 +3693,6 @@ async def _validate_sport_plan_services(db: AsyncSession, club_id: int, data: Sp
                                     model.id.in_(ids), model.is_active)) if ids else 0
             if valid != len(ids):
                 raise HTTPException(422, "Проверьте доступных тренеров и залы")
-        if rules.variants and not rules.assignment:
-            raise HTTPException(422, "Пакету занятий требуется назначение")
     if not data.service_ids:
         return
     if (data.booking_kind or code) != "individual":

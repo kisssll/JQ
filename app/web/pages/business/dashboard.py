@@ -435,7 +435,7 @@ async def render_business_dashboard(db: AsyncSession, user, salon: Salon, member
     # Порядок разделов — настройка владельца (он расставляет их в самой панели),
     # поэтому идём по ordered_keys, а не по каноническому ALL_KEYS.
     visible_slugs = [slug for slug in panel_sections.ordered_keys(salon) if _permitted(slug)]
-    if not salon.panel_sections and _permitted("interactive") and "interactive" not in visible_slugs:
+    if _permitted("interactive") and "interactive" not in visible_slugs:
         idx = len(visible_slugs)
         for anchor in ("billing", "edit", "instructions"):
             if anchor in visible_slugs:

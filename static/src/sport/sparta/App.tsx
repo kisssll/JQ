@@ -1647,9 +1647,9 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
   const selectedPlan = plans.find((plan) => plan.id === requestedTariff && planKind(plan) === "group" && !/сертификат/i.test(plan.name));
   const participantId = refreshInvoice?.participantId ?? selected ?? targetBooking?.participantId;
   const participant = account?.participants?.find((item) => item.id === participantId) ?? (selectedPlan ? undefined : account?.participants?.[0]);
-  const assigned = IS_SPARTA && !!selectedPlan && (selectedPlan.checkout_settings?.assignment ?? selectedPlan.id !== "unlimited");
-  const variants = selectedPlan?.checkout_settings?.variants ?? (selectedPlan?.id === "base" ? [3, 6, 8, 12] : []);
-  const packagePlan = IS_SPARTA && !!variants.length;
+  const assigned = !!selectedPlan && (selectedPlan.checkout_settings?.assignment ?? (IS_SPARTA && selectedPlan.id !== "unlimited"));
+  const variants = selectedPlan?.checkout_settings?.variants ?? (IS_SPARTA && selectedPlan?.id === "base" ? [3, 6, 8, 12] : []);
+  const packagePlan = !!variants.length;
   const [choices, setChoices] = useState<Assignment[]>([]);
   const [choiceError, setChoiceError] = useState("");
   const [coachId, setCoachId] = useState(0);
@@ -2025,7 +2025,8 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
                 try { participantPicker.current?.showPicker?.(); } catch { /* The focused native select remains available. */ }
               }}>Изменить участника</button>}
               <span>Период: {fmtDueDate(checkoutInvoice?.startsOn || quote.startsOn)}{quote.endsOn ? ` — ${fmtDueDate(quote.endsOn)}` : ""}</span>
-              {IS_SPARTA && !assigned && selectedPlan.monthly && <span>Все залы и тренеры клуба. Занятия бронируются отдельно.</span>}
+              {packagePlan && <span>Тренировок в пакете: {lessons}</span>}
+              {!assigned && selectedPlan.monthly && <span>Все залы и тренеры клуба. Занятия бронируются отдельно.</span>}
               <PriceSummary amount={Number(quote.amount)} parts={quote.parts} endsOn={quote.endsOn} />
               {!quote.endsOn && <span>Срок действия уточнит клуб</span>}
               {quote.dueDate && <small>Оплатить до {fmtDueDate(quote.dueDate)} включительно</small>}
@@ -2511,8 +2512,8 @@ const STATUS: Record<BookingStatus, string> = {
 };
 
 function ManualMembershipTerms({ slug, plan, person, month }: { slug: string; plan: Plan; person: number; month: string }) {
-  const assigned = plan.checkout_settings?.assignment ?? plan.id !== "unlimited";
-  const variants = plan.checkout_settings?.variants ?? (plan.id === "base" ? [3, 6, 8, 12] : []);
+  const assigned = plan.checkout_settings?.assignment ?? (IS_SPARTA && plan.id !== "unlimited");
+  const variants = plan.checkout_settings?.variants ?? (IS_SPARTA && plan.id === "base" ? [3, 6, 8, 12] : []);
   const [choices, setChoices] = useState<Assignment[]>([]);
   const [coach, setCoach] = useState(0);
   const [selectedVenue, setSelectedVenue] = useState(0);
@@ -2634,6 +2635,16 @@ function Admin({
   const canSeePayroll = permissions.manage_payroll === true || trainer;
   const defaults: PanelOptions = { order: [], hidden: [], trials: "new", payments: "review", clients: "active" };
   const prefs = organization.panel_settings || defaults;
+  const panelSections = [
+    { id: "general", label: "Общие" },
+    { id: "overview", label: "Сводка" },
+    ...(slug === "sparta" && role === "owner" ? [
+      { id: "bookings", label: "Записи" }, { id: "payments", label: "Оплаты" }, { id: "clients", label: "Клиенты" },
+    ] : []),
+    { id: "visits", label: "Посещения" },
+  ];
+  const [selectedPanelSection, setPanelSection] = useState("general");
+  const panelSection = panelSections.find(section => section.id === selectedPanelSection) ?? panelSections[0];
   const [panelDraft, setPanelDraft] = useState<PanelOptions>(prefs);
   const [tab, setTab] = useState<"overview" | "bookings" | "schedule" | "individual" | "payments" | "team" | "clients" | "settings" | "visits" | "promotions" | "panel" | "reports" | "documents" | "reviews">(trainer || new URLSearchParams(location.search).has("booking") ? "schedule" : "overview");
   const [settingsSection, setSettingsSection] = useState<"site" | "plans" | "payment" | "documents">(permissions.edit_site ? "site" : "payment");
@@ -3049,8 +3060,9 @@ function Admin({
     reports: (canManageBookings || canManagePayments) && <button key="reports" className={tab === "reports" ? "on" : ""} onClick={() => { setReportKind(undefined); openTab("reports"); }}>Аналитика</button>,
     reviews: permissions.manage_reviews && <button key="reviews" className={tab === "reviews" ? "on" : ""} onClick={() => openTab("reviews")}>Отзывы</button>,
   };
-  const allKeys = Object.keys(menu);
-  const ordered = (order: string[]) => [...new Set([...order, ...allKeys])].filter(key => key in menu);
+  const allKeys = Object.keys(menu).filter(key => Boolean(menu[key]));
+  const ordered = (order: string[]) => [...new Set([...order, ...allKeys])].filter(key => Boolean(menu[key]));
+  const fixedMenuTabs = ["overview", "bookings", "schedule", "settings", "panel"];
   const menuOrder = ordered(prefs.order);
   const draftOrder = ordered(panelDraft.order);
   function moveMenu(key: string, delta: number) {
@@ -3144,13 +3156,19 @@ function Admin({
           {settingsSection === "payment" && canAssignPermissions && <ClubPaymentSettings slug={slug} />}
           {settingsSection === "documents" && canAssignPermissions && <AdminDocuments slug={slug} onSaved={onAgreementsSaved} />}
         </>}
-          {tab === "panel" && permissions.edit_site && <form className="admin-editor" onSubmit={async (event) => {
+          {tab === "panel" && permissions.edit_site && <>
+            <nav className="admin-settings-nav" aria-label="Разделы настроек панели">
+              {panelSections.map(section => <button key={section.id} type="button" className="admin-secondary"
+                aria-pressed={section.id === panelSection.id} onClick={() => { setPanelSection(section.id); setPanelMessage(""); }}>
+                {section.label}
+              </button>)}
+            </nav>
+            <form className="admin-editor" onSubmit={async (event) => {
             event.preventDefault();
-            const fields = new FormData(event.currentTarget);
             setPanelSaving(true);
             setPanelMessage("");
             try {
-              const result = await send<{ organization: ClubProfile }>("/manage/profile", "POST", { track_attendance: fields.has("track_attendance"), ...(slug === "sparta" ? { panel_settings: panelDraft } : {}) });
+              const result = await send<{ organization: ClubProfile }>("/manage/profile", "POST", { track_attendance: attendanceDraft ?? trackAttendance, panel_settings: panelDraft });
               onProfileSaved(result.organization);
               setAttendanceDraft(undefined);
               try { if (panelDraftKey) sessionStorage.removeItem(panelDraftKey); } catch { /* Storage is optional. */ }
@@ -3159,35 +3177,36 @@ function Admin({
               setPanelMessage(error instanceof Error ? error.message : "Не удалось сохранить настройки.");
             } finally { setPanelSaving(false); }
           }}>
-            <h1 className="adm-h">Настройки панели</h1>
-            <details className="admin-disclosure"><summary>Карточки сводки</summary>{cardOptions}</details>
-            {slug === "sparta" && <fieldset disabled={panelSaving}><legend>Разделы меню</legend>
+            <h1 className="adm-h">{panelSection.label}</h1>
+            {panelSection.id === "overview" && <fieldset><legend>Карточки сводки</legend>{cardOptions}</fieldset>}
+            {panelSection.id === "general" && <fieldset disabled={panelSaving}><legend>Порядок и видимость разделов меню</legend>
+              <p className="admin-hint">Перемещайте вкладки кнопками. Снимите отметку, чтобы убрать вкладку; вернуть её можно здесь же.</p>
               {draftOrder.map((key, index) => <div key={key} className="admin-form-actions">
                 <strong>{tabLabels[key as keyof typeof tabLabels]}</strong>
                 <button type="button" disabled={!index} onClick={() => moveMenu(key, -1)}>Выше</button>
                 <button type="button" disabled={index === draftOrder.length - 1} onClick={() => moveMenu(key, 1)}>Ниже</button>
-                {["promotions", "individual", "reviews", "reports"].includes(key) && <label><input type="checkbox" checked={!panelDraft.hidden.includes(key)}
+                {!fixedMenuTabs.includes(key) && <label><input type="checkbox" checked={!panelDraft.hidden.includes(key)}
                   onChange={e => setPanelDraft({ ...panelDraft, hidden: e.target.checked ? panelDraft.hidden.filter(k => k !== key) : [...panelDraft.hidden, key] })}/>В меню</label>}
               </div>)}
-              <button type="button" onClick={() => setPanelDraft({ ...panelDraft, order: [], hidden: [] })}>Восстановить порядок по умолчанию</button>
+              <button type="button" onClick={() => setPanelDraft({ ...panelDraft, order: [], hidden: [] })}>Вернуть все вкладки и порядок по умолчанию</button>
             </fieldset>}
-            {slug === "sparta" && role === "owner" && <fieldset disabled={panelSaving}><legend>Стартовые отборы</legend>
-              <label>Пробные<select value={panelDraft.trials} onChange={e => setPanelDraft({ ...panelDraft, trials: e.target.value as PanelOptions["trials"] })}>
-                <option value="new">Новые</option><option value="unscheduled">Без назначенного времени</option><option value="all">Все пробные</option></select></label>
-              <label>Оплаты<select value={panelDraft.payments} onChange={e => setPanelDraft({ ...panelDraft, payments: e.target.value as PanelOptions["payments"] })}>
-                {Object.entries({ review: "На проверке", all: "Все", paid: "Оплачено", pending: "Ожидают оплаты", outstanding: "Все неоплаченные", received: "Поступления" }).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</select></label>
-              <label>Клиенты<select value={panelDraft.clients} onChange={e => setPanelDraft({ ...panelDraft, clients: e.target.value as PanelOptions["clients"] })}>
-                <option value="active">Активные абонементы</option><option value="trial">Посетили пробное</option></select></label></fieldset>}
-            <fieldset disabled={panelSaving}>
+            {["bookings", "payments", "clients"].includes(panelSection.id) && <fieldset className="admin-editor-grid" disabled={panelSaving}>
+              {panelSection.id === "bookings" && <label>Какие пробные записи показывать при открытии<select value={panelDraft.trials} onChange={e => setPanelDraft({ ...panelDraft, trials: e.target.value as PanelOptions["trials"] })}>
+                <option value="new">Новые</option><option value="unscheduled">Без назначенного времени</option><option value="all">Все пробные</option></select></label>}
+              {panelSection.id === "payments" && <label>Какие оплаты показывать при открытии<select value={panelDraft.payments} onChange={e => setPanelDraft({ ...panelDraft, payments: e.target.value as PanelOptions["payments"] })}>
+                {Object.entries({ review: "На проверке", all: "Все", paid: "Оплачено", pending: "Ожидают оплаты", outstanding: "Все неоплаченные", received: "Поступления" }).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</select></label>}
+              {panelSection.id === "clients" && <label>Какой список клиентов открывать<select value={panelDraft.clients} onChange={e => setPanelDraft({ ...panelDraft, clients: e.target.value as PanelOptions["clients"] })}>
+                <option value="active">Активные абонементы</option><option value="trial">Посетили пробное</option></select></label>}</fieldset>}
+            {panelSection.id === "visits" && <fieldset disabled={panelSaving}>
               <label><input type="checkbox" name="track_attendance" checked={attendanceDraft ?? trackAttendance} onChange={(event) => {
                 const checked = event.target.checked;
                 setAttendanceDraft(checked);
                 try { if (panelDraftKey) sessionStorage.setItem(panelDraftKey, String(checked)); } catch { /* Storage is optional. */ }
               }} /> Вести общий журнал посещений</label>
-              <button className="btn btn-black" type="submit">Сохранить</button>
-            </fieldset>
+            </fieldset>}
+            {panelSection.id !== "overview" && <button className="btn btn-black" disabled={panelSaving} type="submit">Сохранить</button>}
             {panelMessage && <p role="status">{panelMessage}</p>}
-          </form>}
+          </form></>}
         {tab === "reports" && (canManageBookings || canManagePayments) && <AdminReports key={reportKind ?? "default"} slug={slug} gyms={gyms} coaches={coaches} disciplines={disciplines} current={current} initialKind={reportKind} finances={canManagePayments} attendance={canManageBookings}
           onClient={canManageBookings ? (client) => { setPaymentClient(client); openTab("clients"); } : undefined} />}
         {tab === "documents" && canAssignPermissions && <AdminDocuments slug={slug} onSaved={onAgreementsSaved} />}
