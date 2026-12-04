@@ -1,9 +1,11 @@
 """Приёмочные сценарии без обращений во ВКонтакте и Telegram."""
 
 import asyncio
+import hmac
 import json
-from datetime import datetime, timezone
-from urllib.parse import parse_qs, urlsplit
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pytest
 from aiogram.types import Update
@@ -13,9 +15,11 @@ from app.api.v1.endpoints import auth_vk
 from app.core.config import settings
 from app.core.security import create_access_token
 from app.external_catalog_bot import deliver_digest, process_update
-from app.models.external_catalog import ExternalBotDelivery, ExternalCard, ExternalEvent, ExternalRequest
+from app.models.external_catalog import ExternalBotDelivery, ExternalBotInput, ExternalCard, ExternalEvent, ExternalRequest
 from app.models.models import Master, Salon, SalonMember, SalonModerationStatus, SalonRole, Service, User
 from app.services import external_catalog as catalog
+from app.services import external_catalog_telegram as tg
+from app.web import external_catalog_telegram as mini
 from app.web.pages.salons import SalonQuery, _load_page
 from scripts.lead_finder_catalog_push import payload
 
@@ -202,6 +206,11 @@ class TelegramAPI:
 
     async def send_message(self, chat_id, text, **kwargs):
         self.sent.append((chat_id, text, kwargs))
+        return SimpleNamespace(message_id=self.prompt_id)
+
+    @property
+    def prompt_id(self):
+        return 1000 + len(self.sent)
 
     async def edit_message_text(self, text, **kwargs):
         self.edited.append((kwargs["chat_id"], text, kwargs))
@@ -210,10 +219,12 @@ class TelegramAPI:
         self.answered.append(kwargs)
 
 
-def update(update_id, sender, value, *, command=False, chat_id=None, chat_type="private"):
+def update(update_id, sender, value, *, command=False, chat_id=None, chat_type="private", reply_to=None):
     user = {"id": sender, "is_bot": False, "first_name": "Вымышленный"}
     message = {"message_id": 1, "date": 1770000000, "from": user,
                "chat": {"id": chat_id or sender, "type": chat_type}, "text": value if command else "Очередь"}
+    if reply_to is not None:
+        message["reply_to_message"] = {**message, "message_id": reply_to, "text": "Запрос ввода"}
     inner = {"message": message} if command else {"callback_query": {
         "id": str(update_id), "from": user, "message": message, "chat_instance": "fake", "data": value,
     }}
@@ -241,29 +252,31 @@ async def test_bot_resume_digest_replay_stale_and_access(client, db_session, pil
     assert "Карточек к проверке: 2" in restarted.sent[0][1]
     await process_update(restarted, update(2, 101, "start"), db_session)
     actions = callback_values(restarted.edited[-1][2]["reply_markup"])
-    assert f"do:{first}:1:skip" in actions and f"do:{first}:1:publish" not in actions
+    assert {f"do:{first}:1:skip", f"do:{first}:1:publish"} <= actions
     await process_update(restarted, update(3, 104, f"do:{first}:1:skip"), db_session)
     assert restarted.answered[-1]["text"] == "Доступ закрыт"
     await process_update(restarted, update(4, 101, f"do:{first}:1:skip", chat_id=102), db_session)
     assert restarted.answered[-1]["text"] == "Доступ закрыт"
-    assert (await decide(client, a, first, "review", 1)).status_code == 303
     await process_update(restarted, update(5, 101, "continue"), db_session)
     markup = restarted.edited[-1][2]["reply_markup"]
     assert f"do:{first}:1:publish" in callback_values(markup)
     assert "Вымышленная студия" not in restarted.edited[-1][1] and "vk.com" not in str(markup)
-    assert f"do:{first}:1:publish" not in callback_values((await _other_markup(restarted, db_session, 6)))
-    event = update(7, 101, f"do:{first}:1:publish")
+    assert f"do:{first}:1:publish" in callback_values((await _other_markup(restarted, db_session, 6)))
+    await process_update(restarted, update(7, 101, f"do:{first}:1:publish"), db_session)
+    assert f"reason:{first}:1:consent" in callback_values(restarted.edited[-1][2]["reply_markup"])
+    event = update(8, 101, f"reason:{first}:1:consent")
     await process_update(restarted, event, db_session)
     await process_update(restarted, event, db_session)
     assert "Опубликован" in restarted.edited[-1][1]
     assert sum(1 for entry in restarted.edited if "Опубликован" in entry[1]) == 1
-    await process_update(restarted, update(8, 102, f"do:{first}:1:skip"), db_session)
+    await process_update(restarted, update(9, 102, f"do:{first}:1:skip"), db_session)
     assert "Опубликован" in restarted.edited[-1][1]
-    await process_update(restarted, update(9, 102, f"next:{first}"), db_session)
+    await process_update(restarted, update(10, 102, f"next:{first}"), db_session)
     assert f"Черновик №{second}" in restarted.edited[-1][1]
     async with db_session() as db:
         event = await db.scalar(select(ExternalEvent).where(ExternalEvent.action == "publish"))
-        assert (event.actor_id, event.channel) == (a.id, "telegram")
+        assert (event.actor_id, event.channel, event.version) == (a.id, "telegram", 2)
+        assert event.basis == "Источник проверен. Получено согласие владельца на публикацию."
         assert await db.scalar(select(func.count()).select_from(ExternalEvent).where(
             ExternalEvent.action == "publish",
         )) == 1
@@ -333,3 +346,197 @@ async def test_lead_finder_handoff_strips_private_fields():
         "category": "ukladka", "announced_on": "2026-01-01", "description": "Укладка и вечерние причёски.",
         "source_post": "wall-999_1", "synthetic": False,
     }
+
+
+def signed_init(sender, *, age=0, token=None):
+    token = token or settings.EXTERNAL_CATALOG_BOT_TOKEN
+    values = {"auth_date": str(int(tg.utcnow().timestamp()) - age), "user": json.dumps({"id": sender})}
+    check = "\n".join(f"{key}={value}" for key, value in sorted(values.items()))
+    key = hmac.digest(b"WebAppData", token.encode(), "sha256")
+    return urlencode(values | {"hash": hmac.digest(key, check.encode(), "sha256").hex()})
+
+
+def mini_grant(markup, label):
+    button = next(b for row in markup.inline_keyboard for b in row if b.text == label)
+    return parse_qs(urlsplit(button.web_app.url).query)["grant"][0]
+
+
+async def mini_call(client, grant, sender, *, age=0, token=None, **extra):
+    return await client.post("/external/tg/data", json={
+        "grant": grant, "init_data": signed_init(sender, age=age, token=token), **extra,
+    })
+
+
+async def test_bot_field_input_cancel_validation_and_stale(client, db_session, pilot):
+    a, d, _, _ = pilot
+    [item] = await imported(client)
+    c = item["id"]
+    bot = TelegramAPI()
+
+    async def press(i, who, callback_data):
+        await process_update(bot, update(i, who, callback_data), db_session)
+
+    async def send(i, who, value, prompt_id):
+        await process_update(bot, update(i, who, value, command=True, reply_to=prompt_id), db_session)
+
+    await press(1, 101, "start")
+    await press(2, 101, f"edit:{c}:1")
+    assert f"field:{c}:1:city" in callback_values(bot.edited[-1][2]["reply_markup"])
+    await press(3, 101, f"field:{c}:1:city")
+    first_prompt_id = bot.prompt_id
+    cancel = next(iter(callback_values(bot.sent[-1][2]["reply_markup"])))
+    await send(4, 101, "Новосибирск", first_prompt_id - 1)
+    assert "Ответьте на сообщение" in bot.sent[-1][1]
+    await send(5, 101, "Вымышленный город", first_prompt_id)
+    assert "Проверьте значение" in bot.sent[-1][1]
+    await press(6, 101, cancel)
+    await send(7, 101, "Новосибирск", first_prompt_id)
+    async with db_session() as db:
+        assert (await db.get(ExternalCard, c)).city == "Томск"
+
+    await press(8, 101, f"field:{c}:1:city")
+    prompt_a = bot.prompt_id
+    await press(9, 102, "start")
+    await press(10, 102, f"field:{c}:1:description")
+    prompt_d = bot.prompt_id
+    await send(11, 101, "Новосибирск", prompt_a)
+    assert "Новосибирск" in bot.sent[-1][1]
+    await send(12, 102, "Описание из устаревшего ввода", prompt_d)
+    assert "Данные изменились" in bot.sent[-1][1]
+    assert "Новосибирск" in bot.sent[-1][1]
+
+    await press(13, 101, f"field:{c}:2:announced_on")
+    prompt = bot.prompt_id
+    async with db_session() as db:
+        row = await db.get(ExternalBotInput, a.id)
+        row.expires_at = tg.utcnow() - timedelta(seconds=1)
+        await db.commit()
+    await send(14, 101, "02.02.2026", prompt)
+    assert "Время ввода истекло" in bot.sent[-1][1]
+    async with db_session() as db:
+        card = await db.get(ExternalCard, c)
+        assert card.version == 2 and card.announced_on.isoformat() == "2026-01-05"
+        assert card.description == candidate()["description"]
+        assert await db.get(ExternalBotInput, d.id) is None
+
+
+async def test_protected_name_preview_original_and_init_data(client, db_session, pilot, monkeypatch):
+    a, d, _, stranger = pilot
+    monkeypatch.setattr(settings, "EXTERNAL_CATALOG_BOT_TOKEN", "777:test-stage-token")
+    refreshed = []
+
+    async def fake_refresh(db, user, card, sender, message_id):
+        refreshed.append((user.id, card.id, sender, message_id))
+        return True
+
+    monkeypatch.setattr(mini, "refresh_name_message", fake_refresh)
+    [item] = await imported(client)
+    c = item["id"]
+    preview_path = f"{MOD}/{c}/preview"
+    preview = await client.get(preview_path, headers=auth(a.id))
+    assert preview.status_code == 200 and candidate()["name"] in preview.text
+    assert "ym-counter" not in preview.text and 'href="/external/' not in preview.text
+    assert (await client.get(preview_path, headers=auth(stranger.id))).status_code == 403
+    assert (await client.get(preview_path)).status_code == 303
+    shell = await client.get("/external/tg")
+    assert shell.status_code == 200 and "frame-ancestors https://web.telegram.org" in shell.headers["content-security-policy"]
+    assert "X-Frame-Options" not in shell.headers and "sendData" not in shell.text
+    assert candidate()["name"] not in shell.text
+
+    bot = TelegramAPI()
+    await process_update(bot, update(1, 101, "start"), db_session)
+    grant = mini_grant(bot.edited[-1][2]["reply_markup"], "Открыть оригинал в VK")
+    source = await mini_call(client, grant, 101)
+    assert source.status_code == 200 and source.json()["title"] == "Вымышленное объявление"
+    await process_update(bot, update(2, 101, f"field:{c}:1:name"), db_session)
+    form = bot.edited[-1][2]["reply_markup"]
+    grant = mini_grant(form, "Открыть поле")
+    assert candidate()["name"] not in str(form) and candidate()["name"] not in bot.edited[-1][1]
+    assert (await mini_call(client, grant, 102)).status_code == 403
+    assert (await mini_call(client, grant, 104)).status_code == 403
+    assert (await mini_call(client, grant, 101, age=301)).status_code == 403
+    assert (await mini_call(client, grant, 101, token="777:forged")).status_code == 403
+    assert (await mini_call(client, grant + "bad", 101)).status_code == 403
+    assert (await mini_call(client, grant, 101)).json()["name"] == candidate()["name"]
+    assert (await mini_call(client, grant, 101, value="Звоните +70000000000")).status_code == 422
+    new_name = "Вымышленная студия Аврора"
+    response = await mini_call(client, grant, 101, value=new_name)
+    assert response.status_code == 200 and "сохранено" in response.json()["message"]
+    assert refreshed == [(a.id, c, 101, 1)]
+    assert (await mini_call(client, grant, 101, value="Повторная правка")).status_code == 409
+    assert new_name in (await client.get(preview_path, headers=auth(d.id))).text
+    async with db_session() as db:
+        card = await db.get(ExternalCard, c)
+        assert (card.name, card.vk_id, card.version) == (new_name, FIRST_VK, 2)
+        event = await db.scalar(select(ExternalEvent).where(ExternalEvent.action == "edit"))
+        assert (event.channel, event.actor_id, event.version) == ("telegram", a.id, 2)
+
+
+async def test_publish_custom_reason_and_resolve_requests_in_bot(client, db_session, pilot, monkeypatch):
+    a, _, owner, stranger = pilot
+    monkeypatch.setattr(settings, "EXTERNAL_CATALOG_BOT_TOKEN", "777:test-stage-token")
+    [item] = await imported(client, candidate(kind="organization"))
+    c = item["id"]
+    bot = TelegramAPI()
+    offset = 0
+
+    async def press(data):
+        nonlocal offset
+        offset += 1
+        await process_update(bot, update(offset, 101, data), db_session)
+
+    async def send(raw):
+        nonlocal offset
+        offset += 1
+        await process_update(bot, update(offset, 101, raw, command=True, reply_to=bot.prompt_id), db_session)
+
+    await press("start")
+    await press(f"do:{c}:1:publish")
+    await press(f"reason:{c}:1:other")
+    basis = "Письменное согласие владельца проверено."
+    await send(basis)
+    assert "Опубликован" in bot.sent[-1][1] and basis not in bot.sent[-1][1]
+    assert "Обращение принято" in (await client.post(f"/external/{c}/claim", headers=auth(owner.id),
+                                                      data={"basis": "Проверяемое основание вымышленного владельца"})).text
+    await press(f"refresh:{c}")
+    async with db_session() as db:
+        claim = await db.scalar(select(ExternalRequest.id).where(ExternalRequest.kind == "claim"))
+    await press(f"ticket:{c}:3:{claim}")
+    markup = bot.edited[-1][2]["reply_markup"]
+    grant = mini_grant(markup, "Посмотреть заявку")
+    assert "Проверяемое основание" not in bot.edited[-1][1] and "Проверяемое основание" not in str(markup)
+    assert "Проверяемое основание" in (await mini_call(client, grant, 101)).json()["details"]
+    await press(f"answer:{c}:3:{claim}:approved")
+    await send("Полномочия владельца вымышленной организации проверены.")
+    assert "Решение по обращению сохранено" in bot.sent[-1][1]
+    assert "Обращение принято" in (await client.post(f"/external/{c}/removal", headers=auth(stranger.id),
+                                                      data={"basis": "Обращение о спорной публикации"})).text
+    await press(f"do:{c}:5:hide")
+    await send("Спорное размещение до окончания проверки.")
+    assert "Скрыт" in bot.sent[-1][1] and (await client.get(f"/external/{c}")).status_code == 404
+    async with db_session() as db:
+        removal = await db.scalar(select(ExternalRequest.id).where(ExternalRequest.kind == "removal"))
+    await press(f"answer:{c}:6:{removal}:approved")
+    await send("Основание для снятия проверено.")
+    assert "Снят" in bot.sent[-1][1]
+    [repeat] = await imported(client, candidate(kind="organization", name="Новое имя из импорта"))
+    assert repeat["status"] == "removed"
+    async with db_session() as db:
+        events = (await db.scalars(select(ExternalEvent).where(ExternalEvent.actor_id == a.id))).all()
+        assert {event.action for event in events} >= {"publish", "claim_approved", "hide", "removal_approved", "remove"}
+        assert all(event.channel == "telegram" for event in events)
+        assert next(event.basis for event in events if event.action == "publish") == basis
+
+
+async def test_vk_links_use_stable_id_and_the_linked_post(client, db_session, pilot, monkeypatch):
+    a, _, _, _ = pilot
+    monkeypatch.setattr(settings, "EXTERNAL_CATALOG_BOT_TOKEN", "777:test-stage-token")
+    monkeypatch.setattr(settings, "EXTERNAL_CATALOG_ALLOW_REAL", True)
+    ids = await imported(client, candidate(341, kind="organization", synthetic=False, source_post="wall-234_7"),
+                         candidate(101, synthetic=False))
+    async with db_session() as db:
+        for entry, expected in zip(ids, [["https://vk.com/wall-234_7", "https://vk.com/club341"], ["https://vk.com/id101"]]):
+            card = await db.get(ExternalCard, entry["id"])
+            grant = parse_qs(urlsplit(tg.mini_url(card, a.id, "source")).query)["grant"][0]
+            response = await mini_call(client, grant, 101)
+            assert [link["url"] for link in response.json()["links"]] == expected

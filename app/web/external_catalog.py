@@ -347,6 +347,21 @@ async def queue_jump(request: Request, db=Depends(get_db)):
         return redirect(mod_url(number(fields.get("id"))))
 
 
+@router.get(QUEUE + "/{card_id:int}/preview")
+async def preview_page(card_id: int, request: Request, db=Depends(get_db)):
+    user = await operator(request, db)
+    if not user:
+        return login(mod_url(card_id) + "/preview")
+    card = await catalog.get_card(db, card_id)
+    rows, _ = await _load_page(db, SalonQuery(include_external=True, external_id=card_id))
+    row = rows[0] if rows else {
+        "id": card.id, "name": card.name, "city": card.city, "category": card.category,
+        "announced_on": card.announced_on, "description": card.description,
+        "can_book": False, "confirmed": card.owner_id is not None, "synthetic": card.synthetic,
+    }
+    return page("Предпросмотр карточки", render_external_card(row, readonly=True), user)
+
+
 @router.get(QUEUE + "/{card_id:int}")
 async def review_page(card_id: int, request: Request, db=Depends(get_db)):
     user = await operator(request, db)
@@ -389,7 +404,7 @@ async def review_view(db, user, card, error=None):
                  'Страница автора ВКонтакте</a></p>')
     body += (f'<p>Подтверждённый владелец Руми №{card.owner_id}</p>' if card.owner_id
              else "<p>Профиль не подтверждён</p>")
-    actions = await catalog.available_actions(db, card, user.id)
+    actions = await catalog.available_actions(db, card)
     for action in actions:
         label = catalog.TRANSITIONS[action][2]
         check = source_checked() if action == "publish" else ""
@@ -398,10 +413,6 @@ async def review_view(db, user, card, error=None):
             + textarea("basis", "Основание решения") + button(label, kind="secondary") + "</fieldset>",
             version=card.version,
         )
-    if {"publish", "hide"}.intersection(actions):
-        body += form(path + "/review", '<h2 class="r-h2">Подготовить решение в Telegram</h2>'
-                     + source_checked() + textarea("basis", "Основание решения")
-                     + button("Сохранить проверку", kind="secondary"), version=card.version)
     if card.status != "removed":
         body += form(path + "/edit", '<h2 class="r-h2">Правка карточки</h2>' + copy_fields(card) + source_checked()
                      + textarea("basis", "Основание правки") + button("Сохранить правку"), version=card.version)
@@ -461,7 +472,7 @@ async def review_action(card_id: int, action: str, request: Request, db=Depends(
     try:
         async with request.form() as fields:
             basis = catalog.require_basis(str(fields.get("basis", "")))
-            if action in {"publish", "review", "edit"} and fields.get("source_checked") != "1":
+            if action in {"publish", "edit"} and fields.get("source_checked") != "1":
                 raise HTTPException(422, "Подтвердите проверку источника")
             if action in catalog.TRANSITIONS:
                 await catalog.moderate(db, user, card_id, number(fields.get("version")), action, basis=basis)
@@ -469,9 +480,7 @@ async def review_action(card_id: int, action: str, request: Request, db=Depends(
                 card = await catalog.get_card(db, card_id, lock=True)
                 if action != "comment":
                     catalog.check_version(card, number(fields.get("version")))
-                if action == "review" and card.status in {"draft", "published", "hidden"}:
-                    catalog.audit(db, card, action, user.id, basis)
-                elif action == "comment":
+                if action == "comment":
                     catalog.audit(db, card, action, user.id, basis)
                 elif action == "edit" and card.status != "removed":
                     for field, value in read_copy(fields).model_dump().items():

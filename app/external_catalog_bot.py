@@ -2,133 +2,25 @@
 
 import asyncio
 import logging
-from dataclasses import dataclass
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from aiogram import Bot
 from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions, Update
-from fastapi import HTTPException
-from sqlalchemy import func, select, text
+from aiogram.types import LinkPreviewOptions
+from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import insert
 
 from app.core.config import settings
 from app.db.session import AsyncSessionLocal, engine
-from app.models.external_catalog import ExternalBotCursor, ExternalBotDelivery, ExternalBotDesk, ExternalCard
+from app.models.external_catalog import ExternalBotCursor, ExternalBotDelivery
 from app.services import external_catalog as catalog
-from app.web.service_categories import slug_to_label
+from app.services.external_catalog_telegram import get_input
+from app.services.external_catalog_bot_actions import digest, prepare_reply, start_markup
 
 log = logging.getLogger(__name__)
 NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
-
-
-def callback(label, data):
-    return InlineKeyboardButton(text=label, callback_data=data)
-
-
-def keyboard(*buttons):
-    return InlineKeyboardMarkup(inline_keyboard=[[b] for b in buttons])
-
-
-def start_markup():
-    return keyboard(callback("Начать", "start"), callback("Продолжить", "continue"))
-
-
-@dataclass
-class Reply:
-    text: str
-    markup: InlineKeyboardMarkup
-    unauthorized: bool = False
-
-
-async def digest(db):
-    count = await db.scalar(select(func.count()).select_from(catalog.queue_query().order_by(None).subquery()))
-    return f"Общая очередь\nКарточек к проверке: {count}."
-
-
-async def desk_card(db, user, *, resume=False, exclude=None):
-    stmt = catalog.queue_query()
-    if resume:
-        desk = await db.get(ExternalBotDesk, user.id)
-        if desk:
-            card = await db.scalar(stmt.where(ExternalCard.id == desk.card_id))
-            if card:
-                return card
-    if exclude is not None:
-        stmt = stmt.where(ExternalCard.id != exclude)
-    card = await db.scalar(stmt.limit(1))
-    if card:
-        row = insert(ExternalBotDesk).values(actor_id=user.id, card_id=card.id)
-        await db.execute(row.on_conflict_do_update(
-            index_elements=[ExternalBotDesk.actor_id], set_={"card_id": row.excluded.card_id},
-        ))
-    return card
-
-
-async def card_reply(db, user, card, *, actions=True):
-    buttons = [
-        InlineKeyboardButton(text="Открыть на Руми",
-                             url=catalog.absolute_url(f"/external/moderation/{card.id}"))
-    ]
-    if actions:
-        buttons.extend(
-            callback(catalog.TRANSITIONS[key][2], f"do:{card.id}:{card.version}:{key}")
-            for key in await catalog.available_actions(db, card, user.id, telegram=True)
-        )
-        buttons.append(callback("Обновить статус", f"refresh:{card.id}"))
-    buttons.append(callback("Продолжить", f"next:{card.id}"))
-    return Reply(
-        f"Черновик №{card.id}\n{card.city}\n{slug_to_label(card.category)}\n{catalog.STATUS_LABELS[card.status]}",
-        keyboard(*buttons),
-    )
-
-
-async def prepare_reply(db, update):
-    callback_query = update.callback_query
-    message = callback_query.message if callback_query else update.message
-    sender = callback_query.from_user if callback_query else getattr(message, "from_user", None)
-    if not message or not sender or message.chat.type != "private":
-        return None
-    user = await catalog.telegram_moderator(db, sender.id, message.chat.id)
-    if not user:
-        return Reply("Доступ закрыт", keyboard(), unauthorized=True) if callback_query else None
-
-    if not callback_query:
-        command = (message.text or "").split(maxsplit=1)
-        if command and command[0].split("@")[0] in {"/start", "/status"}:
-            return Reply(await digest(db), start_markup())
-        return None
-
-    parts = (callback_query.data or "").split(":")
-    command = parts[0]
-    try:
-        if command in {"start", "continue", "next"}:
-            exclude = int(parts[1]) if command == "next" else None
-            card = await desk_card(db, user, resume=command == "continue", exclude=exclude)
-            if card:
-                return await card_reply(db, user, card)
-            return Reply("В очереди пока нет следующей карточки.", start_markup())
-        if command in {"do", "refresh"}:
-            card_id = int(parts[1])
-            if not 0 < card_id < 2**31:
-                raise ValueError
-            if command == "do":
-                _, _, version, action = parts
-                try:
-                    card = await catalog.moderate(db, user, card_id, int(version), action,
-                                                  channel="telegram", commit=False)
-                except HTTPException as error:
-                    if error.status_code != 409:
-                        raise
-                    card = await catalog.get_card(db, card_id)
-                return await card_reply(db, user, card, actions=False)
-            card = await catalog.get_card(db, card_id)
-            return await card_reply(db, user, card)
-    except (ValueError, IndexError, HTTPException):
-        return Reply("Карточка недоступна.", start_markup())
-    return None
 
 
 async def process_update(bot, update, sessions=AsyncSessionLocal):
@@ -141,22 +33,32 @@ async def process_update(bot, update, sessions=AsyncSessionLocal):
         reply = await prepare_reply(db, update)
         cursor.offset = update.update_id + 1
         await db.commit()
-    try:
-        cq = update.callback_query
-        if cq:
+    cq = update.callback_query
+    if cq:
+        try:
             await bot.answer_callback_query(cq.id, text=reply.text if reply and reply.unauthorized else None,
                                             show_alert=bool(reply and reply.unauthorized))
-            if reply and not reply.unauthorized:
-                await bot.edit_message_text(reply.text, chat_id=cq.message.chat.id, message_id=cq.message.message_id,
-                                            reply_markup=reply.markup, link_preview_options=NO_PREVIEW)
-        elif reply and update.message:
-            await bot.send_message(update.message.chat.id, reply.text, reply_markup=reply.markup)
-    except TelegramBadRequest as error:
-        if "message is not modified" in error.message.lower():
+        except TelegramBadRequest:
+            # Ответ на callback может устареть, а смену состояния всё равно нужно показать.
+            pass
+    if not reply or reply.unauthorized:
+        return
+    chat_id = cq.message.chat.id if cq else update.message.chat.id
+    if cq and not reply.prompt_nonce:
+        try:
+            await bot.edit_message_text(reply.text, chat_id=chat_id, message_id=cq.message.message_id,
+                                        reply_markup=reply.markup, link_preview_options=NO_PREVIEW)
             return
-        # Старое или неизменившееся сообщение можно обновить через /status.
-        if reply and not reply.unauthorized and update.callback_query:
-            await bot.send_message(update.callback_query.message.chat.id, reply.text, reply_markup=reply.markup)
+        except TelegramBadRequest as error:
+            if "message is not modified" in error.message.lower():
+                return
+    sent = await bot.send_message(chat_id, reply.text, reply_markup=reply.markup, protect_content=True)
+    if reply.prompt_nonce:
+        async with sessions() as db:
+            row = await get_input(db, reply.actor_id, lock=True)
+            if row and row.nonce == reply.prompt_nonce:
+                row.prompt_message_id = sent.message_id
+                await db.commit()
 
 
 async def deliver_digest(bot, now, sessions=AsyncSessionLocal):
@@ -179,7 +81,7 @@ async def deliver_digest(bot, now, sessions=AsyncSessionLocal):
         # При неизвестном результате повтор мог бы доставить вторую сводку.
         state = "sent"
         try:
-            await bot.send_message(chat_id, summary, reply_markup=start_markup())
+            await bot.send_message(chat_id, summary, reply_markup=start_markup(), protect_content=True)
         except TelegramRetryAfter:
             state = "retry"
         except (TelegramForbiddenError, TelegramBadRequest):

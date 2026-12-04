@@ -163,14 +163,7 @@ def queue_query():
     return stmt.order_by(pending_request().desc(), ExternalCard.announced_on.desc(), ExternalCard.id)
 
 
-async def review_basis(db, card, actor_id):
-    return await db.scalar(select(ExternalEvent.basis).where(
-        ExternalEvent.card_id == card.id, ExternalEvent.version == card.version,
-        ExternalEvent.actor_id == actor_id, ExternalEvent.action == "review",
-    ).order_by(ExternalEvent.id.desc()).limit(1))
-
-
-async def available_actions(db, card, actor_id, *, telegram=False):
+async def available_actions(db, card):
     actions = [key for key, (statuses, _, _) in TRANSITIONS.items() if card.status in statuses]
     if card.status == "hidden" and "publish" in actions:
         removal_open = await db.scalar(select(exists().where(
@@ -179,11 +172,6 @@ async def available_actions(db, card, actor_id, *, telegram=False):
         )))
         if removal_open:
             actions.remove("publish")
-    if not telegram:
-        return actions
-    actions = [action for action in actions if action != "reopen"]
-    if {"publish", "hide"}.intersection(actions) and not await review_basis(db, card, actor_id):
-        actions = [action for action in actions if action not in {"publish", "hide"}]
     return actions
 
 
@@ -203,10 +191,8 @@ async def moderate(db, user, card_id, version, action, *, basis="", channel="web
     require_moderator(user)
     card = await get_card(db, card_id, lock=True)
     check_version(card, version)
-    if action not in await available_actions(db, card, user.id, telegram=channel == "telegram"):
+    if action not in await available_actions(db, card):
         raise HTTPException(409, f"Действие недоступно. Статус: {STATUS_LABELS[card.status]}")
-    if channel == "telegram":
-        basis = await review_basis(db, card, user.id) if action != "skip" else "Пропущено в общей очереди"
     basis = require_basis(basis)
     card.status = TRANSITIONS[action][1]
     changed(db, card, action, user.id, basis, channel)
@@ -217,17 +203,17 @@ async def moderate(db, user, card_id, version, action, *, basis="", channel="web
     return card
 
 
-async def remove_card(db, card, actor_id, basis, *, action="remove"):
+async def remove_card(db, card, actor_id, basis, *, action="remove", channel="web"):
     card.status = "removed"
     card.salon_id = None
-    changed(db, card, action, actor_id, basis)
+    changed(db, card, action, actor_id, basis, channel)
     # Снятие завершает все обращения по карточке и блокирует повторную публикацию.
     pending = await db.scalars(select(ExternalRequest).where(
         ExternalRequest.card_id == card.id, ExternalRequest.decision.is_(None),
     ))
     for ticket in pending:
         ticket.decision = "approved" if ticket.kind == "removal" else "rejected"
-        audit(db, card, "close_request", actor_id, f"Обращение №{ticket.id}: {ticket.decision}")
+        audit(db, card, "close_request", actor_id, f"Обращение №{ticket.id}: {ticket.decision}", channel)
 
 
 async def request_card(db, user, card_id, kind, basis, vk_id=None):
@@ -261,18 +247,21 @@ async def request_card(db, user, card_id, kind, basis, vk_id=None):
     return "queued"
 
 
-async def close_other_claims(db, card, actor_id):
+async def close_other_claims(db, card, actor_id, *, channel="web"):
     pending = await db.scalars(select(ExternalRequest).where(
         ExternalRequest.card_id == card.id, ExternalRequest.kind == "claim",
         ExternalRequest.decision.is_(None),
     ))
     for ticket in pending:
         ticket.decision = "approved" if ticket.user_id == card.owner_id else "rejected"
-        audit(db, card, "close_request", actor_id, f"Обращение №{ticket.id}: {ticket.decision}")
+        audit(db, card, "close_request", actor_id, f"Обращение №{ticket.id}: {ticket.decision}", channel)
 
 
-async def resolve_request(db, user, card, request_id, decision, basis):
+async def resolve_request(db, user, card, request_id, decision, basis, *, channel="web", commit=True):
     require_moderator(user)
+    basis = require_basis(basis)
+    if decision not in {"approved", "rejected"}:
+        raise HTTPException(422, "Действие недоступно")
     ticket = await db.scalar(select(ExternalRequest).where(
         ExternalRequest.id == request_id, ExternalRequest.card_id == card.id,
         ExternalRequest.decision.is_(None),
@@ -285,12 +274,15 @@ async def resolve_request(db, user, card, request_id, decision, basis):
             raise HTTPException(409, "Подтверждение владения недоступно")
         card.owner_id = requester.id
     ticket.decision = decision
-    changed(db, card, f"{ticket.kind}_{decision}", user.id, f"Обращение №{ticket.id}. {basis}")
+    changed(db, card, f"{ticket.kind}_{decision}", user.id, f"Обращение №{ticket.id}. {basis}", channel)
     if decision == "approved" and ticket.kind == "claim":
-        await close_other_claims(db, card, user.id)
+        await close_other_claims(db, card, user.id, channel=channel)
     if decision == "approved" and ticket.kind == "removal":
-        await remove_card(db, card, user.id, basis)
-    await db.commit()
+        await remove_card(db, card, user.id, basis, channel=channel)
+    if commit:
+        await db.commit()
+    else:
+        await db.flush()
 
 
 async def owned_salons(db, user_id):

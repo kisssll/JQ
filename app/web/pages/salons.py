@@ -521,7 +521,7 @@ def render_card(
     )
 
 
-def render_external_card(card) -> str:
+def render_external_card(card, *, readonly=False) -> str:
     root = f"/external/{card['id']}"
     booking = bool(card["can_book"])
     actions = []
@@ -535,13 +535,23 @@ def render_external_card(card) -> str:
     if not card["confirmed"]:
         links.append(f'<a href="{root}/claim">Это мой профиль</a>')
     links.append(f'<a href="{root}/removal">Запросить снятие</a>')
+    name = html.escape(card["name"])
+    title = name if readonly else f'<a href="{root}">{name}</a>'
+    if readonly:
+        actions = [
+            ui.button("Записаться", disabled=True) if booking else "",
+            ui.button("Открыть источник", kind="secondary" if booking else "primary", disabled=True),
+        ]
+        links = [f'<span class="r-muted">{label}</span>' for label in (
+            ("Это мой профиль", "Запросить снятие") if not card["confirmed"] else ("Запросить снятие",)
+        )]
     status = "" if card["confirmed"] else ui.status("Профиль не подтверждён", "neutral")
     place = html.escape(card["city"])
     category = html.escape(slug_to_label(card["category"]))
     return (
         '<article class="salon-card r-card external-catalog-card">'
         f'<div class="external-catalog-card__intro"><h2 class="r-card__title">'
-        f'<a href="{root}">{html.escape(card["name"])}</a></h2>'
+        f'{title}</h2>'
         f'<p class="r-muted">{place} · {category} · <time datetime="{card["announced_on"]}">'
         f'{card["announced_on"]:%d.%m.%Y}</time></p>{status}</div>'
         f'<p class="r-card__text">{html.escape(card["description"])}</p>'

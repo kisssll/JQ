@@ -86,3 +86,19 @@ class ExternalBotDesk(Base):
 
     actor_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     card_id: Mapped[int] = mapped_column(ForeignKey("external_cards.id"))
+
+
+class ExternalBotInput(Base):
+    """Текущий ввод модератора, привязанный к версии карточки и сообщению."""
+
+    __tablename__ = "external_bot_inputs"
+
+    actor_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    card_id: Mapped[int] = mapped_column(ForeignKey("external_cards.id"))
+    version: Mapped[int]
+    kind: Mapped[str] = mapped_column(String(24))
+    nonce: Mapped[str] = mapped_column(String(24))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ticket_id: Mapped[int | None] = mapped_column(ForeignKey("external_card_requests.id"))
+    prompt_message_id: Mapped[int | None] = mapped_column(BigInteger)
+    card_message_id: Mapped[int | None] = mapped_column(BigInteger)

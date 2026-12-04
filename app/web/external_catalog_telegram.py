@@ -1,0 +1,232 @@
+"""Мини-приложение получает только те данные, которые нужны открытому действию."""
+
+import json
+import secrets
+
+from aiogram import Bot
+from aiogram.client.session.aiohttp import AiohttpSession
+from aiogram.exceptions import TelegramAPIError
+from aiogram.types import LinkPreviewOptions
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse
+
+from app.core.config import settings
+from app.core.limiter import limiter
+from app.db.session import get_db
+from app.services import external_catalog as catalog
+from app.services import external_catalog_telegram as tg
+from app.services.external_catalog_bot_actions import card_reply, open_ticket
+
+router = APIRouter()
+PRIVATE = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer"}
+
+MINI_HTML = """<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Карточка Руми</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style nonce="__NONCE__">
+body { font: 1rem system-ui; margin: 0; color: var(--tg-theme-text-color, CanvasText);
+       background: var(--tg-theme-bg-color, Canvas); }
+main { max-width: 32rem; margin-inline: auto; padding: 1.25rem; overflow-wrap: anywhere; }
+label, input, button { display: block; margin-block: .6rem; }
+input, button { box-sizing: border-box; max-width: 100%; padding: .6rem; font: inherit; }
+input { width: 100%; }
+a { display: block; margin-block: .75rem; color: var(--tg-theme-link-color, LinkText); }
+#details { white-space: pre-wrap; }
+[hidden] { display: none; }
+</style></head>
+<body><main>
+<h1 id="title">Карточка Руми</h1>
+<p id="status" role="status">Проверяем доступ…</p>
+<p id="details" hidden></p>
+<div id="links"></div>
+<form id="name-form" hidden>
+<label for="name">Публичное имя или название</label>
+<input id="name" required minlength="2" maxlength="120" autocomplete="off">
+<button id="save" type="submit">Сохранить</button>
+</form>
+<button id="close" type="button">Закрыть</button>
+</main>
+<script nonce="__NONCE__">
+const webApp = window.Telegram?.WebApp;
+const status = document.getElementById('status');
+const heading = document.getElementById('title');
+const details = document.getElementById('details');
+const links = document.getElementById('links');
+const form = document.getElementById('name-form');
+const nameInput = document.getElementById('name');
+const save = document.getElementById('save');
+const grant = new URLSearchParams(location.search).get('grant');
+webApp?.ready();
+document.getElementById('close').addEventListener('click', () => webApp?.close());
+
+async function request(extra = {}) {
+    const response = await fetch('/external/tg/data', {
+        method: 'POST', credentials: 'omit', cache: 'no-store',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({grant, init_data: webApp.initData, ...extra}),
+    });
+    const data = await response.json();
+    if (!response.ok) {
+        const error = new Error(typeof data.detail === 'string' ? data.detail : 'Повторите попытку.');
+        error.status = response.status;
+        throw error;
+    }
+    return data;
+}
+
+async function start() {
+    if (!webApp?.initData || !grant) {
+        status.textContent = 'Откройте свежую кнопку из личного чата с ботом.';
+        return;
+    }
+    try {
+        const data = await request();
+        heading.textContent = data.title;
+        status.textContent = '';
+        if (data.details) {
+            details.textContent = data.details;
+            details.hidden = false;
+        }
+        if (data.name !== undefined) {
+            nameInput.value = data.name;
+            form.hidden = false;
+        }
+        for (const link of data.links || []) {
+            const item = document.createElement('a');
+            item.textContent = link.label;
+            item.href = link.url;
+            item.rel = 'noopener noreferrer';
+            item.addEventListener('click', event => {
+                if (webApp.openLink) {
+                    event.preventDefault();
+                    webApp.openLink(link.url);
+                }
+            });
+            links.append(item);
+        }
+    } catch (error) {
+        status.textContent = error.message || 'Не удалось открыть карточку.';
+    }
+}
+
+form.addEventListener('submit', async event => {
+    event.preventDefault();
+    save.disabled = true;
+    try {
+        const data = await request({value: nameInput.value});
+        form.hidden = true;
+        nameInput.value = '';
+        status.textContent = data.message;
+    } catch (error) {
+        status.textContent = error.message || 'Не удалось сохранить имя.';
+        if (error.status === 403 || error.status === 409) {
+            form.hidden = true;
+            nameInput.value = '';
+        }
+    } finally {
+        save.disabled = false;
+    }
+});
+start();
+</script></body></html>"""
+
+
+@router.get(tg.MINI_PATH, response_class=HTMLResponse)
+async def mini_page():
+    catalog.gate()
+    nonce = secrets.token_urlsafe(18)
+    return HTMLResponse(MINI_HTML.replace("__NONCE__", nonce), headers={
+        **PRIVATE,
+        "Content-Security-Policy": (
+            "default-src 'none'; script-src https://telegram.org 'nonce-" + nonce + "'; "
+            "style-src 'nonce-" + nonce + "'; connect-src 'self'; base-uri 'none'; "
+            "form-action 'none'; frame-ancestors https://web.telegram.org"
+        ),
+    })
+
+
+async def mini_body(request):
+    if request.headers.get("content-type", "").partition(";")[0] != "application/json":
+        raise HTTPException(415, "Откройте форму из бота")
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > 12_000:
+            raise HTTPException(413, "Слишком длинный запрос")
+        body.extend(chunk)
+    try:
+        data = json.loads(body)
+        if not isinstance(data, dict) or set(data) - {"grant", "init_data", "value"}:
+            raise ValueError
+        if not all(isinstance(data.get(key), str) for key in ("grant", "init_data")):
+            raise ValueError
+        if "value" in data and not isinstance(data["value"], str):
+            raise ValueError
+        return data
+    except (ValueError, UnicodeError):
+        raise HTTPException(422, "Откройте форму из бота") from None
+
+
+async def refresh_name_message(db, user, card, sender, message_id):
+    """Отредактировать только исходное сообщение в личном чате модератора."""
+    if not message_id:
+        return False
+    reply = await card_reply(db, user, card, notice="Публичное имя сохранено.")
+    try:
+        async with Bot(settings.EXTERNAL_CATALOG_BOT_TOKEN,
+                       session=AiohttpSession(proxy=settings.TG_PROXY_URL or None, timeout=8)) as bot:
+            await bot.edit_message_text(reply.text, chat_id=sender, message_id=message_id, reply_markup=reply.markup,
+                                        link_preview_options=LinkPreviewOptions(is_disabled=True))
+        return True
+    except TelegramAPIError:
+        # Изменение уже сохранено. Повторный ввод с прежней формы закрыт.
+        return False
+
+
+@router.post(tg.MINI_PATH + "/data")
+@limiter.limit("30/minute")
+async def mini_data(request: Request, db=Depends(get_db)):
+    catalog.gate()
+    data = await mini_body(request)
+    sender = tg.telegram_sender(data["init_data"])
+    user = await catalog.telegram_moderator(db, sender, sender)
+    catalog.require_moderator(user)
+    purpose, card_id, version, argument = tg.verify_launch(data["grant"], user.id)
+    value = data.get("value")
+    if value is not None and purpose != "name":
+        raise HTTPException(403, "Этот экран открыт для просмотра")
+    pending = await tg.get_input(db, user.id, lock=True) if purpose == "name" else None
+    card = await catalog.get_card(db, card_id, lock=value is not None)
+    catalog.check_version(card, version)
+    if card.status == "removed":
+        raise HTTPException(409, "Карточка снята")
+    if purpose == "name":
+        if not tg.prompt_active(pending) or (pending.kind, pending.card_id, pending.version, pending.nonce) != (
+            "name", card_id, version, argument,
+        ):
+            raise HTTPException(409, "Форма закрыта. Откройте поле ещё раз из карточки бота.")
+        if value is None:
+            return JSONResponse({"title": "Публичное имя", "name": card.name}, headers=PRIVATE)
+        tg.edit_field(db, user, card, "name", value)
+        message_id = pending.card_message_id
+        await db.delete(pending)
+        await db.commit()
+        refreshed = await refresh_name_message(db, user, card, sender, message_id)
+        message = "Имя сохранено. Карточка в чате обновлена." if refreshed else "Имя сохранено. Нажмите «Продолжить» в чате."
+        return JSONResponse({"message": message}, headers=PRIVATE)
+    if purpose == "source":
+        if card.synthetic:
+            return JSONResponse({"title": "Вымышленное объявление",
+                                 "details": f"Тестовый источник №{card.id}\n{card.description}"}, headers=PRIVATE)
+        profile, post = tg.source_links(card)
+        links = [{"label": "Открыть объявление в VK", "url": post}] if post else []
+        links.append({"label": "Открыть страницу в VK", "url": profile})
+        return JSONResponse({"title": "Оригинал в VK", "links": links}, headers=PRIVATE)
+    if not argument.isdecimal() or not 0 < int(argument) < 2**31:
+        raise HTTPException(403)
+    ticket = await open_ticket(db, card, int(argument))
+    return JSONResponse({
+        "title": f"Обращение №{ticket.id}",
+        "details": f"Аккаунт Руми №{ticket.user_id or 'удалён'}\n\n{ticket.basis}",
+    }, headers=PRIVATE)

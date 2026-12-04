@@ -238,5 +238,8 @@ app.include_router(directions_router)
 app.include_router(max_auth_router)
 from app.web.external_catalog import router as external_catalog_router
 
+from app.web.external_catalog_telegram import router as external_catalog_telegram_router
+
 app.include_router(external_catalog_router, include_in_schema=False)
+app.include_router(external_catalog_telegram_router, include_in_schema=False)
 app.include_router(web_router, include_in_schema=False)
