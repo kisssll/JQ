@@ -1,0 +1,311 @@
+"""Переходы внешней карточки. Веб и Telegram используют одну транзакцию на действие."""
+
+from datetime import date
+import re
+from typing import Annotated, Literal
+
+from fastapi import HTTPException
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy import exists, or_, select
+from sqlalchemy.dialects.postgresql import insert
+
+from app.core.config import settings
+from app.models.external_catalog import ExternalCard, ExternalEvent, ExternalRequest
+from app.models.models import Salon, SalonMember, SalonRole, User
+from app.web.cities import normalize_city
+
+HAIR_CATEGORIES = {
+    "strizhki", "okrashivanie", "ukladka", "narashchivanie_volos", "boroda",
+}
+STATUS_LABELS = {
+    "draft": "Черновик", "published": "Опубликован", "skipped": "Пропущен",
+    "hidden": "Скрыт", "removed": "Снят",
+}
+TRANSITIONS = {
+    "publish": ({"draft", "hidden"}, "published", "Опубликовать"),
+    "skip": ({"draft"}, "skipped", "Пропустить"),
+    "hide": ({"published"}, "hidden", "Скрыть"),
+    "reopen": ({"skipped"}, "draft", "Вернуть в очередь"),
+}
+
+
+class CardCopy(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(min_length=2, max_length=120)
+    city: str = Field(min_length=2, max_length=100)
+    category: Literal["strizhki", "okrashivanie", "ukladka", "narashchivanie_volos", "boroda"]
+    announced_on: date
+    description: str = Field(min_length=12, max_length=420)
+
+    @model_validator(mode="after")
+    def normalize(self):
+        city = normalize_city(self.city)
+        if not city:
+            raise ValueError("Город должен быть в справочнике Руми")
+        self.city = city
+        if self.announced_on > date.today() or re.search(r"[\x00-\x08\x0b-\x1f\x7f]", self.name + self.description):
+            raise ValueError("Проверьте дату и текст карточки")
+        return self
+
+
+class Candidate(CardCopy):
+    kind: Literal["person", "organization"]
+    vk_id: Annotated[int, Field(gt=0, le=2**63 - 1, strict=True)]
+    synthetic: bool
+    source_post: str | None = Field(default=None, pattern=r"^wall-?[1-9][0-9]{0,18}_[1-9][0-9]{0,18}$")
+
+    @model_validator(mode="after")
+    def synthetic_source(self):
+        if self.synthetic and self.source_post:
+            raise ValueError("У вымышленного профиля нет объявления ВКонтакте")
+        if self.synthetic != (self.vk_id >= 9_000_000_000_000_000_000):
+            raise ValueError("Для вымышленных источников предусмотрен отдельный диапазон VK ID")
+        return self
+
+    @property
+    def source_url(self):
+        if self.source_post:
+            return f"https://vk.com/{self.source_post}"
+        prefix = "id" if self.kind == "person" else "club"
+        return f"https://vk.com/{prefix}{self.vk_id}"
+
+
+def gate():
+    if not settings.EXTERNAL_CATALOG_ENABLED:
+        raise HTTPException(404)
+
+
+def in_pilot(card):
+    return card.synthetic or settings.EXTERNAL_CATALOG_ALLOW_REAL
+
+
+def is_moderator(user):
+    return bool(user and user.is_active and user.id in settings.EXTERNAL_CATALOG_MODERATORS.values())
+
+
+def require_moderator(user):
+    gate()
+    if not is_moderator(user):
+        raise HTTPException(403, "Требуется доступ к модерации")
+
+
+async def telegram_moderator(db, sender_id, chat_id):
+    actor_id = settings.EXTERNAL_CATALOG_MODERATORS.get(sender_id)
+    if not settings.EXTERNAL_CATALOG_ENABLED or sender_id != chat_id or not actor_id:
+        return None
+    user = await db.get(User, actor_id)
+    return user if is_moderator(user) else None
+
+
+def audit(db, card, action, actor_id, basis, channel="web"):
+    db.add(ExternalEvent(card_id=card.id, actor_id=actor_id, version=card.version,
+                         action=action, basis=basis, channel=channel))
+
+
+def changed(db, card, action, actor_id, basis, channel="web"):
+    card.version += 1
+    audit(db, card, action, actor_id, basis, channel)
+
+
+async def get_card(db, card_id, *, lock=False):
+    gate()
+    stmt = select(ExternalCard).where(ExternalCard.id == card_id)
+    if lock:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    card = await db.scalar(stmt)
+    if not card or not in_pilot(card):
+        raise HTTPException(404, "Карточка недоступна")
+    return card
+
+
+async def import_candidates(db, candidates):
+    gate()
+    if any(not c.synthetic for c in candidates) and not settings.EXTERNAL_CATALOG_ALLOW_REAL:
+        raise HTTPException(403, "Доступен импорт вымышленных профилей")
+    results = []
+    # Единый порядок блокировок для параллельных пакетных импортов.
+    for candidate in sorted(candidates, key=lambda c: (c.kind, c.vk_id)):
+        values = candidate.model_dump(exclude={"source_post"}) | {"source_url": candidate.source_url}
+        inserted = await db.scalar(
+            insert(ExternalCard).values(**values)
+            .on_conflict_do_nothing(constraint="uq_external_card_source").returning(ExternalCard)
+        )
+        if inserted:
+            audit(db, inserted, "import", None, "Получен черновик из Lead Finder", "import")
+            results.append((inserted, "created"))
+            continue
+        card = await db.scalar(select(ExternalCard).where(
+            ExternalCard.kind == candidate.kind, ExternalCard.vk_id == candidate.vk_id,
+        ).with_for_update().execution_options(populate_existing=True))
+        if card.synthetic != candidate.synthetic:
+            raise HTTPException(409, "Источник уже есть в другом режиме пилота")
+        if card.status in {"draft", "skipped"} and any(getattr(card, k) != v for k, v in values.items()):
+            for key, value in values.items():
+                setattr(card, key, value)
+            card.status = "draft"
+            changed(db, card, "import", None, "Lead Finder обновил черновик", "import")
+            results.append((card, "updated"))
+        else:
+            results.append((card, "unchanged"))
+    await db.commit()
+    return [{"id": c.id, "status": c.status, "result": result} for c, result in results]
+
+
+def pending_request():
+    return exists().where(ExternalRequest.card_id == ExternalCard.id, ExternalRequest.decision.is_(None))
+
+
+def queue_query():
+    stmt = select(ExternalCard).where(or_(ExternalCard.status == "draft", pending_request()))
+    if not settings.EXTERNAL_CATALOG_ALLOW_REAL:
+        stmt = stmt.where(ExternalCard.synthetic.is_(True))
+    return stmt.order_by(pending_request().desc(), ExternalCard.announced_on.desc(), ExternalCard.id)
+
+
+async def review_basis(db, card, actor_id):
+    return await db.scalar(select(ExternalEvent.basis).where(
+        ExternalEvent.card_id == card.id, ExternalEvent.version == card.version,
+        ExternalEvent.actor_id == actor_id, ExternalEvent.action == "review",
+    ).order_by(ExternalEvent.id.desc()).limit(1))
+
+
+async def available_actions(db, card, actor_id, *, telegram=False):
+    actions = [key for key, (statuses, _, _) in TRANSITIONS.items() if card.status in statuses]
+    if card.status == "hidden" and "publish" in actions:
+        removal_open = await db.scalar(select(exists().where(
+            ExternalRequest.card_id == card.id, ExternalRequest.kind == "removal",
+            ExternalRequest.decision.is_(None),
+        )))
+        if removal_open:
+            actions.remove("publish")
+    if not telegram:
+        return actions
+    actions = [action for action in actions if action != "reopen"]
+    if {"publish", "hide"}.intersection(actions) and not await review_basis(db, card, actor_id):
+        actions = [action for action in actions if action not in {"publish", "hide"}]
+    return actions
+
+
+def check_version(card, version):
+    if card.version != version:
+        raise HTTPException(409, f"Карточка изменилась. Статус: {STATUS_LABELS[card.status]}")
+
+
+def require_basis(basis):
+    basis = basis.strip()
+    if not 3 <= len(basis) <= 1500 or "\0" in basis:
+        raise HTTPException(422, "Укажите основание (от 3 до 1500 знаков)")
+    return basis
+
+
+async def moderate(db, user, card_id, version, action, *, basis="", channel="web", commit=True):
+    require_moderator(user)
+    card = await get_card(db, card_id, lock=True)
+    check_version(card, version)
+    if action not in await available_actions(db, card, user.id, telegram=channel == "telegram"):
+        raise HTTPException(409, f"Действие недоступно. Статус: {STATUS_LABELS[card.status]}")
+    if channel == "telegram":
+        basis = await review_basis(db, card, user.id) if action != "skip" else "Пропущено в общей очереди"
+    basis = require_basis(basis)
+    card.status = TRANSITIONS[action][1]
+    changed(db, card, action, user.id, basis, channel)
+    if commit:
+        await db.commit()
+    else:
+        await db.flush()
+    return card
+
+
+async def remove_card(db, card, actor_id, basis, *, action="remove"):
+    card.status = "removed"
+    card.salon_id = None
+    changed(db, card, action, actor_id, basis)
+    # Снятие завершает все обращения по карточке и блокирует повторную публикацию.
+    pending = await db.scalars(select(ExternalRequest).where(
+        ExternalRequest.card_id == card.id, ExternalRequest.decision.is_(None),
+    ))
+    for ticket in pending:
+        ticket.decision = "approved" if ticket.kind == "removal" else "rejected"
+        audit(db, card, "close_request", actor_id, f"Обращение №{ticket.id}: {ticket.decision}")
+
+
+async def request_card(db, user, card_id, kind, basis, vk_id=None):
+    card = await get_card(db, card_id, lock=True)
+    if kind == "removal" and card.owner_id == user.id and card.status in {"published", "hidden"}:
+        await remove_card(db, card, user.id, "Снято подтверждённым владельцем")
+        await db.commit()
+        return "removed"
+    if card.status != "published" and not (kind == "removal" and card.status == "hidden"):
+        raise HTTPException(404, "Карточка недоступна")
+    if kind == "claim" and card.owner_id is not None:
+        if card.owner_id == user.id:
+            return "owner"
+        raise HTTPException(409, "У карточки уже есть подтверждённый владелец")
+    if kind == "claim" and card.kind == "person" and vk_id == card.vk_id:
+        card.owner_id = user.id
+        changed(db, card, "claim_vk", user.id, "Совпал VK ID из свежего входа")
+        await close_other_claims(db, card, user.id)
+        await db.commit()
+        return "owner"
+    already = await db.scalar(select(ExternalRequest.id).where(
+        ExternalRequest.card_id == card.id, ExternalRequest.user_id == user.id,
+        ExternalRequest.kind == kind, ExternalRequest.decision.is_(None),
+    ))
+    if already is None:
+        ticket = ExternalRequest(card_id=card.id, user_id=user.id, kind=kind, basis=require_basis(basis))
+        db.add(ticket)
+        await db.flush()
+        changed(db, card, f"request_{kind}", user.id, f"Открыто обращение №{ticket.id}")
+        await db.commit()
+    return "queued"
+
+
+async def close_other_claims(db, card, actor_id):
+    pending = await db.scalars(select(ExternalRequest).where(
+        ExternalRequest.card_id == card.id, ExternalRequest.kind == "claim",
+        ExternalRequest.decision.is_(None),
+    ))
+    for ticket in pending:
+        ticket.decision = "approved" if ticket.user_id == card.owner_id else "rejected"
+        audit(db, card, "close_request", actor_id, f"Обращение №{ticket.id}: {ticket.decision}")
+
+
+async def resolve_request(db, user, card, request_id, decision, basis):
+    require_moderator(user)
+    ticket = await db.scalar(select(ExternalRequest).where(
+        ExternalRequest.id == request_id, ExternalRequest.card_id == card.id,
+        ExternalRequest.decision.is_(None),
+    ))
+    if not ticket or card.status not in {"published", "hidden"}:
+        raise HTTPException(409, "Обращение уже закрыто")
+    if decision == "approved" and ticket.kind == "claim":
+        requester = await db.get(User, ticket.user_id) if ticket.user_id else None
+        if not requester or not requester.is_active or card.owner_id not in {None, requester.id}:
+            raise HTTPException(409, "Подтверждение владения недоступно")
+        card.owner_id = requester.id
+    ticket.decision = decision
+    changed(db, card, f"{ticket.kind}_{decision}", user.id, f"Обращение №{ticket.id}. {basis}")
+    if decision == "approved" and ticket.kind == "claim":
+        await close_other_claims(db, card, user.id)
+    if decision == "approved" and ticket.kind == "removal":
+        await remove_card(db, card, user.id, basis)
+    await db.commit()
+
+
+async def owned_salons(db, user_id):
+    return (await db.scalars(select(Salon).join(SalonMember, SalonMember.salon_id == Salon.id).where(
+        SalonMember.user_id == user_id, SalonMember.is_active.is_(True),
+        SalonMember.role == SalonRole.OWNER, Salon.is_active.is_(True),
+    ).order_by(Salon.name))).all()
+
+
+def absolute_url(path):
+    base = f"https://{settings.BEAUTY_HOST}" if settings.BEAUTY_HOST else settings.PUBLIC_BASE_URL
+    return base.rstrip("/") + path
+
+
+def public_card_sql(alias="e"):
+    """Алиас передаёт вызывающий запрос, пользовательских значений здесь нет."""
+    scope = "" if settings.EXTERNAL_CATALOG_ALLOW_REAL else f" AND {alias}.synthetic"
+    return f"{alias}.status = 'published'{scope}"

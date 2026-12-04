@@ -40,9 +40,11 @@ def _safe_redirect(target: str) -> str:
 def _sport_redirect(target: str) -> str:
     return safe_sport_redirect(target)
 
-def _set_auth_cookie(response: RedirectResponse, user_id: int) -> None:
+def _set_auth_cookie(
+    response: RedirectResponse, user_id: int, *, vk_oauth_id: int | None = None,
+) -> None:
     """Устанавливает cookie с JWT-токеном (используя create_access_token из security)."""
-    token = create_access_token(user_id)
+    token = create_access_token(user_id, vk_oauth_id=vk_oauth_id)
     response.set_cookie(
         key="access_token",
         value=token,

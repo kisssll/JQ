@@ -51,6 +51,7 @@ services:
       # ENVIRONMENT=production сознательно: staging должен вести себя как прод
       # (secure-cookie, HSTS, guard'ы). Отличия — только в .env.staging.
       ENVIRONMENT: production
+      EXTERNAL_CATALOG_ENABLED: ${EXTERNAL_CATALOG_ENABLED:-true}
       TZ: Asia/Novosibirsk
       COOKIE_SECURE: "true"
       STAGING_DATABASE_GUARD: "1"
@@ -98,6 +99,28 @@ services:
       redis:
         condition: service_healthy
     # HEALTHCHECK из Dockerfile проверяет HTTP /health — у бота его нет
+    healthcheck:
+      disable: true
+    restart: unless-stopped
+
+  # Отдельный поллер пилота. Без своего токена контейнер ждёт настройки.
+  external-catalog-bot:
+    image: rumi-app:staging
+    container_name: rumi-staging-external-catalog-bot
+    env_file: .env.staging
+    command: ["python", "-m", "app.external_catalog_bot"]
+    environment:
+      ENVIRONMENT: production
+      BEAUTY_HOST: ${STAGING_DOMAIN:-staging.201-24-60-247.sslip.io}
+      EXTERNAL_CATALOG_ENABLED: ${EXTERNAL_CATALOG_ENABLED:-true}
+      TZ: Asia/Novosibirsk
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      REDIS_URL: redis://redis:6379/0
+    logging: *default-logging
+    depends_on:
+      db:
+        condition: service_healthy
     healthcheck:
       disable: true
     restart: unless-stopped

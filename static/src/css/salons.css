@@ -629,3 +629,71 @@
 @media (prefers-reduced-motion: reduce) {
     #salons-list { transition: none; }
 }
+
+.external-catalog-card {
+    display: grid;
+    gap: 0.65rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.external-catalog-card p, .external-queue p {
+    margin: 0;
+}
+
+.external-catalog-card__intro {
+    display: grid;
+    justify-items: start;
+    gap: 0.3rem;
+}
+
+.external-actions, .external-catalog-card__links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1rem;
+    align-items: center;
+}
+
+.external-work, .external-form {
+    display: grid;
+    gap: 0.85rem;
+    align-items: start;
+    overflow-wrap: anywhere;
+}
+
+.external-work {
+    max-width: 48rem;
+    margin-inline: auto;
+    padding-block: 1.25rem 3rem;
+}
+
+.external-work > h1 {
+    font-size: clamp(1.7rem, 5vw, 2.5rem);
+}
+
+.external-form fieldset {
+    display: grid;
+    gap: 0.6rem;
+    min-width: 0;
+    border: 1px solid var(--color-border);
+    border-radius: 0.75rem;
+    padding: 0.75rem;
+}
+
+.external-form button, .external-work > a {
+    justify-self: start;
+}
+
+.external-form textarea {
+    resize: vertical;
+}
+
+.external-queue {
+    display: grid;
+    gap: 0.6rem;
+    padding-inline-start: 1.2rem;
+}
+
+.external-queue li span {
+    display: block;
+}

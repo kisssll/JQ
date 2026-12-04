@@ -18,6 +18,7 @@
 import base64
 import hashlib
 import logging
+import re
 import secrets
 import uuid
 
@@ -45,6 +46,8 @@ INFO_URL = "https://id.vk.ru/oauth2/user_info"
 # Скоуп: phone обязателен (наша модель телефон-центрична), email — бонус.
 # Имя/аватар VK отдаёт в user_info по умолчанию.
 SCOPE = "phone email"
+_PROOF_COOKIE = "vk_catalog_state"
+_CLAIM_PATH = re.compile(r"/external/[0-9]+/claim")
 _STATE_TTL = 600  # 10 минут на прохождение флоу
 
 
@@ -62,10 +65,12 @@ def _pkce_pair() -> tuple[str, str]:
     return verifier, challenge
 
 
-def _set_auth_cookie(response: RedirectResponse, user_id: int) -> None:
+def _set_auth_cookie(
+    response: RedirectResponse, user_id: int, *, vk_oauth_id: int | None = None,
+) -> None:
     from app.api.v1.endpoints.auth_web import _set_auth_cookie as _impl
 
-    _impl(response, user_id)
+    _impl(response, user_id, vk_oauth_id=vk_oauth_id)
 
 
 @router.get("/vk/start")
@@ -81,7 +86,8 @@ async def vk_start(request: Request):
     # Храним code_verifier по state (он же — CSRF-маркер, одноразовый).
     await r.set(f"oauth:vk:{state}", verifier, ex=_STATE_TTL)
     from app.services.auth_redirect import remember_for_oauth
-    await remember_for_oauth("vk", state, request.query_params.get("redirect"))
+    target = request.query_params.get("redirect") or ""
+    await remember_for_oauth("vk", state, target)
 
     from urllib.parse import urlencode
 
@@ -94,7 +100,11 @@ async def vk_start(request: Request):
         "code_challenge": challenge,
         "code_challenge_method": "S256",
     })
-    return RedirectResponse(url=f"{AUTH_URL}?{params}", status_code=302)
+    response = RedirectResponse(url=f"{AUTH_URL}?{params}", status_code=302)
+    if settings.EXTERNAL_CATALOG_ENABLED and _CLAIM_PATH.fullmatch(target):
+        response.set_cookie(_PROOF_COOKIE, state, max_age=_STATE_TTL, httponly=True,
+                            secure=settings.COOKIE_SECURE, samesite="lax", path="/api/v1/auth/vk/callback")
+    return response
 
 
 async def _exchange_code(code: str, code_verifier: str, device_id: str, redirect_uri: str) -> str | None:
@@ -145,7 +155,7 @@ async def vk_callback(
     # state одноразовый: нет в Redis (истёк/подделан/повторён) — отказ.
     # Значение = PKCE code_verifier для обмена кода.
     r = get_redis()
-    verifier = await r.get(f"oauth:vk:{state}") if state else None
+    verifier = await r.getdel(f"oauth:vk:{state}") if state else None
     if not verifier:
         from app.services.auth_redirect import failure_page_url
 
@@ -153,7 +163,6 @@ async def vk_callback(
             url=await failure_page_url("vk", state, "vk"),
             status_code=302,
         )
-    await r.delete(f"oauth:vk:{state}")
 
     if not code or not device_id:
         from app.services.auth_redirect import failure_page_url
@@ -220,6 +229,7 @@ async def vk_callback(
     except Exception:
         logger.exception("vk: vk_user_id не сохранён для user=%s", user.id)
         await db.rollback()
+        await db.refresh(user)
 
     if not user.is_active:
         from app.services.auth_redirect import failure_page_url
@@ -230,6 +240,14 @@ async def vk_callback(
         )
 
     from app.services.auth_redirect import pop_for_oauth
-    response = RedirectResponse(url=await pop_for_oauth("vk", state), status_code=302)
-    _set_auth_cookie(response, user.id)
+    target = await pop_for_oauth("vk", state)
+    response = RedirectResponse(url=target, status_code=302)
+    vk_oauth_id = None
+    if settings.EXTERNAL_CATALOG_ENABLED and _CLAIM_PATH.fullmatch(target):
+        if request.cookies.get(_PROOF_COOKIE) == state:
+            raw_id = str(profile.get("user_id") or "")
+            if re.fullmatch(r"[1-9][0-9]{0,18}", raw_id):
+                vk_oauth_id = int(raw_id)
+        response.delete_cookie(_PROOF_COOKIE, path="/api/v1/auth/vk/callback")
+    _set_auth_cookie(response, user.id, vk_oauth_id=vk_oauth_id)
     return response

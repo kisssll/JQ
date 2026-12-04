@@ -627,6 +627,7 @@ async def salons_page(request: Request, db: AsyncSession = Depends(get_db)):
     user = await get_current_user_from_cookie(request, db)
     from app.web.pages.salons import render_salons_page, parse_salon_query
     params = parse_salon_query(request, default_city=(getattr(user, "city", "") or ""))
+    params.include_external = True
     partial = request.query_params.get("partial") == "1"
     page_html = await render_salons_page(db, user, params, partial)
     return HTMLResponse(content=page_html)

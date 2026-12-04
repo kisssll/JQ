@@ -127,3 +127,36 @@ docker compose -p rumi-glitchtip -f docker-compose.glitchtip.yml --env-file .env
 **5.4 Алерт на новые ошибки.** В GlitchTip: проект → Alerts → notification на email (`DEFAULT_FROM_EMAIL`) или webhook в Telegram.
 
 **5.5 Внешний uptime-пинг.** Завести бесплатный монитор (UptimeRobot / healthchecks.io / Уптайм Робот) на `https://rrumi.ru/health` (ожидать `{"status":"ok"}`, интервал 1–5 мин) с оповещением на email/Telegram. Внешний — чтобы поймать и полное падение сервера (self-host мониторинг этого не увидит).
+
+## Пилот внешних карточек «Красота»
+
+На staging показ вымышленных карточек включён по умолчанию. Очередь
+`/external/moderation` проверяет доступ по индивидуальным аккаунтам Руми.
+`EXTERNAL_CATALOG_ENABLED=false` отключает выдачу, импорт и очередь.
+`EXTERNAL_CATALOG_ALLOW_REAL` по умолчанию выключен.
+
+В `.env.staging` задаются отдельный `EXTERNAL_CATALOG_BOT_TOKEN`,
+`EXTERNAL_CATALOG_MODERATORS` (JSON из двух пар Telegram user ID → Rumi user ID)
+и `EXTERNAL_CATALOG_IMPORT_KEY`. Оба сотрудника открывают личный чат тестового
+бота и нажимают «Начать». Дневная сводка идёт в `DEFAULT_TIMEZONE` в
+`EXTERNAL_CATALOG_DIGEST_HOUR`. Один токен обслуживает сервис
+`external-catalog-bot`. После проверки источника в Руми модератор сохраняет
+основание. Кнопка публикации появляется в Telegram по «Обновить статус».
+
+Импорт принимает пакет до 100 карточек в `POST /api/v1/external-catalog/import`
+с заголовком `X-External-Import-Key`. Для передачи отобранных лидов запускают
+`scripts/lead_finder_catalog_push.py --db <sqlite> --selection <json>`. Файл
+отбора содержит массив объектов с полями `id` (номер лида), `category`
+(слаг специализации Руми) и `description` (публичное описание своими словами).
+Параметр `--base-url` включает отправку. Для staging с Basic Auth скрипт
+читает `RUMI_STAGE_BASIC` из окружения. Телефон, переписка, имя для обращения
+и служебные поля Lead Finder в пакет не входят.
+
+Реальные карточки включаются после решения владельца о городах и составе пилота,
+проверки допустимости обработки и публикации, успешной приёмки живого тестового
+бота и проверки доступа обоих сотрудников. Затем оператор выставляет
+`EXTERNAL_CATALOG_ALLOW_REAL=true` в разрешённой среде и вручную проверяет
+источник и основание каждой публикации. Цель Метрики `external_catalog_source`
+считает переходы только после согласия, заявки и состоявшиеся подключения
+записи учитываются в агрегатах очереди. Сервисное уведомление готовится в Руми
+для ручной отправки сотрудником.

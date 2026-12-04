@@ -170,3 +170,13 @@ document.addEventListener('DOMContentLoaded', function () {
         { label: 'Принять', onClick: function () { answer(ACCEPT_ALL); } },
     ]);
 });
+
+// Делегирование нужно и для карточек, подгруженных фильтрами каталога.
+document.addEventListener('click', function (event) {
+    if (!event.target.closest('[data-external-source]')) return;
+    const store = storage();
+    const id = counterId();
+    if (store && readConsent(store) === ACCEPT_ALL && id && window.ym) {
+        window.ym(id, 'reachGoal', 'external_catalog_source');
+    }
+});
