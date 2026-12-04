@@ -74,15 +74,12 @@ export default function AdminReports({ slug, gyms, coaches, disciplines, current
   }, [page, path, slug]);
 
   return <section className="admin-reports">
-    <h1 className="adm-h">Аналитика</h1>
-    <label className="admin-field">Отчёт<select value={kind} onChange={(event) => { setPage(1); setKind(event.target.value as typeof kind); }}>
-      {finances && <option value="payments">Оплаты</option>}
-      {attendance && <option value="attendance">Посещаемость</option>}
-      {attendance && finances && <option value="trials">Пробные тренировки</option>}
-      {attendance && finances && <option value="trial-followups">Пробные без покупки</option>}
-      {finances && <option value="memberships">Абонементы</option>}
-      {finances && <option value="membership_sales">Продажи абонементов</option>}
-    </select></label>
+    <header className="adm-top">
+      <div><h1 className="adm-h">Аналитика</h1><p className="admin-hint">Данные по доходам, занятиям и клиентам.</p></div>
+      {data && "payments" in data && (kind === "membership_sales"
+        ? <a className="admin-secondary" href={`/api/v1/sport/organizations/${encodeURIComponent(slug)}${path}&format=xlsx`}>Скачать Excel</a>
+        : <a className="admin-secondary" href={`/api/v1/sport/organizations/${encodeURIComponent(slug)}${path}&format=csv`}>Скачать CSV</a>)}
+    </header>
     <form className="admin-editor admin-editor-grid admin-report-filters" onSubmit={(event) => {
       event.preventDefault();
       const fields = new FormData(event.currentTarget);
@@ -92,6 +89,14 @@ export default function AdminReports({ slug, gyms, coaches, disciplines, current
         discipline: String(fields.get("discipline") ?? ""), coach_id: String(fields.get("coach_id") ?? ""),
       });
     }}>
+      <label>Отчёт<select value={kind} onChange={(event) => { setPage(1); setKind(event.target.value as typeof kind); }}>
+        {finances && <option value="payments">Оплаты</option>}
+        {attendance && <option value="attendance">Посещаемость</option>}
+        {attendance && finances && <option value="trials">Пробные тренировки</option>}
+        {attendance && finances && <option value="trial-followups">Пробные без покупки</option>}
+        {finances && <option value="memberships">Абонементы</option>}
+        {finances && <option value="membership_sales">Продажи абонементов</option>}
+      </select></label>
       <label>С <input type="date" name="start" defaultValue={period.start} required /></label>
       <label>По <input type="date" name="end" defaultValue={period.end} required /></label>
       <label>Зал<select name="gym" defaultValue={period.gym}><option value="">Все залы</option>
@@ -111,29 +116,21 @@ export default function AdminReports({ slug, gyms, coaches, disciplines, current
     {!data && !error && <p role="status">Загружаем отчёт…</p>}
     {data && "payments" in data && <>
       {kind === "membership_sales" ? <>
-        <a className="admin-secondary" href={`/api/v1/sport/organizations/${encodeURIComponent(slug)}${path}&format=xlsx`}>Скачать Excel</a>
         <p>Покупок за период: {data.total}</p>
         {!data.total && <p>За выбранный период оплаченных абонементов нет.</p>}
       </> : <>
-      <a className="admin-secondary" href={`/api/v1/sport/organizations/${encodeURIComponent(slug)}${path}&format=csv`}>Скачать CSV</a>
-      {data.comparison && <div className="admin-editor">
-        <h2 className="adm-sub">Динамика поступлений{period.gym && ` · ${period.gym}`}</h2>
-        <dl>
-          <div><dt>Выбранный период</dt><dd>{money(data.summary.received)}</dd></div>
-          <div><dt>Предыдущий период ({data.comparison.start} — {data.comparison.end})</dt><dd>{money(data.comparison.received)}</dd></div>
-          <div><dt>Изменение</dt><dd>{data.summary.received > data.comparison.received ? "+" : ""}{money(data.summary.received - data.comparison.received)}</dd></div>
-        </dl>
-      </div>}
-      <div className="admin-report-panels">
-      {[{ name: period.gym || "Оплаты по залам", amounts: data.assigned }, { name: "Оплаты без привязки к залу", amounts: data.unassigned }].map(({ name, amounts }) => <div className="admin-editor" key={name}>
-        <h2 className="adm-sub">{name}</h2>
-        <dl>
-          <div><dt>Поступило за период</dt><dd>{money(amounts.received)}</dd></div>
-          <div><dt>Ожидается за месяцы периода</dt><dd>{money(amounts.pending)}</dd></div>
-          <div><dt>Из них просрочено</dt><dd>{money(amounts.overdue)}</dd></div>
-          <div><dt>Оплачено за абонементы месяцев периода</dt><dd>{money(amounts.paidForMonth)}</dd></div>
-        </dl>
-      </div>)}
+      {data.comparison && <dl className="kpis kpis-3 admin-report-comparison" aria-label="Динамика поступлений">
+        <div className="kpi"><dt>Поступило за период</dt><dd>{money(data.summary.received)}</dd><small>Выбранный период</small></div>
+        <div className="kpi"><dt>Предыдущий период</dt><dd>{money(data.comparison.received)}</dd><small>{data.comparison.start} — {data.comparison.end}</small></div>
+        <div className="kpi"><dt>Изменение</dt><dd>{data.summary.received > data.comparison.received ? "+" : ""}{money(data.summary.received - data.comparison.received)}</dd></div>
+      </dl>}
+      <div className="admin-data-panel admin-report-table">
+        <table aria-label="Поступления по залам за выбранный период">
+          <thead><tr><th scope="col">Зал</th><th scope="col">Поступило</th><th scope="col">Ожидается</th><th scope="col">Просрочено</th><th scope="col">За абонементы периода</th></tr></thead>
+          <tbody>{[{ name: period.gym || "Все залы", amounts: data.assigned }, { name: "Без привязки к залу", amounts: data.unassigned }].map(({ name, amounts }) =>
+            <tr key={name}><th scope="row">{name}</th><td>{money(amounts.received)}</td><td>{money(amounts.pending)}</td><td>{money(amounts.overdue)}</td><td>{money(amounts.paidForMonth)}</td></tr>
+          )}</tbody>
+        </table>
       </div>
       </>}
       {data.payments.length > 0 && <ul className="admin-report-list">

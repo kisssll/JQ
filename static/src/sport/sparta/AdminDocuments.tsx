@@ -6,7 +6,7 @@ type Agreement = { title: string; text: string; version: string };
 export type TrainingAgreements = Partial<Record<"adult" | "minor", Agreement>>;
 type DocumentData = { documents: ClubDocument[]; agreements: TrainingAgreements };
 
-export default function AdminDocuments({ slug, onSaved }: { slug: string; onSaved: (data: DocumentData) => void }) {
+export default function AdminDocuments({ slug, onSaved, showHeading = true }: { slug: string; onSaved: (data: DocumentData) => void; showHeading?: boolean }) {
   const [data, setData] = useState<DocumentData | null>(null);
   const [editing, setEditing] = useState<ClubDocument | null>(null);
   const [status, setStatus] = useState("");
@@ -49,7 +49,7 @@ export default function AdminDocuments({ slug, onSaved }: { slug: string; onSave
   }
 
   return <section>
-    <h1 className="adm-h">Документы</h1>
+    {showHeading && <h1 className="adm-h">Документы</h1>}
     {status && <p role="status" className="admin-hint">{status}</p>}
     {!data ? <p>Загружаем документы…</p> : <>
       <form className="admin-editor" onSubmit={saveDocument} key={editing?.id ?? "new"}>

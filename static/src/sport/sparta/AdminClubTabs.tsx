@@ -76,7 +76,7 @@ export function ClubSettings({ slug, profile, catalog, onSaved, onCatalogSaved }
   const [status, setStatus] = useState("");
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState(false);
-  return <section><h1 className="adm-h">Сайт клуба</h1>
+  return <section>
     <p><a href={`/sport/${encodeURIComponent(slug)}`} target="_blank" rel="noreferrer">Открыть главную страницу ↗</a></p>
     <section className="admin-editor">
       <div className="admin-site-item"><h2 className="adm-sub">О клубе</h2><button className="admin-secondary" type="button" onClick={() => { setStatus(""); setEditing(true); }}>Изменить</button></div>
@@ -190,9 +190,8 @@ export function ClubPaymentSettings({ slug }: { slug: string }) {
     return () => controller.abort();
   }, [slug]);
   return <section>
-    <h1 className="adm-h">Настройки оплаты</h1>
     {status && <p role="status">{status}</p>}
-    {settings && <form className="admin-editor" onChange={() => { setPreview([]); setPreviewError(""); }} onSubmit={async (event) => {
+    {settings && <form className="admin-editor payment-settings-editor" onChange={() => { setPreview([]); setPreviewError(""); }} onSubmit={async (event) => {
       event.preventDefault();
       const fields = new FormData(event.currentTarget);
       setBusy(true);

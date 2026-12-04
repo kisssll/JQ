@@ -7,7 +7,7 @@ import AdminClients, { AdminVisits, type SportClientSelection } from "./AdminCli
 import AdminVacation from "./AdminVacation";
 import ReportLinks from "./ReportLinks";
 import AdminDocuments, { type ClubDocument, type TrainingAgreements } from "./AdminDocuments";
-import AdminSchedule from "./AdminSchedule";
+import AdminSchedule, { isTrainingClosed, type Closure } from "./AdminSchedule";
 import { ColumnOptions, useStoredList } from "./PanelPreferences";
 import AdminPromotions from "./AdminPromotions";
 import AdminStaff, { type SportPermissions, type StaffMember } from "./AdminStaff";
@@ -2770,7 +2770,7 @@ function Admin({
   });
   const [hiddenCards, setHiddenCards] = useState<string[]>(() => {
     try {
-      const saved = overviewKey && JSON.parse(localStorage.getItem(overviewKey) ?? (slug === "sparta" ? '["attendance"]' : "[]"));
+      const saved = overviewKey && JSON.parse(localStorage.getItem(overviewKey) ?? (slug === "sparta" ? '["unscheduled","attendance","unconverted"]' : "[]"));
       return Array.isArray(saved) ? saved.filter((value) => typeof value === "string") : [];
     } catch { return []; }
   });
@@ -2938,6 +2938,20 @@ function Admin({
   const [assignmentBusy, setAssignmentBusy] = useState(false);
   const [assignmentError, setAssignmentError] = useState("");
   const todayBookings = bookings.filter((booking) => booking.date === current && booking.status !== "cancelled");
+  const [overviewClosures, setOverviewClosures] = useState<Closure[]>();
+  useEffect(() => {
+    if (tab !== "overview" || !canManageSchedule || !canManageBookings) return;
+    const controller = new AbortController();
+    setOverviewClosures(undefined);
+    sportRequest<Closure[]>(slug, "/closures", { signal: controller.signal })
+      .then((closures) => { if (!controller.signal.aborted) setOverviewClosures(closures); })
+      .catch(() => { /* Keep the count unavailable when closures cannot be loaded. */ });
+    return () => controller.abort();
+  }, [tab, slug, current, canManageSchedule, canManageBookings]);
+  const todayTrainings = tab === "overview" && overviewClosures
+    ? trainings.filter((training) => training.active && training.days.includes(new Date(`${current}T12:00:00`).getDay())
+      && exceptions[`${current}:${training.id}`] !== false && !isTrainingClosed(training, current, coaches, overviewClosures))
+    : undefined;
   const openNewBookings = (withoutTime = false, trialOnly = false) => {
     setNeedsTime(withoutTime);
     setBookingPage(1);
@@ -3104,14 +3118,14 @@ function Admin({
   };
   const overviewCards = [
     ...(canManageBookings ? [
-      { id: "trials", title: "Новые пробные", value: newTrialCount, open: () => openNewBookings(false, true) },
+      { id: "trials", title: "Новые пробные", caption: "Нужно связаться", value: newTrialCount, open: () => openNewBookings(false, true) },
       { id: "unscheduled", title: slug === "sparta" ? "Пробные без назначенного времени" : "Заявки без времени", value: bookingCounts.needsTime, open: () => openNewBookings(true, slug === "sparta") },
       ...(trackAttendance ? [{ id: "attendance", title: "Занятия с неотмеченной посещаемостью", value: attention.unmarked, open: () => { setReportKind("attendance"); openTab("reports"); } }] : []),
     ] : []),
     ...(canManagePayments ? [
-      slug === "sparta" ? { id: "review", title: "На проверке", value: journal?.summary.reviewCount ?? "—", open: () => openOverviewPayments("review") } : { id: "outstanding", title: "Ждут оплаты за месяц", value: journal && journalMonth === current.slice(0, 7) ? rub(pendingSum) : "—", open: () => openOverviewPayments("outstanding") },
-      { id: "received", title: "Поступило за месяц", value: journal && journalMonth === current.slice(0, 7) ? rub(paidSum) : "—", open: () => openOverviewPayments("received") },
-      { id: "renewals", title: "Абонементы заканчиваются в ближайшие 7 дней", value: attention.renewals, open: () => { setReportKind("memberships"); openTab("reports"); } },
+      slug === "sparta" ? { id: "review", title: "Оплаты на проверке", caption: "Требуют подтверждения", value: journal?.summary.reviewCount ?? "—", open: () => openOverviewPayments("review") } : { id: "outstanding", title: "Ждут оплаты за месяц", value: journal && journalMonth === current.slice(0, 7) ? rub(pendingSum) : "—", open: () => openOverviewPayments("outstanding") },
+      { id: "received", title: "Поступило за месяц", caption: new Date(`${current}T12:00:00`).toLocaleDateString("ru-RU", { month: "long", year: "numeric" }), value: journal && journalMonth === current.slice(0, 7) ? rub(paidSum) : "—", open: () => openOverviewPayments("received") },
+      { id: "renewals", title: "Абонементы заканчиваются", caption: "В ближайшие 7 дней", value: attention.renewals, open: () => { setReportKind("memberships"); openTab("reports"); } },
       ...(canManageBookings && trackAttendance ? [{ id: "unconverted", title: "Пробные без покупки за 30 дней", value: attention.unconverted, open: () => { setReportKind("trial-followups"); openTab("reports"); } }] : []),
     ] : []),
   ].sort((a, b) => {
@@ -3189,39 +3203,55 @@ function Admin({
         {actionError && <p className="sport-admin-alert" role="alert">{actionError}</p>}
         {tab === "overview" && (
           <>
-            <h1 className="adm-h">Сводка</h1>
-            {!!overviewCards.length && <details className="admin-disclosure">
-              <summary>Настроить карточки сводки</summary>
-              {cardOptions}
-            </details>}
-            <h2 className="adm-sub">Требуют внимания</h2>
+            <header className="adm-top overview-header">
+              <div>
+                <h1 className="adm-h">Сводка</h1>
+                <p className="admin-hint">Что требует внимания сегодня и что происходит в клубе.</p>
+              </div>
+              {canManageBookings && <button type="button" className="btn btn-black" onClick={() => setAdding(true)}>+ Новая запись</button>}
+            </header>
             <div className="kpis">
               {overviewCards.filter((card) => !hiddenCards.includes(card.id)).map((card) =>
                 <button key={card.id} type="button" className={`kpi${card.id === "outstanding" ? " kpi-red" : ""}`} onClick={card.open}>
                   <span>{card.title}</span><b>{card.value}</b>
+                  {"caption" in card && card.caption && <em>{card.caption}</em>}
                 </button>)}
             </div>
-            <ul className="overview-counts">
-              {canManageBookings && <>
-                <li><button className="admin-text-button" onClick={() => openTodayBookings()}>Записи на сегодня</button></li>
-                {trackAttendance && <li><button className="admin-text-button" onClick={() => openTodayBookings("all", true)}>Отмеченные посещения сегодня</button></li>}
-              </>}
-              {canManageSchedule && <li>Активные шаблоны тренировок: {trainings.filter((item) => item.active).length}</li>}
-              {canManagePayments && <li>Оплачено за абонементы месяца: {rub(journal?.summary.paidForMonth ?? 0)}</li>}
-            </ul>
-            {canManageBookings && <>
-              <h2 className="adm-sub" id="club-venues-today">Сегодня по залам</h2>
+            {canManageBookings && <section className="overview-venue-panel" aria-labelledby="club-venues-today">
+              <header className="adm-top">
+                <h2 className="adm-sub" id="club-venues-today">Сегодня по залам</h2>
+                {canManageSchedule && <button type="button" className="admin-secondary" onClick={() => openTab("schedule")}>Открыть расписание</button>}
+              </header>
               <table className="overview-venues" aria-labelledby="club-venues-today">
-                <thead><tr><th scope="col">Зал</th><th scope="col">Записано</th>{trackAttendance && <th scope="col">Отмечено посещений</th>}</tr></thead>
+                <thead><tr><th scope="col">Зал</th>{canManageSchedule && <th scope="col">Занятий</th>}<th scope="col">Записано</th>{trackAttendance && <th scope="col">Посещений</th>}</tr></thead>
                 <tbody>
+                  {!gyms.length && <tr><td colSpan={2 + Number(canManageSchedule) + Number(trackAttendance)}>Залы пока не добавлены</td></tr>}
                   {gyms.map((venue) => {
                     const venueBookings = todayBookings.filter((booking) => booking.gym === venue.address);
-                    return <tr key={venue.id}><th scope="row"><button className="admin-text-button" onClick={() => openTodayBookings(venue.address)}>{venue.address}</button></th><td>{venueBookings.length}</td>{trackAttendance && <td><button className="admin-text-button" onClick={() => openTodayBookings(venue.address, true)}>{venueBookings.filter((booking) => booking.status === "came").length}</button></td>}</tr>;
+                    const venueTrainings = todayTrainings?.filter((training) => training.venueId == null ? training.gym === venue.address : String(training.venueId) === venue.id);
+                    return <tr key={venue.id}>
+                      <th scope="row"><button className="admin-text-button" onClick={() => openTodayBookings(venue.address)}>{venue.address}</button></th>
+                      {canManageSchedule && <td>{venueTrainings?.length ?? "—"}</td>}
+                      <td>{venueBookings.length}</td>
+                      {trackAttendance && <td><button className="admin-text-button" onClick={() => openTodayBookings(venue.address, true)}>{venueBookings.filter((booking) => booking.status === "came").length}</button></td>}
+                    </tr>;
                   })}
                 </tbody>
               </table>
-              <button className="overview-action" onClick={() => openNewBookings()}>Перейти к заявкам</button>
-            </>}
+            </section>}
+            {(canManageBookings || canManageSchedule || canManagePayments) && <ul className="overview-counts">
+              {canManageBookings && <>
+                <li><button type="button" className="admin-text-button" onClick={() => openNewBookings()}>Перейти к заявкам</button></li>
+                <li><button type="button" className="admin-text-button" onClick={() => openTodayBookings()}>Записи на сегодня</button></li>
+                {trackAttendance && <li><button type="button" className="admin-text-button" onClick={() => openTodayBookings("all", true)}>Отмеченные посещения сегодня</button></li>}
+              </>}
+              {canManageSchedule && <li>Активные шаблоны тренировок: {trainings.filter((item) => item.active).length}</li>}
+              {canManagePayments && <li>Оплачено за абонементы месяца: {rub(journal?.summary.paidForMonth ?? 0)}</li>}
+            </ul>}
+            {!!overviewCards.length && <details className="admin-disclosure">
+              <summary>Настроить карточки сводки</summary>
+              {cardOptions}
+            </details>}
           </>
         )}
         {tab === "team" && (canManageTeam || canManageSchedule) && <AdminStaff slug={slug} team={canManageTeam ? team : []} permissions={permissions} canAssignPermissions={canAssignPermissions} onSaved={saveStaff} onRemoved={removeStaff} onCoachOrder={reorderCoaches}>
@@ -3235,6 +3265,7 @@ function Admin({
         </AdminStaff>}
         {tab === "team" && canSeePayroll && <CoachPayroll slug={slug} coaches={coaches} canEdit={permissions.manage_payroll === true} />}
         {tab === "settings" && (permissions.edit_site || canAssignPermissions) && <>
+          <h1 className="adm-h">{{ site: "Сайт клуба", plans: "Абонементы и услуги", payment: "Настройки оплаты", documents: "Документы" }[settingsSection]}</h1>
           <nav className="admin-settings-nav" aria-label="Разделы настроек клуба">
             {permissions.edit_site && <button type="button" className="admin-secondary" aria-pressed={settingsSection === "site"} onClick={() => setSettingsSection("site")}>Сайт клуба</button>}
             {permissions.edit_site && <button type="button" className="admin-secondary" aria-pressed={settingsSection === "plans"} onClick={() => setSettingsSection("plans")}>Абонементы и услуги</button>}
@@ -3244,9 +3275,10 @@ function Admin({
           {settingsSection === "site" && permissions.edit_site && <ClubSettings slug={slug} profile={organization} catalog={siteCatalog} onSaved={onProfileSaved} onCatalogSaved={onSiteSaved} />}
           {settingsSection === "plans" && permissions.edit_site && <SiteCatalogEditor slug={slug} catalog={siteCatalog} onSaved={onSiteSaved} sections={["plans"]} />}
           {settingsSection === "payment" && canAssignPermissions && <ClubPaymentSettings slug={slug} />}
-          {settingsSection === "documents" && canAssignPermissions && <AdminDocuments slug={slug} onSaved={onAgreementsSaved} />}
+          {settingsSection === "documents" && canAssignPermissions && <AdminDocuments slug={slug} onSaved={onAgreementsSaved} showHeading={false} />}
         </>}
           {tab === "panel" && permissions.edit_site && <>
+          <h1 className="adm-h">{panelSection.label}</h1>
           <nav className="admin-settings-nav" aria-label="Разделы настроек панели">
             {panelSections.map(section => <button key={section.id} type="button" className="admin-secondary"
               aria-pressed={section.id === panelSection.id} onClick={() => { setPanelSection(section.id); setPanelMessage(""); }}>
@@ -3267,7 +3299,6 @@ function Admin({
               setPanelMessage(error instanceof Error ? error.message : "Не удалось сохранить настройки.");
             } finally { setPanelSaving(false); }
           }}>
-            <h1 className="adm-h">{panelSection.label}</h1>
             {panelSection.id === "overview" && <fieldset><legend>Карточки сводки</legend>{cardOptions}</fieldset>}
             {panelSection.id === "general" && <fieldset disabled={panelSaving}><legend>Порядок и видимость разделов меню</legend>
               {draftOrder.map((key, index) => <div key={key} className="admin-form-actions">
@@ -3316,21 +3347,24 @@ function Admin({
         {tab === "bookings" && (canManageBookings || trainer) && (
           <>
             <div className="adm-top">
-              <h1 className="adm-h">Записи</h1>
+              <div><h1 className="adm-h">Записи</h1><p className="admin-hint">Заявки и посещения от первого обращения до прихода.</p></div>
               {canManageBookings && <button className="btn btn-black" onClick={() => setAdding(true)}>
                 + Новая запись
               </button>}
             </div>
-            <div className="filters">
-              <button type="button" className="admin-secondary" onClick={() => {
-                setBookingKind("all"); setStatus("all"); setSearch(""); setGym("all"); setBookingStart(""); setBookingEnd(""); setBookingCoach(""); setBookingPayment("all"); setNeedsTime(false); setBookingPage(1);
-              }}>Все записи</button>
-              {!trainer && <button type="button" className="admin-secondary" onClick={() => { openNewBookings(prefs.trials === "unscheduled", true); if (prefs.trials === "all") setStatus("all"); }}>Сбросить фильтры</button>}
+            <div className="seg adm-booking-statuses" role="group" aria-label="Статус записи">
+              {(["all", "new", "confirmed", "came", "no_show", "cancelled"] as const).map((s) => (
+                <button key={s} className={status === s ? "on" : ""} aria-pressed={status === s} onClick={() => { setBookingPage(1); setStatus(s); }}>
+                  {s === "all" ? "Все статусы" : STATUS[s]}
+                </button>
+              ))}
+            </div>
+            <div className="filters adm-booking-filters">
+              <label>Поиск <input className="record-search" aria-label="Поиск записи" placeholder="Имя, ребёнок или телефон" value={search} maxLength={120} onChange={(e) => { setBookingPage(1); setSearch(e.target.value); }} /></label>
               <label>Тип записи <select value={bookingKind} onChange={(e) => { setBookingPage(1); setBookingKind(e.target.value as typeof bookingKind); }}>
                 <option value="all">Все типы</option><option value="trial">Пробные</option><option value="group">Групповые</option><option value="individual">Индивидуальные</option>
               </select></label>
-              <input className="record-search" aria-label="Поиск записи" placeholder="Имя, ребёнок или телефон" value={search} maxLength={120} onChange={(e) => { setBookingPage(1); setSearch(e.target.value); }} />
-              <select aria-label="Зал" value={gym} onChange={(e) => { setBookingPage(1); setGym(e.target.value); }}>
+              <label>Зал <select value={gym} onChange={(e) => { setBookingPage(1); setGym(e.target.value); }}>
                 <option value="all">Все залы</option>
                 <option value="unassigned">Без зала</option>
                 {gyms.map((g) => (
@@ -3338,7 +3372,11 @@ function Admin({
                     {g.address}
                   </option>
                 ))}
-              </select>
+              </select></label>
+              <button type="button" className="admin-secondary" onClick={() => {
+                setBookingKind("all"); setStatus("all"); setSearch(""); setGym("all"); setBookingStart(""); setBookingEnd(""); setBookingCoach(""); setBookingPayment("all"); setNeedsTime(false); setBookingPage(1);
+              }}>Все записи</button>
+              {!trainer && <button type="button" className="admin-secondary" onClick={() => { openNewBookings(prefs.trials === "unscheduled", true); if (prefs.trials === "all") setStatus("all"); }}>Сбросить фильтры</button>}
               <details className="admin-extra-filters">
                 <summary>Дополнительные фильтры{(bookingStart || bookingEnd || bookingCoach || needsTime || (canManagePayments && bookingPayment !== "all")) && " · применены"}</summary>
                 <div className="admin-filter-fields">
@@ -3351,13 +3389,6 @@ function Admin({
                   </select></label>}
                 </div>
               </details>
-                <div className="seg">
-                {(["all", "new", "confirmed", "came", "no_show", "cancelled"] as const).map((s) => (
-                  <button key={s} className={status === s ? "on" : ""} aria-pressed={status === s} onClick={() => { setBookingPage(1); setStatus(s); }}>
-                    {s === "all" ? "Все статусы" : STATUS[s]}
-                  </button>
-                ))}
-              </div>
             </div>
             <ReportLinks slug={slug} path="/manage/bookings" filters={bookingExport} />
             <ColumnOptions options={{ gym: "Направление и зал", date: "Дата и тренер" }} hidden={bookHidden} save={saveBookHidden}/>

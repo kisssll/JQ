@@ -1,19 +1,19 @@
 .adm {
-  --sport-background: #fff;
+  --sport-background: #f8fafd;
   --sport-surface: #fff;
-  --sport-surface-alt: #f0f3f8;
-  --sport-text: #101d33;
-  --sport-heading: #101d33;
-  --sport-body: #495a74;
-  --sport-muted: #495a74;
-  --sport-border: #dae2ef;
-  --sport-border-strong: #bdcbe0;
-  --sport-accent: #1642d8;
+  --sport-surface-alt: #f0f4fa;
+  --sport-text: #13223b;
+  --sport-heading: #13223b;
+  --sport-body: #61718a;
+  --sport-muted: #61718a;
+  --sport-border: #d8e2f0;
+  --sport-border-strong: #b6c5da;
+  --sport-accent: #2452d8;
   --sport-accent-hover: #1237b6;
-  --sport-accent-light: #dcfa9d;
-  --sport-accent-text: #143bbf;
+  --sport-accent-light: #ddf8a5;
+  --sport-accent-text: #2452d8;
   --sport-accent-muted: #1642d880;
-  --sport-dark: #101d33;
+  --sport-dark: #111f38;
   --sport-btn-text: #fff;
   --ink: var(--sport-heading);
   --soft: var(--sport-background);
@@ -23,12 +23,27 @@
   min-height: 100vh;
   background: var(--sport-background);
   color: var(--sport-text);
-  font-family: var(--font-body);
+  font: 13px/1.45 var(--font-body, Inter, Arial, sans-serif);
 }
 
 .adm .adm-side {
   background: var(--sport-dark);
   color: #fff;
+}
+
+@media (min-width: 861px) {
+  .adm { grid-template-columns: 216px minmax(0, 1fr); }
+  .adm .adm-side {
+    position: sticky;
+    height: 100dvh;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    padding: 1.5rem .875rem;
+  }
+  .adm .adm-side nav { display: grid; }
+  .adm .adm-logo small { display: block; }
+  .adm .adm-logo { padding: 0; min-height: 54px; }
 }
 
 .adm .adm-side-heading { display: flex; align-items: center; justify-content: space-between; gap: .75rem; min-width: 0; }
@@ -41,7 +56,7 @@
 
 .adm .adm-logo {
   font-family: var(--font-body);
-  font-size: 1.2rem;
+  font-size: 18px;
   font-weight: 650;
   line-height: 1.3;
 }
@@ -50,10 +65,14 @@
 .adm .adm-side nav button,
 .adm .adm-exit { color: #f0f3f8; }
 
-.adm .adm-logo small { font-size: 0.8125rem; }
+.adm .adm-logo small { margin-top: .75rem; font: 400 12px/1.25 var(--font-body, Inter, Arial, sans-serif); }
 
 .adm .adm-side nav button {
-  border-radius: var(--radius-8);
+  border-radius: 7px;
+  min-height: 38px;
+  padding: .5rem .75rem;
+  font-size: 12px;
+  white-space: normal;
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 
@@ -85,36 +104,46 @@
 
 .adm .adm-main {
   background: var(--sport-background);
-  padding: 1.25rem clamp(1.25rem, 2.55vw, 2.5rem) 2rem;
+  padding: 1.75rem clamp(1.25rem, 2.65vw, 2.5rem) 2rem;
   min-width: 0;
 }
 
 .adm .admin-context {
-  margin: 0 0 0.75rem;
+  margin: 0 0 1.125rem;
   color: var(--sport-muted);
-  font-size: 0.8125rem;
+  font-size: 12px;
 }
 
-.adm .club-overview-panel .overview-intro { margin: 0.4rem 0 1rem; }
-.adm .club-overview-panel .overview-intro,
+.adm .adm-top .admin-hint { margin: .25rem 0 0; }
+.adm .adm-top > :is(.btn, .admin-secondary) { display: inline-flex; align-items: center; min-height: 36px; padding: 0 16px; font-size: 13px; text-decoration: none; }
+.adm .overview-header { margin-bottom: 1rem; }
+
 .adm .club-overview-panel .overview-counts { color: var(--sport-muted); }
 
 .adm .club-overview-panel .kpis {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
   gap: 0.75rem;
-  margin-bottom: 1rem;
+  margin: 0 0 18px;
 }
 
-.adm .club-overview-panel .overview-action {
-  background: var(--sport-accent);
-  color: var(--sport-btn-text);
+.adm .overview-venue-panel {
+  background: var(--sport-surface);
+  border: 1px solid var(--sport-border);
+  border-radius: 12px;
+  padding: clamp(14px, 2vw, 21px);
+}
+.adm .overview-venue-panel .adm-top { margin-bottom: .9rem; }
+.adm .overview-venue-panel .adm-sub { margin: 0; font-size: 18px; }
+.adm .club-overview-panel > .admin-disclosure { margin-top: 1rem; }
+.adm .club-overview-panel .kpis:empty {
+  display: none;
 }
 
 .adm .club-overview-panel .overview-counts {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem 1.5rem;
-  margin: 0 0 1.25rem;
+  margin: .875rem 0 0;
   padding: 0;
   list-style: none;
 }
@@ -125,27 +154,20 @@
   border-collapse: separate;
   border-spacing: 0;
   text-align: left;
-  font-size: 0.875rem;
+  font-size: 12px;
 }
 
 .adm .club-overview-panel .overview-venues th,
 .adm .club-overview-panel .overview-venues td {
-  padding: 0.85rem clamp(0.35rem, 1.3vw, 0.8rem);
+  padding: 0 clamp(0.35rem, 1.3vw, 0.8rem);
+  height: 54px;
   overflow-wrap: anywhere;
 }
-.adm .club-overview-panel .overview-venues thead th { background: var(--sport-surface-alt); color: var(--sport-muted); }
+.adm .club-overview-panel .overview-venues thead th { height: 42px; background: var(--sport-surface-alt); color: var(--sport-muted); }
+.adm .club-overview-panel .overview-venues th:first-child { width: 32%; }
 .adm .club-overview-panel .overview-venues thead th:first-child { border-radius: 0.5rem 0 0 0.5rem; }
 .adm .club-overview-panel .overview-venues thead th:last-child { border-radius: 0 0.5rem 0.5rem 0; }
-.adm .club-overview-panel .overview-venues tbody tr > * { border-bottom: 1px solid #dae2ef; }
-.adm .club-overview-panel .overview-action {
-  margin-top: 2.75rem;
-  border: 0;
-  border-radius: 0.7rem;
-  padding: 0.85rem 1.25rem;
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-}
+.adm .club-overview-panel .overview-venues tbody tr > * { border-bottom: 1px solid var(--sport-border); }
 
 .adm .adm-h,
 .adm .adm-sub {
@@ -159,7 +181,7 @@
 
 .adm .adm-h {
   margin: 0;
-  font-size: clamp(1.85rem, 3.2vw, 2.65rem);
+  font-size: clamp(26px, 2.45vw, 32px);
   font-weight: 750;
 }
 
@@ -191,13 +213,21 @@
 
 .adm .kpi {
   min-width: 0;
-  min-height: 6.5rem;
-  padding: 0.9rem;
-  border: 0;
-  border-radius: 0.8rem;
-  background: var(--sport-surface-alt);
+  min-height: 111px;
+  padding: 1rem 1.1rem;
+  border-radius: 10px;
 }
 
+.adm .club-overview-panel .kpi {
+  box-sizing: border-box;
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  padding: 16px 17px;
+}
+.adm .club-overview-panel .kpi span { font-size: 12px; line-height: 16px; }
+.adm .club-overview-panel .kpi b { font-size: 28px; line-height: 1.2; margin: 0; }
+.adm .club-overview-panel .kpi em { font-size: 11px; font-style: normal; font-weight: 400; color: var(--sport-muted); }
 .adm .kpi b { font-size: clamp(1.35rem, 2.7vw, 1.9rem); }
 
 .adm .kpi span,
@@ -267,8 +297,10 @@
 }
 
 .adm .seg button {
+  border: 1px solid var(--sport-border);
   border-radius: var(--radius-8);
-  color: var(--sport-muted);
+  background: var(--sport-surface);
+  color: var(--sport-accent-text);
 }
 
 .adm .seg button:hover {
@@ -277,20 +309,78 @@
 
 .adm .seg button:is(.on, [aria-pressed="true"]) {
   background: var(--sport-accent);
+  border-color: var(--sport-accent);
   color: var(--sport-btn-text);
+}
+
+.adm .seg {
+  gap: .45rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.adm .adm-booking-statuses { margin-top: 1rem; }
+.adm .adm-booking-filters {
+  align-items: end;
+  background: var(--sport-surface);
+  border: 1px solid var(--sport-border);
+  border-radius: .8rem;
+  padding: clamp(.85rem, 2vw, 1.3rem);
+}
+.adm .adm-booking-filters > label {
+  display: grid;
+  flex: 1 1 9rem;
+  gap: .3rem;
+  min-width: 0;
+  color: var(--sport-muted);
+  font-size: .8125rem;
+  font-weight: 600;
+}
+.adm .adm-booking-filters > label:first-child { flex-basis: 14rem; }
+.adm .adm-booking-filters > label :is(input, select) {
+  width: 100%;
+  min-height: 42px;
+  min-width: 0;
+  border-color: var(--sport-border);
+  background: var(--sport-surface);
+  font-weight: 400;
+}
+.adm .adm-booking-filters > .admin-extra-filters { flex-basis: 100%; }
+.adm .adm-booking-filters > .admin-extra-filters > summary {
+  color: var(--sport-accent-text);
+  font-size: .8125rem;
+  font-weight: 600;
 }
 
 .adm .tbl {
   overflow: auto;
 }
 
+.adm .admin-data-panel,
+.adm .admin-editor,
+.adm .admin-staff-card,
+.adm .admin-editor-dialog,
+.adm .modal-box,
+.adm .tbl {
+  border-radius: 12px;
+}
+
+.adm .admin-editor { padding: clamp(14px, 2vw, 21px); }
+.adm .admin-editor :is(input:not([type="checkbox"], [type="radio"], [type="color"]), select, textarea) {
+  border-color: var(--sport-border);
+}
+.adm :is(.admin-editor, .payment-settings-block) .adm-sub { font-size: 18px; }
+
 .adm .tr {
   border-color: var(--sport-border);
+  min-height: 54px;
 }
 
 .adm .th {
   background: var(--sport-surface-alt);
   color: var(--sport-body);
+  min-height: 42px;
 }
 
 .adm .st {
@@ -806,19 +896,14 @@
   padding-top: 0.8rem;
 }
 .admin-individual-window > button, .admin-report-filters > button { justify-self: start; }
-.admin-reports > .admin-secondary {
-  display: inline-flex;
-  align-items: center;
-  box-sizing: border-box;
-  text-decoration: none;
+.admin-reports > .admin-secondary { display: inline-flex; align-items: center; text-decoration: none; }
+.adm .admin-reports .admin-report-filters {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  padding: 0;
+  background: transparent;
+  border: 0;
 }
-.admin-report-panels {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
-  gap: 1rem;
-  margin-block: 1rem;
-}
-.admin-report-panels .admin-editor { margin: 0; }
+.adm .admin-reports .admin-report-filters :is(input, select) { background: var(--sport-surface); }
 .admin-reports dl { display: grid; gap: 0.5rem; margin-block: 0.75rem; }
 .admin-reports dl > div {
   display: grid;
@@ -827,6 +912,15 @@
   gap: 0.5rem 1rem;
 }
 .admin-reports dd { margin: 0; font-weight: 650; }
+.adm .admin-report-comparison { grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 12px; }
+.adm .admin-report-comparison > .kpi { grid-template-columns: 1fr; align-content: start; gap: 5px; }
+.adm .admin-report-comparison :is(dt, small) { color: var(--sport-muted); }
+.adm .admin-report-comparison dd { font-size: 28px; line-height: 1.2; overflow-wrap: anywhere; }
+.adm .admin-report-table { overflow-x: auto; margin-block: 18px; padding: clamp(12px, 2vw, 21px); }
+.admin-report-table table { width: 100%; min-width: 34rem; border-collapse: collapse; text-align: left; }
+.admin-report-table :is(th, td) { height: 54px; padding: 0 12px; border-bottom: 1px solid var(--sport-border); }
+.admin-report-table thead th { height: 42px; background: var(--sport-surface-alt); color: var(--sport-muted); }
+.admin-report-table tbody th { font-weight: 500; }
 .admin-reports > p { overflow-wrap: anywhere; }
 .admin-report-list {
   display: grid;
@@ -876,8 +970,25 @@
 .admin-document-row { display: grid; grid-template-columns: minmax(0, 1fr) 8rem auto; }
 .admin-document-row > a { overflow-wrap: anywhere; }
 .admin-document-status { font-size: .875rem; }
-.admin-settings-nav { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; }
-.admin-settings-nav button[aria-pressed="true"] { background: var(--sport-primary); border-color: var(--sport-primary); color: var(--sport-btn-text); }
+.adm .admin-settings-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem;
+  margin: .75rem 0 1rem;
+  border-bottom: 1px solid var(--sport-border);
+}
+.adm .admin-settings-nav .admin-secondary {
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--sport-muted);
+}
+.adm .admin-settings-nav .admin-secondary:hover { color: var(--sport-accent-text); }
+.adm .admin-settings-nav .admin-secondary[aria-pressed="true"] {
+  border-bottom-color: var(--sport-accent);
+  color: var(--sport-heading);
+}
 @media (max-width: 600px) {
   .admin-document-row { grid-template-columns: minmax(0, 1fr) auto; }
   .admin-document-row .admin-form-actions { grid-column: 1 / -1; }
@@ -911,6 +1022,9 @@
 
 .admin-schedule-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.65rem; margin: 1.25rem 0 0.9rem; }
 .admin-schedule-toolbar .filters { margin: 0; }
+.admin-schedule-toolbar .filters label { display: grid; gap: 4px; color: var(--sport-muted); font-weight: 600; }
+.adm .admin-schedule-toolbar .filters select { min-height: 42px; min-width: min(100%, 10rem); background: var(--sport-surface); border-color: var(--sport-border); font: inherit; }
+.admin-schedule-filters { margin-bottom: 1rem; }
 .admin-schedule-toolbar .calendar-controls { flex-wrap: wrap; }
 .admin-schedule-toolbar .calendar-controls button { width: auto; min-width: 2.35rem; padding-inline: 0.55rem; }
 .admin-schedule-week { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.65rem; }
@@ -986,10 +1100,12 @@
 .adm .payment-month-nav input { min-height: 42px; padding: .5rem; border: 1px solid #c5d1e4; border-radius: 8px; }
 .adm .payment-month-nav button { min-height: 42px; }
 .adm .filters input[type="search"] { min-height: 42px; min-width: min(100%, 220px); padding: .5rem .75rem; border: 1px solid #c5d1e4; border-radius: 8px; }
-.adm .payment-settings-block { padding: clamp(1rem, 2vw, 1.5rem); margin-bottom: 1rem; border: 1px solid #d6deed; border-radius: 12px; background: #fff; }
+.adm .payment-settings-editor { padding: 0; border: 0; background: transparent; }
+.adm .payment-settings-block { padding: clamp(14px, 2vw, 21px); margin-bottom: 1rem; border: 1px solid var(--sport-border); border-radius: 12px; background: var(--sport-surface); }
 .adm .proration-band { margin-block: .75rem; padding: .75rem; border: 1px solid var(--sport-border); border-radius: 8px; }
 .adm .payment-method-checks { display: flex; flex-wrap: wrap; gap: .6rem; margin-bottom: 1rem; }
-.adm .payment-method-checks label { display: flex; align-items: center; gap: .5rem; padding: .7rem .9rem; border: 1px solid #c5d1e4; border-radius: 8px; cursor: pointer; }
+.adm .payment-method-checks label { display: flex; align-items: center; gap: .5rem; padding: .55rem .9rem; color: var(--sport-accent-text); border: 1px solid var(--sport-border); border-radius: 8px; cursor: pointer; }
+.adm .payment-method-checks input { accent-color: var(--sport-accent); }
 .adm .payment-settings-toggle { display: flex; align-items: center; gap: .6rem; min-height: 44px; cursor: pointer; }
 .adm .payment-settings-toggle input { width: auto; margin: 0; }
 .adm .payment-settings-save { position: sticky; bottom: .5rem; display: flex; justify-content: flex-end; padding: .75rem; background: rgba(255,255,255,.95); border-radius: 12px; box-shadow: 0 4px 20px #0002; }
@@ -1022,6 +1138,19 @@
 .adm-account-person small { color: #c5d1e4; font-size: .75rem; }
 .adm-account-avatar { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 50%; background: var(--sport-accent); font-size: .75rem; font-weight: 800; }
 .adm .adm-account .adm-site-link { width: 100%; margin-top: .65rem; }
+@media (min-width: 861px) {
+  .adm .adm-account { margin-top: 1.25rem; padding: .5rem; border: 0; }
+  .adm .adm-account .adm-site-link {
+    width: auto;
+    display: inline-block;
+    margin: .4rem .65rem 0 0;
+    padding: .25rem 0;
+    border: 0;
+    color: #c5d1e4;
+    font-size: .75rem;
+  }
+  .adm .adm-account .adm-site-link:hover { background: transparent; color: #fff; text-decoration: underline; }
+}
 .adm .adm-payments .adm-top { margin-bottom: .5rem; }
 .adm .adm-payments .adm-top .admin-hint { margin: .25rem 0 0; }
 .adm .adm-payments .payment-month-nav { align-items: center; gap: .45rem; margin: .5rem 0; padding: .5rem .65rem; }
