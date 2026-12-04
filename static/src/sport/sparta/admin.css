@@ -163,7 +163,7 @@
   height: 54px;
   overflow-wrap: anywhere;
 }
-.adm .club-overview-panel .overview-venues thead th { height: 42px; background: var(--sport-surface-alt); color: var(--sport-muted); }
+.adm .club-overview-panel .overview-venues thead th { height: 36px; background: var(--sport-surface-alt); color: var(--sport-muted); }
 .adm .club-overview-panel .overview-venues th:first-child { width: 32%; }
 .adm .club-overview-panel .overview-venues thead th:first-child { border-radius: 0.5rem 0 0 0.5rem; }
 .adm .club-overview-panel .overview-venues thead th:last-child { border-radius: 0 0.5rem 0.5rem 0; }
@@ -378,9 +378,21 @@
 }
 
 .adm .th {
+  box-sizing: border-box;
   background: var(--sport-surface-alt);
   color: var(--sport-body);
-  min-height: 42px;
+  min-height: 36px;
+  padding-block: 4px;
+  font-size: 12px;
+  line-height: 1.25;
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.adm .th > span {
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 0 8px;
 }
 
 .adm .st {
@@ -919,7 +931,7 @@
 .adm .admin-report-table { overflow-x: auto; margin-block: 18px; padding: clamp(12px, 2vw, 21px); }
 .admin-report-table table { width: 100%; min-width: 34rem; border-collapse: collapse; text-align: left; }
 .admin-report-table :is(th, td) { height: 54px; padding: 0 12px; border-bottom: 1px solid var(--sport-border); }
-.admin-report-table thead th { height: 42px; background: var(--sport-surface-alt); color: var(--sport-muted); }
+.admin-report-table thead th { height: 36px; background: var(--sport-surface-alt); color: var(--sport-muted); }
 .admin-report-table tbody th { font-weight: 500; }
 .admin-reports > p { overflow-wrap: anywhere; }
 .admin-report-list {
@@ -1039,6 +1051,7 @@
 
 .adm .admin-records .tr { min-width: 0; overflow-wrap: anywhere; }
 .adm .admin-bookings { max-height: min(65vh, 52rem); overflow: auto; }
+.adm .admin-bookings .tr { grid-template-columns: 1.3fr 1.15fr 1.15fr .9fr 1.2fr; }
 .adm .admin-bookings .th { position: sticky; top: 0; z-index: 1; background: var(--sport-surface-alt); }
 .adm .admin-records .st { max-width: 100%; }
 .adm .admin-records .acts label {
@@ -1184,7 +1197,8 @@
   .adm .adm-payments .payment-month-nav button { width: 100%; padding-inline: .2rem; white-space: normal; font-size: .75rem; }
 }
 
-.adm .admin-sort { background: transparent; color: inherit; border: 0; padding: .25rem; font: inherit; cursor: pointer; }
+.adm .admin-sort { background: transparent; color: inherit; border: 0; min-height: 24px; padding: 2px 0; font: inherit; text-align: left; cursor: pointer; }
+.adm .admin-sort:hover { color: var(--sport-accent-text); }
 .adm .adm-payments .tbl .th { position: sticky; top: 0; z-index: 1; background: var(--sport-surface-alt, white); }
 
 .adm .admin-records[data-hide-second="true"] .tr > :nth-child(2),
@@ -1197,7 +1211,17 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
-.adm .admin-data-table thead th { position: sticky; top: 0; z-index: 1; background: var(--sport-surface-alt, white); }
+.adm .admin-data-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-block: 5px;
+  background: var(--sport-surface-alt);
+  color: var(--sport-muted);
+  font-size: 12px;
+  line-height: 1.25;
+  vertical-align: middle;
+}
 
 .adm .admin-filter-fields {
   display: flex;
