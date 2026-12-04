@@ -68,6 +68,7 @@ class SportOrganization(Base):
     panel_settings: Mapped[Optional[dict]] = mapped_column(JSONB(none_as_null=True))
     payment_settings: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     site_documents: Mapped[Optional[list[dict]]] = mapped_column(JSON, nullable=True)
+    partners: Mapped[Optional[list[dict]]] = mapped_column(JSON, nullable=True)
     training_agreements: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     vk_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     telegram_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)

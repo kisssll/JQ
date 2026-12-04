@@ -26,6 +26,25 @@ class SportPanelSettings(BaseModel):
         return value
 
 
+class SportPartner(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    website_url: HttpUrl
+    logo_url: str = Field(min_length=1, max_length=500)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def trim_name(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("logo_url")
+    @classmethod
+    def validate_logo(cls, value: str) -> str:
+        url = _image_url(value)
+        if not url:
+            raise ValueError("Укажите логотип партнёра")
+        return url
+
+
 class SportOrganizationResponse(BaseModel):
     slug: str
     name: str
@@ -38,6 +57,7 @@ class SportOrganizationResponse(BaseModel):
     cover_url: Optional[str] = None
     allow_time_requests: bool = True
     panel_settings: SportPanelSettings | None = None
+    partners: list[SportPartner] | None = None
     track_attendance: bool = True
     vk_url: Optional[str] = None
     telegram_url: Optional[str] = None
@@ -160,6 +180,7 @@ def _image_url(value: str | None) -> str | None:
 
 class SportProfileUpdate(BaseModel):
     panel_settings: SportPanelSettings | None = None
+    partners: list[SportPartner] | None = Field(default=None, max_length=20)
     allow_time_requests: Optional[bool] = None
     track_attendance: Optional[bool] = None
     name: Optional[str] = Field(default=None, min_length=2, max_length=160)

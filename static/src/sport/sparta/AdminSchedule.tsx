@@ -3,6 +3,7 @@ import type { Booking, Coach, Discipline, Gym, Training } from "./App";
 import { calendarDate, dateKey, WEEKDAYS } from "./admin-api";
 import { sportRequest } from "./admin-api";
 import AdminDialog from "./AdminDialog";
+import { CoachRoster } from "./AdminClients";
 import ReportLinks from "./ReportLinks";
 
 type CoachNotification = { id: number; text: string; path: string };
@@ -188,6 +189,7 @@ export default function AdminSchedule({ slug, current, role, gyms, coaches, disc
   const [gym, setGym] = useState(ALL);
   const [coach, setCoach] = useState(ALL);
   const [scheduleKind, setScheduleKind] = useState<"all" | "regular" | "individual">("all");
+  const [showRoster, setShowRoster] = useState(false);
   const [editing, setEditing] = useState<{ item: Training; isNew: boolean } | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -243,8 +245,10 @@ export default function AdminSchedule({ slug, current, role, gyms, coaches, disc
     <div className="adm-top">
       <div><h1 id="admin-schedule-title" className="adm-h">{role === "trainer" ? "Моё расписание" : "Расписание"}</h1>
         <p className="admin-hint">Занятия по залам и тренерам.</p></div>
-      {role !== "trainer" && <button className="btn btn-black" disabled={saving} onClick={addTraining}>+ Добавить занятие</button>}
+      {role === "trainer" ? <button type="button" className="admin-secondary" onClick={() => setShowRoster(true)}>Мои спортсмены</button>
+        : <button className="btn btn-black" disabled={saving} onClick={addTraining}>+ Добавить занятие</button>}
     </div>
+    {showRoster && <AdminDialog title="Мои спортсмены" onClose={() => setShowRoster(false)}><CoachRoster slug={slug} /></AdminDialog>}
     {!editing && !details && error && <p className="sport-admin-alert" role="alert">{error}</p>}
     <ReportLinks slug={slug} path="/manage/schedule/export" filters={new URLSearchParams({
       start: dates[0], end: dates[6], kind: scheduleKind, gym: gym === ALL ? "" : gym, coach_name: coach === ALL ? "" : coach,

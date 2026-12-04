@@ -1,6 +1,7 @@
 import { PhoneInput } from "./PhoneInput";
 import { useEffect, useState } from "react";
 import AdminPagination from "./AdminPagination";
+import AdminDialog from "./AdminDialog";
 import ReportLinks from "./ReportLinks";
 import { ADMIN_PAGE_SIZE, calendarDate, dateKey, sportRequest, WEEKDAYS } from "./admin-api";
 
@@ -24,7 +25,8 @@ type ClientBooking = { id: string; date: string; time: string; kind: string; dis
 type Followup = { next_on: string | null; responsible: string; outcome: string };
 type ClientOverview = {
   phone: string | null; lastVisit: string | null; followup: Followup | null;
-  memberships?: { id: number; plan: string; endsOn: string; paymentStatus: "pending" | "paid" | null }[];
+  profile: { name: string; age: number | null; heightCm: number | null; weightKg: number | null; representative: string | null };
+  memberships?: { id: number; plan: string; startsOn: string; endsOn: string | null; coversToday: boolean; paidOn: string | null; paymentStatus: "pending" | "paid" | null }[];
 };
 export type SportClientSelection = { id: number; name: string; participantId?: number; phone?: string };
 const bookingLabels: Record<string, string> = { new: "Заявка отправлена", pending: "Заявка отправлена", confirmed: "Подтверждена", came: "Пришёл", no_show: "Не пришёл", cancelled: "Отменена" };
@@ -51,6 +53,43 @@ function shortDate(value: string | null) {
   return value ? calendarDate(value).toLocaleDateString("ru-RU") : "—";
 }
 
+type CoachRosterRow = {
+  id?: number; participantId: number | null; groupId?: number; name: string;
+  gym: string; discipline: string; date: string | null; time?: string | null; status?: string;
+};
+
+export function CoachRoster({ slug, coachId, onClient }: {
+  slug: string; coachId?: number; onClient?: (client: SportClientSelection) => void;
+}) {
+  const [kind, setKind] = useState<"regular" | "trial">("regular");
+  const [page, setPage] = useState(1);
+  const params = new URLSearchParams({ kind, page: String(page) });
+  if (coachId !== undefined) params.set("coach_id", String(coachId));
+  const roster = useSportPage<{ rows: CoachRosterRow[]; total: number }>(slug, `/manage/coach-roster?${params}`);
+  return <section className="admin-coach-roster">
+    <div className="seg" role="group" aria-label="Список спортсменов">
+      {([["regular", "Ходят на тренировки"], ["trial", "Записались на пробное"]] as const).map(([value, label]) =>
+        <button key={value} type="button" aria-pressed={kind === value} onClick={() => { setKind(value); setPage(1); }}>{label}</button>)}
+    </div>
+    {!roster.data ? <DataMessage error={roster.error} retry={roster.retry} />
+      : !roster.data.rows.length ? <p>{kind === "regular" ? "В списке пока нет спортсменов." : "Пробных записей пока нет."}</p>
+        : <ul className="admin-report-list">{roster.data.rows.map((row) => {
+          const id = row.participantId ?? row.id;
+          return <li key={row.id ?? `${row.participantId}:${row.groupId}`}>
+            <span>
+              {onClient && id != null ? <button className="admin-text-button" type="button" onClick={() => onClient({ id, name: row.name, participantId: row.participantId ?? undefined })}>{row.name}</button> : <strong>{row.name}</strong>}
+              <small>{[row.discipline, row.gym].filter(Boolean).join(" · ")}</small>
+            </span>
+            <span>
+              {kind === "trial" ? <>{row.date ? `${shortDate(row.date)} ${row.time?.slice(0, 5) ?? ""}` : "Без назначенного времени"}<small>{row.status ? bookingLabels[row.status] || row.status : ""}</small></>
+                : row.date ? `Последнее посещение ${shortDate(row.date)}` : "Посещения не отмечены"}
+            </span>
+          </li>;
+        })}</ul>}
+    {roster.data && <AdminPagination page={page} total={roster.data.total} onChange={setPage} />}
+  </section>;
+}
+
 function ClientCard({ slug, participantId }: { slug: string; participantId: number }) {
   const path = `/manage/clients/${participantId}`;
   const overview = useSportPage<ClientOverview>(slug, `${path}/overview`);
@@ -58,17 +97,23 @@ function ClientCard({ slug, participantId }: { slug: string; participantId: numb
   const [message, setMessage] = useState("");
   const [saveError, setSaveError] = useState("");
   if (!overview.data) return <DataMessage error={overview.error} retry={overview.retry} />;
-  const { phone, lastVisit, memberships, followup } = overview.data;
+  const { phone, lastVisit, memberships, followup, profile } = overview.data;
   return <section className="admin-editor" aria-label="Карточка участника">
-    <dl>
+    <dl className="admin-client-profile">
+      {profile?.name && <div><dt>Имя спортсмена</dt><dd>{profile.name}</dd></div>}
+      {profile?.representative && <div><dt>Представитель</dt><dd>{profile.representative}</dd></div>}
+      {profile?.age != null && <div><dt>Возраст</dt><dd>{profile.age}</dd></div>}
+      {profile?.heightCm != null && <div><dt>Рост</dt><dd>{profile.heightCm} см</dd></div>}
+      {profile?.weightKg != null && <div><dt>Вес</dt><dd>{profile.weightKg} кг</dd></div>}
       {phone && <div><dt>Телефон для связи</dt><dd><a href={`tel:${phone}`}>{phone}</a></dd></div>}
       <div><dt>Последнее посещение</dt><dd>{shortDate(lastVisit)}</dd></div>
     </dl>
     {memberships && <div>
-      <h3 className="adm-sub">Абонементы на сегодня</h3>
-      {memberships.length ? <ul>{memberships.map((item) => <li key={item.id}>
-        {item.plan} · до {shortDate(item.endsOn)} · {paymentLabels[item.paymentStatus ?? "none"]}
-      </li>)}</ul> : <p>На сегодня абонементов нет.</p>}
+      <h3 className="adm-sub">Абонементы и покупки</h3>
+      {memberships.length ? <ul className="admin-report-list">{[...memberships].sort((a, b) => Number(b.coversToday) - Number(a.coversToday)).map((item) => <li key={item.id}>
+        <span><strong>{item.plan}</strong><small>{shortDate(item.startsOn)} — {item.endsOn ? shortDate(item.endsOn) : "без даты окончания"}</small></span>
+        <span>{item.paidOn ? `Оплачен ${shortDate(item.paidOn)}` : paymentLabels[item.paymentStatus ?? "none"]}{item.coversToday && item.paymentStatus === "paid" && <small>Действует сейчас</small>}</span>
+      </li>)}</ul> : <p>Абонементов пока нет.</p>}
     </div>}
     <form onSubmit={async (event) => {
       event.preventDefault();
@@ -255,14 +300,14 @@ export default function AdminClients({ slug, current, gyms, initialClient, initi
     if (cohortGym) clientFilters.set("gym", cohortGym);
     if (cohortCoach) clientFilters.set("coach", cohortCoach);
   }
-  const selection = client ? `client=${client.id}` : day ? `day=${day}` : "";
+  const selection = day ? `day=${day}` : "";
   const clients = useSportPage<{ clients: Client[]; has_more: boolean }>(slug, selection ? null : `/manage/clients?${pagination}&${clientFilters}`);
-  const visits = useSportPage<VisitPage>(slug, day && !client ? `/manage/visits?day=${day}&${pagination}` : null);
+  const visits = useSportPage<VisitPage>(slug, day ? `/manage/visits?day=${day}&${pagination}` : null);
   const historyFilter = client?.participantId ? `participant_id=${client.participantId}` : `client_booking=${client?.id}`;
   const history = useSportPage<{ bookings: ClientBooking[]; total: number }>(slug,
     client ? `/manage/bookings?${historyFilter}&page=${historyPage}` : null);
   const calendar = useSportPage<{ counts: Record<string, number> }>(slug, trackAttendance && slug !== "sparta" ? `/manage/visits/calendar?month=${month}` : null);
-  const openClient = (id: number, name: string, participantId?: number, phone?: string) => { setClient({ id, name, participantId, phone }); setOffset(0); setHistoryPage(1); };
+  const openClient = (id: number, name: string, participantId?: number, phone?: string) => { setClient({ id, name, participantId, phone }); setHistoryPage(1); };
   const selectDay = (date: string) => { setDay(date); setClient(null); setOffset(0); };
 
   const [activePage, setActivePage] = useState(1);
@@ -282,17 +327,18 @@ export default function AdminClients({ slug, current, gyms, initialClient, initi
   );
   return <section aria-labelledby="admin-clients-title">
     <h1 id="admin-clients-title" className="adm-h">Клиенты</h1>
-    {!selection && slug === "sparta" && <div className="admin-active-toolbar">
+    {!selection && slug === "sparta" && <div className="admin-client-filters" role="group" aria-label="Фильтры клиентов">
       <label>Список клиентов<select value={cohort} onChange={event => { setCohort(event.target.value); setOffset(0); }}>
         <option value="active">Активные абонементы</option><option value="trial">Посетили пробное</option><option value="all">Все клиенты</option>
       </select></label>
       {cohort === "active" && <label>Месяц<input type="month" value={clientMonth} onChange={event => { setClientMonth(event.target.value || current.slice(0, 7)); setOffset(0); }} /></label>}
       {cohort === "active" && <>
         <label>Возраст<input type="number" min="5" max="120" value={cohortAge} onChange={e => { setCohortAge(e.target.value); setOffset(0); }}/></label>
-        <label>Зал<select value={cohortGym} onChange={e => { setCohortGym(e.target.value); setOffset(0); }}><option value="">Все</option>{gyms.map(g => <option key={g.id}>{g.address}</option>)}</select></label>
+        <label>Зал<select value={cohortGym} onChange={e => { setCohortGym(e.target.value); setOffset(0); }}><option value="">Все залы</option>{gyms.map(g => <option key={g.id}>{g.address}</option>)}</select></label>
         <label>Тренер<input value={cohortCoach} onChange={e => { setCohortCoach(e.target.value); setOffset(0); }}/></label></>}
+      <ReportLinks slug={slug} path="/manage/clients" filters={clientFilters} />
     </div>}
-    {!selection && <ReportLinks slug={slug} path="/manage/clients" filters={clientFilters} />}
+    {!selection && slug !== "sparta" && <ReportLinks slug={slug} path="/manage/clients" filters={clientFilters} />}
     <ManualClient slug={slug} onOpen={(id, name, phone) => openClient(id, name, id, phone)} />
     {slug !== "sparta" && <details className="admin-editor admin-active-members">
       <summary>Активные участники</summary>
@@ -320,17 +366,17 @@ export default function AdminClients({ slug, current, gyms, initialClient, initi
           changeMonth={setMonth} selectDay={selectDay} />
         {calendar.error && <DataMessage error={calendar.error} retry={calendar.retry} />}
       </div>}
-      <section className="admin-data-panel" aria-label={client ? "История записей клиента" : day ? "Посещения за день" : "Список клиентов"}>
+      <section className="admin-data-panel" aria-label={day ? "Посещения за день" : "Список клиентов"}>
         <div className="admin-data-head">
-          {(day || client) && <button className="admin-text-button" onClick={() => { setDay(""); setClient(null); setOffset(0); }}><span aria-hidden="true">← </span>К полному списку клиентов</button>}
-          {client && day && <button className="admin-text-button" onClick={() => { setClient(null); setOffset(0); }}>К посещениям {shortDate(day)}</button>}
-          <h2 className="adm-sub">{client?.name ?? (day ? `Посещения ${shortDate(day)}` : "Все клиенты")}</h2>
-          {client?.participantId && onPayment && <button className="admin-secondary" type="button" onClick={() => onPayment(client)}>Выставить счёт или внести оплату</button>}
-          {!day && !client && <input className="record-search" type="search" aria-label="Поиск клиентов" placeholder="Имя или телефон"
+          {day && <button className="admin-text-button" onClick={() => { setDay(""); setOffset(0); }}><span aria-hidden="true">← </span>К полному списку клиентов</button>}
+          <h2 className="adm-sub">{day ? `Посещения ${shortDate(day)}` : "Все клиенты"}</h2>
+          {!day && <input className="record-search" type="search" aria-label="Поиск клиентов" placeholder="Имя или телефон"
             maxLength={160} value={search} onChange={(event) => { setSearch(event.target.value); setOffset(0); }} />}
         </div>
-        {client ? <>
+        {client && <AdminDialog title={client.name} onClose={() => setClient(null)}>
+          {client.participantId && onPayment && <button className="admin-secondary" type="button" onClick={() => onPayment(client)}>Выставить счёт или внести оплату</button>}
           {client.participantId && <ClientCard key={client.participantId} slug={slug} participantId={client.participantId} />}
+          {!client.participantId && client.phone && <p><a href={`tel:${client.phone}`}>{client.phone}</a></p>}
           <h3 className="adm-sub">История записей</h3>
           {!history.data ? <DataMessage error={history.error} retry={history.retry} /> : history.data.bookings.length ? <ul className="admin-report-list">
             {history.data.bookings.map((row) => <li key={row.id}><details>
@@ -341,9 +387,10 @@ export default function AdminClients({ slug, current, gyms, initialClient, initi
             </details></li>)}
           </ul> : <p className="admin-data-message">Записей пока нет.</p>}
           {history.data && <AdminPagination page={historyPage} total={history.data.total} onChange={setHistoryPage} />}
-        </> : day ? <>
+        </AdminDialog>}
+        {day ? <>
           {!visits.data ? <DataMessage error={visits.error} retry={visits.retry} /> : visits.data.visits.length > 0
-            ? <VisitTable visits={visits.data.visits} selectClient={client ? undefined : openClient} />
+            ? <VisitTable visits={visits.data.visits} selectClient={openClient} />
             : <p className="admin-data-message">Отмеченных посещений пока нет.</p>}
           <Pagination offset={offset} more={visits.data?.has_more} onChange={setOffset} />
         </> : <>

@@ -353,6 +353,72 @@
   font-weight: 600;
 }
 
+.adm-sparta .adm-bookings-page { padding-top: 20px; }
+.adm-sparta .adm-bookings-page .admin-context { margin-bottom: 10px; }
+.adm-sparta .adm-booking-statuses { margin-top: 10px; }
+.adm-sparta .adm-booking-statuses button { min-height: 36px; padding: 6px 12px; }
+.adm-sparta .adm-booking-filters {
+  box-sizing: border-box;
+  max-width: 1000px;
+  margin: 10px 0;
+  gap: 8px 10px;
+  padding: 10px 12px;
+}
+.adm-sparta .adm-booking-filters > label { flex-basis: 110px; gap: 3px; }
+.adm-sparta .adm-booking-filters > label:first-child { flex-basis: 180px; }
+.adm-sparta .adm-booking-filters > label :is(input, select) { box-sizing: border-box; height: 36px; min-height: 36px; font-size: 13px; }
+.adm-sparta .adm-booking-filters > .admin-secondary { min-height: 36px; padding: 5px 10px; font-size: 13px; }
+.adm-sparta .adm-booking-filters > .admin-extra-filters { margin: 0; }
+.adm-sparta .adm-booking-filters > .admin-extra-filters > summary { padding-block: 4px; }
+
+.adm .admin-client-filters {
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px 10px;
+  max-width: 1000px;
+  margin: 12px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--sport-border);
+  border-radius: 12px;
+  background: var(--sport-surface);
+}
+.adm .admin-client-filters > label {
+  display: grid;
+  flex: 1 1 128px;
+  min-width: 0;
+  gap: 3px;
+  color: var(--sport-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.adm .admin-client-filters > label:first-child { flex-basis: 185px; }
+.adm .admin-client-filters > label:has(input[type="number"]) { flex: 0 1 76px; }
+.adm .admin-client-filters > label :is(input, select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 5px 8px;
+  border: 1px solid var(--sport-border);
+  border-radius: 8px;
+  background: var(--sport-surface);
+  color: var(--sport-text);
+  font: 400 13px/1.3 var(--font-body, Inter, Arial, sans-serif);
+}
+.adm .admin-client-filters > .admin-secondary { min-height: 36px; padding: 5px 10px; font-size: 13px; }
+.adm .admin-client-profile { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: 12px; margin: 0; }
+.adm .admin-client-profile dt { color: var(--sport-muted); font-size: 12px; }
+.adm .admin-client-profile dd { margin: 2px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+.adm .admin-coach-roster .admin-pagination { margin-top: 12px; }
+
+.adm .admin-partner-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; padding: 12px 0; border-top: 1px solid var(--sport-border); }
+.adm .admin-partner-row:first-of-type { margin-top: 12px; }
+.adm .admin-partner-row a { color: var(--sport-accent-text); overflow-wrap: anywhere; }
+.adm .admin-partner-row .admin-form-actions { margin: 0 0 0 auto; }
+.adm :is(.admin-partner-row img, .admin-partner-logo) { width: 72px; height: 44px; object-fit: contain; }
+
 .adm .tbl {
   overflow: auto;
 }
@@ -1151,6 +1217,13 @@
 .adm-account-person small { color: #c5d1e4; font-size: .75rem; }
 .adm-account-avatar { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 50%; background: var(--sport-accent); font-size: .75rem; font-weight: 800; }
 .adm .adm-account .adm-site-link { width: 100%; margin-top: .65rem; }
+.adm-sparta .adm-side nav { scrollbar-width: none; }
+.adm-sparta .adm-side nav::-webkit-scrollbar { display: none; }
+.adm-sparta .adm-sparta-profile { flex: none; min-width: 0; padding: 5px 3px; }
+.adm-sparta .adm-account-person { gap: 7px; padding: 0; }
+.adm-sparta .adm-account-person strong { font-size: 11px; line-height: 1.25; }
+.adm-sparta .adm-account-person small { font-size: 10px; line-height: 1.25; }
+.adm-sparta .adm-account-avatar { width: 24px; height: 24px; font-size: 10px; }
 @media (min-width: 861px) {
   .adm .adm-account { margin-top: 1.25rem; padding: .5rem; border: 0; }
   .adm .adm-account .adm-site-link {
@@ -1163,7 +1236,42 @@
     font-size: .75rem;
   }
   .adm .adm-account .adm-site-link:hover { background: transparent; color: #fff; text-decoration: underline; }
+  .adm-sparta .adm-side {
+    box-sizing: border-box;
+    align-self: start;
+    padding: 10px 12px 12px;
+    overflow: hidden;
+  }
+  .adm-sparta .adm-side-heading { flex: none; }
+  .adm-sparta .adm-logo { min-height: 36px; gap: 8px; font-size: 15px; }
+  .adm-sparta .adm-logo img { width: 30px; height: 30px; flex: none; }
+  .adm-sparta .adm-logo small { margin-top: 2px; font-size: 11px; }
+  .adm-sparta .adm-side nav { margin-top: 6px; }
+  .adm-sparta .adm-side nav button { min-height: 32px; padding: 5px 9px; gap: 5px; }
+  .adm-sparta .adm-side nav i { min-width: 20px; height: 20px; padding-inline: 5px; }
+  .adm-sparta .adm-sparta-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin: auto 0 0;
+    padding: 8px 0 0;
+    border-top: 1px solid #ffffff38;
+  }
+  .adm-sparta .adm-sparta-actions .adm-site-link { margin: 0; padding: 4px 0; font-size: 11px; }
 }
+.adm-sparta .adm-sparta-actions .adm-sparta-logout {
+  display: inline-flex;
+  align-items: center;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: #b91c1c;
+  color: #fff;
+  font-size: 12px;
+}
+.adm-sparta .adm-sparta-actions .adm-sparta-logout:hover { background: #991b1b; color: #fff; text-decoration: none; }
 .adm .adm-payments .adm-top { margin-bottom: .5rem; }
 .adm .adm-payments .adm-top .admin-hint { margin: .25rem 0 0; }
 .adm .adm-payments .payment-month-nav { align-items: center; gap: .45rem; margin: .5rem 0; padding: .5rem .65rem; }
@@ -1188,6 +1296,8 @@
   .adm-account { grid-column: 1 / -1; grid-row: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem .8rem; min-width: 0; padding-top: .45rem; }
   .adm-account-person { flex: 1 1 130px; }
   .adm .adm-account .adm-site-link { width: auto; margin: 0; }
+  .adm-sparta .adm-sparta-profile { grid-column: 1 / -1; grid-row: 2; padding: 0; }
+  .adm-sparta .adm-sparta-actions { grid-row: 4; }
   .adm .payment-entry fieldset { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 640px) {

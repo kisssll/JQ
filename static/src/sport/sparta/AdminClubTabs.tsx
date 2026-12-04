@@ -6,12 +6,14 @@ import AdminDialog from "./AdminDialog";
 
 export type PanelOptions = { order: string[]; hidden: string[]; trials: "new" | "all" | "unscheduled";
   payments: "all" | "paid" | "pending" | "review" | "outstanding" | "received"; clients: "active" | "trial" };
+export type ClubPartner = { name: string; website_url: string; logo_url: string };
 export type ClubProfile = {
   name: string; city: string; description: string;
   phone: string | null; address?: string | null; email?: string | null;
   logo_url?: string | null; cover_url?: string | null;
   vk_url?: string | null; telegram_url?: string | null; allow_time_requests?: boolean;
   panel_settings?: PanelOptions;
+  partners?: ClubPartner[] | null;
   track_attendance?: boolean;
 };
 
@@ -68,6 +70,68 @@ function saveJson<T>(slug: string, path: string, body: object) {
   return sportRequest<T>(slug, path, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
+}
+
+export function ClubPartners({ slug, partners, onSaved }: {
+  slug: string; partners: ClubPartner[]; onSaved: (profile: ClubProfile) => void;
+}) {
+  const [editing, setEditing] = useState<number | "new">();
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState("");
+  const selected = typeof editing === "number" ? partners[editing] : undefined;
+
+  async function save(nextPartners: () => ClubPartner[] | Promise<ClubPartner[]>) {
+    setSaving(true);
+    setMessage("");
+    try {
+      const result = await saveJson<{ organization: ClubProfile }>(slug, "/manage/profile", { partners: await nextPartners() });
+      onSaved(result.organization);
+      setEditing(undefined);
+      setMessage("Партнёры обновлены.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Не удалось сохранить партнёров.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return <section className="admin-editor">
+    <div className="adm-top">
+      <p className="admin-hint">Партнёры из этого списка появятся на главной странице «Спарты».</p>
+      <button className="btn btn-black" type="button" disabled={saving || partners.length >= 20} onClick={() => { setMessage(""); setEditing("new"); }}>Добавить партнёра</button>
+    </div>
+    {!partners.length && <p>Партнёры пока не добавлены.</p>}
+    {partners.map((partner, index) => <div className="admin-partner-row" key={index}>
+      <img src={partner.logo_url} alt="" />
+      <a href={partner.website_url} target="_blank" rel="noopener noreferrer">{partner.name}</a>
+      <div className="admin-form-actions">
+        <button type="button" className="admin-secondary" disabled={saving} onClick={() => { setMessage(""); setEditing(index); }}>Изменить</button>
+        <button type="button" className="admin-secondary" disabled={saving} onClick={() => {
+          if (window.confirm(`Убрать «${partner.name}» с сайта клуба?`)) void save(() => partners.filter((_, n) => n !== index));
+        }}>Удалить</button>
+      </div>
+    </div>)}
+    {editing === undefined && message && <p role="status">{message}</p>}
+    {editing !== undefined && <AdminDialog title={selected ? "Изменить партнёра" : "Новый партнёр"} busy={saving} onClose={() => setEditing(undefined)}>
+      <form className="admin-editor-grid" onSubmit={(event) => {
+        event.preventDefault();
+        const fields = new FormData(event.currentTarget);
+        void save(async () => {
+          const logo = await uploadSitePhoto(slug, fields, "logo_url") || selected?.logo_url;
+          if (!logo) throw new Error("Загрузите логотип партнёра.");
+          const partner = { name: String(fields.get("name") ?? "").trim(), website_url: String(fields.get("website_url") ?? "").trim(), logo_url: logo };
+          return editing === "new" ? [...partners, partner] : partners.map((item, index) => index === editing ? partner : item);
+        });
+      }}>
+        <label>Название<input name="name" required maxLength={120} defaultValue={selected?.name} /></label>
+        <label>Ссылка на сайт<input type="url" name="website_url" required maxLength={2083} defaultValue={selected?.website_url} placeholder="https://example.ru" /></label>
+        <label>Логотип<input type="file" name="logo_url_file" accept="image/*,.heic,.heif" required={!selected} /></label>
+        {selected && <img className="admin-partner-logo" src={selected.logo_url} alt={selected.name} />}
+        {message && <p className="admin-editor-wide" role="alert">{message}</p>}
+        <button className="btn btn-black" type="submit" disabled={saving}>{saving ? "Сохраняем…" : "Сохранить"}</button>
+      </form>
+    </AdminDialog>}
+  </section>;
 }
 
 export function ClubSettings({ slug, profile, catalog, onSaved, onCatalogSaved }: {
