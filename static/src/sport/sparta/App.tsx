@@ -2597,7 +2597,7 @@ function BookingModal({
     .filter((slot) => slot.gym === f.gym)
     .sort((a, b) => `${a.date}T${a.time}`.localeCompare(`${b.date}T${b.time}`));
   const available = dateError ? [] : options.filter((slot) => slot.date === f.date);
-  const nextSlot = options.find((slot) => slot.date > f.date);
+  const nextSlot = options.find((slot) => slot.date > f.date) ?? options.at(-1);
   const { date, gym, sessionId, coach, time, discipline, kind } = f;
   useEffect(() => {
     onSelectionChange?.({ date: dateError ? "" : date, gym, sessionId, coach, time: sessionId ? time : "", discipline, kind });
