@@ -229,7 +229,7 @@ class SportMembershipCheckout(BaseModel):
     promo_code: str = Field("", max_length=64)
     coach_id: int | None = Field(None, ge=1)
     venue_id: int | None = Field(None, ge=1)
-    lessons: Literal[3, 6, 8, 12] | None = None
+    lessons: int | None = Field(default=None, ge=1, le=1000)
     request_key: UUID | None = None
     participant_id: int = Field(ge=1)
     plan_code: str = Field(min_length=1, max_length=64)

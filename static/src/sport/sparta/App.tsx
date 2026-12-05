@@ -369,6 +369,7 @@ export default function App() {
       try {
         const response = await fetch(`/api/v1/sport/organizations/${encodeURIComponent(GYM_SLUG)}/catalog`, {
           signal: controller.signal,
+          cache: "no-cache",
         });
         if (!response.ok) throw new Error("Не удалось загрузить данные клуба");
         const data = await response.json();
@@ -393,7 +394,7 @@ export default function App() {
     };
     void loadCatalog();
     return () => controller.abort();
-  }, [isAdmin]);
+  }, [isAdmin, page === "/prices" || page === "/buy"]);
   useEffect(() => {
     if (page !== "/account" && page !== "/buy" && page !== "/book") return;
     const controller = new AbortController();
@@ -2090,6 +2091,7 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
               <h2>{activePass?.plan || "Выберите абонемент"}</h2>
               <p>{activePass ? stateLabel(activePass) : nextPass ? stateLabel(nextPass) : "Действующего абонемента пока нет."}</p>
               <a className="btn btn-black" href={purchaseUrl}>{previousPass ? "Продлить абонемент" : "Выбрать тариф"} <Arrow /></a>
+              {previousPass && <a className="admin-secondary" href={`${APP_BASE_PATH}/buy`}>Все доступные абонементы</a>}
             </section> : !selectedPlan && <h2>Абонементы и оплата</h2>}
             {!dashboard && !selectedPlan && <a className="btn btn-black" href={`${APP_BASE_PATH}/prices`}>Выбрать тариф</a>}
             {requestedInvoice && !resumedInvoice && <p role="alert">Счёт недоступен в этом аккаунте.</p>}

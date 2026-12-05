@@ -2506,7 +2506,7 @@ async def get_sport_membership_quote(
     promo_code: str = Query("", max_length=64),
     start_date: date | None = None,
     coach_id: int | None = Query(None, ge=1), venue_id: int | None = Query(None, ge=1),
-    lessons: int | None = Query(None, ge=1, le=12), refresh_payment_id: int | None = Query(None, ge=1),
+    lessons: int | None = Query(None, ge=1, le=1000), refresh_payment_id: int | None = Query(None, ge=1),
     db: AsyncSession = Depends(get_db),
 ):
     club = await _organization(db, slug)

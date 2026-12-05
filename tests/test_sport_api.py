@@ -2325,7 +2325,9 @@ async def test_sparta_one_day_plan_persists_training_date_and_assignment(client,
         await db.commit()
     created = await client.post(f"{base}/manage/plans", json={
         "code": "one-day", "name": "Одно занятие", "booking_kind": "group", "price": 500,
-        "monthly": False, "checkout_settings": {"assignment": True, "choose_start_date": True, "duration_days": 1},
+        "monthly": False, "checkout_settings": {
+            "assignment": True, "choose_start_date": True, "duration_days": 1, "variants": [1], "base_lessons": 1,
+        },
     })
     assert created.status_code == 200, created.text
     plan, = [plan for plan in (await client.get(f"{base}/catalog")).json()["plans"] if plan["id"] == "one-day"]
@@ -2335,12 +2337,13 @@ async def test_sparta_one_day_plan_persists_training_date_and_assignment(client,
     participant_id = participant.json()["id"]
     today = date.fromisoformat((await client.get(f"{base}/account")).json()["asOf"])
     choice, = (await client.get(f"{base}/membership-assignments?plan_code=one-day")).json()
-    params = {"participant_id": participant_id, "coach_id": choice["coachId"], "venue_id": choice["venueId"]}
+    params = {"participant_id": participant_id, "coach_id": choice["coachId"], "venue_id": choice["venueId"], "lessons": 1}
     quote_url = f"{base}/membership-quote/one-day"
     first = (today.replace(day=28) + timedelta(days=4)).replace(day=1)
     assert (await client.get(quote_url, params=params)).status_code == 422
     assert (await client.get(quote_url, params={**params, "start_date": today - timedelta(days=1)})).status_code == 422
     assert (await client.get(quote_url, params={"participant_id": participant_id, "start_date": first})).status_code == 422
+    assert (await client.get(quote_url, params={**params, "start_date": first, "lessons": 3})).status_code == 422
     payment_ids = []
     for day in (first, first + timedelta(days=1)):
         args = {**params, "start_date": day.isoformat()}
@@ -2348,6 +2351,7 @@ async def test_sparta_one_day_plan_persists_training_date_and_assignment(client,
         assert quoted.status_code == 200, quoted.text
         quote = quoted.json()
         assert quote["startsOn"] == quote["endsOn"] == day.isoformat()
+        assert quote["amount"] == "500.00"
         body = {**args, "plan_code": "one-day", "expected": quote, "request_key": str(uuid4())}
         invoice = await client.post(f"{base}/account/memberships", json=body)
         assert invoice.status_code == 200, invoice.text
