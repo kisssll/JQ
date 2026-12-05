@@ -1074,8 +1074,8 @@ async def book_service_page(salon_id: int, request: Request, db: AsyncSession = 
     
     result = await db.execute(select(Salon).where(Salon.id == salon_id))
     salon = result.scalar_one_or_none()
-    if not salon:
-        return HTMLResponse(content="<h1>Салон не найден</h1>", status_code=404)
+    if not salon or salon.archived_at is not None:
+        return HTMLResponse(content="<h1>Салон недоступен для записи</h1>", status_code=404)
     
     masters_result = await db.execute(select(Master).where(Master.salon_id == salon_id, live_master()))
     masters = masters_result.scalars().all()
@@ -1350,6 +1350,8 @@ async def book_page(request: Request, db: AsyncSession = Depends(get_db)):
     master_user = (await db.execute(select(User).where(User.id == master.user_id))).scalar_one_or_none()
     master_name = master_user.full_name if master_user else "Мастер"
     salon = (await db.execute(select(Salon).where(Salon.id == master.salon_id))).scalar_one_or_none()
+    if salon and salon.archived_at is not None:
+        return HTMLResponse(content="<h1>Салон недоступен для записи</h1>", status_code=404)
     salon_name = salon.name if salon else "Салон"
     
     html = f"""<!DOCTYPE html>
@@ -1480,6 +1482,7 @@ async def sitemap_xml(db: AsyncSession = Depends(get_db)):
     public_salon = (
         Salon.is_active == True,  # noqa: E712
         Salon.is_deleted == False,  # noqa: E712
+        Salon.archived_at.is_(None),
         Salon.moderation_status == SalonModerationStatus.APPROVED,
         Salon.published_at.isnot(None),
         booking_access_clause(Salon),

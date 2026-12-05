@@ -52,7 +52,7 @@ async def toggle_favorite_salon(
     if not user:
         return RedirectResponse(url="/login", status_code=302)
     
-    salon = (await db.execute(select(Salon).where(Salon.id == salon_id, Salon.is_active == True))).scalar_one_or_none()
+    salon = (await db.execute(select(Salon).where(Salon.id == salon_id, Salon.is_active == True, Salon.archived_at.is_(None)))).scalar_one_or_none()
     if not salon:
         return HTMLResponse(content="Салон не найден", status_code=404)
 

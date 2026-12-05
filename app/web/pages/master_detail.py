@@ -147,6 +147,10 @@ async def render_master_detail(db: AsyncSession, master_id: int, user=None,
         select(Salon).where(Salon.id == master.salon_id)
     )).scalar_one_or_none()
 
+    if salon and salon.archived_at is not None:
+        if not user or (user.id != master.user_id and not await _manages_salon(db, user, salon.id)):
+            return _not_found()
+
     services = (await db.execute(
         select(Service).options(selectinload(Service.photos)).where(
             or_(

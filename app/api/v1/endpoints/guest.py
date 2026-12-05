@@ -64,7 +64,10 @@ async def create_guest_booking(
     if not data.pd_consent:
         raise HTTPException(status_code=400, detail="Отметьте согласие на обработку персональных данных")
 
-    salon = (await db.execute(select(Salon).where(Salon.id == data.salon_id))).scalar_one_or_none()
+    salon = await db.scalar(
+        select(Salon).where(Salon.id == data.salon_id, Salon.archived_at.is_(None))
+        .with_for_update(of=Salon, read=True)
+    )
     if (
         not salon
         or not salon.is_active

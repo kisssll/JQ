@@ -24,7 +24,7 @@ import json
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.models.models import (
-    Salon, SalonPhoto, Master,
+    Salon, SalonPhoto, SalonPanelMode, Master,
     SalonChain, SalonChainRequest, SalonChainRequestStatus,
 )
 from app.services.salon_chain_service import pending_requests_for_salon_ids
@@ -257,7 +257,7 @@ def _render_guest_toggle_card(salon: Salon, w, *, with_link: bool) -> str:
     link_html = render_booking_link_block(
         salon.id, enabled=salon.guest_booking_enabled, heading="", off_note="",
         hint=False, qr_alt=w("qr_alt"),
-    ) if with_link else ""
+    ) if with_link and salon.archived_at is None else ""
     return f"""
             <div class="my-salon-card">
                 <h2 class="my-salon-card-title">{w("card_guest_title")}</h2>
@@ -282,6 +282,8 @@ def _render_booking_link_card(salon: Salon, w) -> str:
         "Сейчас ссылка не работает: запись без регистрации выключена — "
         f'включите её в <a href="#{panel_tour.ANCHOR_CARD_WORK}">рабочих настройках</a> ниже.'
     )
+    if salon.archived_at is not None:
+        return ""
     return f"""
             <div class="my-salon-card">
                 {render_booking_link_block(
@@ -336,6 +338,33 @@ def _render_panel_sections_card(salon: Salon, w) -> str:
     """
 
 
+def _render_archive_card(salon: Salon, is_creator: bool) -> str:
+    if not is_creator or not salon.is_active or salon.is_deleted:
+        return ""
+    archived = salon.archived_at is not None
+    solo = salon.panel_mode == SalonPanelMode.SOLO
+    subject = "Профиль" if solo else "Салон"
+    archive_action = "Архивировать профиль" if solo else "Архивировать салон"
+    title = f"{subject} в архиве" if archived else ("Архив профиля" if solo else "Архив салона")
+    action = "Восстановить" if archived else archive_action
+    hint = (
+        "После восстановления будут действовать настройки видимости и записи."
+        if archived else
+        f"{subject} исчезнет из каталога. Новые записи закроются, в том числе по ссылке. "
+        "Существующие записи и отзывы сохранятся. Восстановить можно здесь."
+    )
+    return f"""
+        <section class="my-salon-card" id="salon-archive">
+            <h2 class="my-salon-card-title">{title}</h2>
+            <p class="my-salon-card-hint">{hint}</p>
+            <button type="button" class="my-salon-btn-outline" id="salonArchiveBtn"
+                    data-salon-id="{salon.id}" data-archived="{int(archived)}"
+                    data-confirm="{archive_action}">{action}</button>
+            <p class="my-salon-card-hint" id="salonArchiveError" role="alert" hidden></p>
+        </section>
+    """
+
+
 def _render_danger_zone(salon: Salon, is_creator: bool, w) -> str:
     """Блок «Видимость и удаление»: скрыть (обратимо) / удалить (безвозвратно,
     только создатель).
@@ -367,6 +396,11 @@ def _render_danger_zone(salon: Salon, is_creator: bool, w) -> str:
             f'{ICON_EYE} {w("hide_btn_off")}</button>'
         )
 
+    visibility_block = f"""
+        <h3 style="margin:0 0 0.5rem;font-size:1rem">{w("hide_title")}</h3>
+        <p class="my-salon-card-hint" id="salonVisibilityHint">{hide_hint}</p>
+        {hide_btn}
+    """ if salon.archived_at is None else ""
     delete_block = ""
     if is_creator:
         delete_block = f"""
@@ -384,12 +418,12 @@ def _render_danger_zone(salon: Salon, is_creator: bool, w) -> str:
         </div>
         """
 
+    if not visibility_block and not delete_block:
+        return ""
     return f"""
             <div class="my-salon-card">
                 <h2 class="my-salon-card-title">{w("card_danger_title")}</h2>
-                <h3 style="margin:0 0 0.5rem;font-size:1rem">{w("hide_title")}</h3>
-                <p class="my-salon-card-hint" id="salonVisibilityHint">{hide_hint}</p>
-                {hide_btn}
+                {visibility_block}
                 {delete_block}
             </div>
     """
@@ -534,6 +568,7 @@ async def render_solo_settings_groups(
         {_render_hours_card(salon, w)}
         {_render_guest_toggle_card(salon, w, with_link=False)}
         {_render_panel_sections_card(salon, w) if can_manage_salon else ""}
+        {_render_archive_card(salon, is_creator)}
         {_render_danger_zone(salon, is_creator, w) if can_manage_salon else ""}
     """
     return public_html, work_html
@@ -610,7 +645,8 @@ async def render_my_salon_tab(
 
             {chain_section_html}
 
-            {_render_danger_zone(salon, is_creator, w) if can_manage_salon else ""}
+            {_render_archive_card(salon, is_creator)}
+        {_render_danger_zone(salon, is_creator, w) if can_manage_salon else ""}
 
         </div>
     </div>

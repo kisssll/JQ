@@ -699,6 +699,44 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
 
+    const archiveBtn = document.getElementById('salonArchiveBtn');
+    if (archiveBtn) {
+        archiveBtn.addEventListener('click', async function() {
+            const archived = this.dataset.archived !== '1';
+            const error = document.getElementById('salonArchiveError');
+            this.disabled = true;
+            error.hidden = true;
+            try {
+                const confirmed = !archived || await confirmDialog({
+                    title: this.dataset.confirm + '?',
+                    message: 'Новые записи закроются, существующие сохранятся.',
+                    confirmText: this.dataset.confirm,
+                    danger: true,
+                });
+                if (!confirmed) return;
+
+                const res = await fetch(`/api/v1/business/my-salon/archive?salon_id=${this.dataset.salonId}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ archived }),
+                });
+                if (!res.ok) {
+                    const data = await res.json().catch(() => ({}));
+                    throw new Error(typeof data.detail === 'string' ? data.detail : 'Не удалось изменить состояние салона.');
+                }
+                window.location.reload();
+                return;
+            } catch (err) {
+                error.textContent = err instanceof TypeError
+                    ? 'Проверьте интернет и попробуйте ещё раз.'
+                    : err.message;
+                error.hidden = false;
+            } finally {
+                this.disabled = false;
+            }
+        });
+    }
+
     const deleteBtn = document.getElementById('salonDeleteBtn');
     if (deleteBtn) {
         deleteBtn.addEventListener('click', async function() {

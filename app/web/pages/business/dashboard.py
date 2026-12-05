@@ -626,7 +626,7 @@ async def render_business_dashboard(db: AsyncSession, user, salon: Salon, member
     switcher_html = ""
     if len(other_memberships) > 1:
         options = "".join(
-            f'<option value="{s.id}"{" selected" if s.id == salon.id else ""}>{e(s.name)}</option>'
+            f'<option value="{s.id}"{" selected" if s.id == salon.id else ""}>{e(s.name)}{" · в архиве" if s.archived_at is not None else ""}</option>'
             for _, s in other_memberships
         )
         switcher_html = f"""
@@ -673,6 +673,20 @@ async def render_business_dashboard(db: AsyncSession, user, salon: Salon, member
             'padding:0.9rem 1.1rem;border-radius:var(--radius-16);margin:1.5rem 0 0;font-size:0.9rem">'
             f'<b>{w("banner_deleted_head")}</b> {w("banner_deleted_body")}'
             '<a href="mailto:hello@rrumi.ru" style="color:var(--color-danger)">hello@rrumi.ru</a>.</div>'
+        )
+    elif salon.archived_at is not None:
+        solo = panel_sections.is_solo(salon)
+        archive_title = "Профиль в архиве." if solo else "Салон в архиве."
+        archive_settings = ""
+        if membership.is_creator:
+            archive_tab = "employees" if solo else "edit"
+            archive_settings = (
+                f' <a href="/business/dashboard?salon_id={salon.id}&amp;tab={archive_tab}#salon-archive">'
+                'Открыть настройки архива</a>.'
+            )
+        moderation_banner = (
+            '<div class="card" style="padding:0.9rem 1.1rem;margin-top:1.5rem">'
+            f'<b>{archive_title}</b> Новые записи закрыты.{archive_settings}</div>'
         )
     elif salon.moderation_status == SalonModerationStatus.PENDING:
         moderation_banner = (

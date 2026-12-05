@@ -551,6 +551,8 @@ class Salon(Base):
     # Администраторское soft-delete: запись остаётся доступной для истории и
     # аудита, но полностью исключается из публичных сценариев.
     is_deleted: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
+    # Архивирование сохраняет публикацию, тариф и настройки для восстановления.
+    archived_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     # Владелец сам скрывает салон с платформы (обратимо, кнопка в настройках) —
     # отдельно от is_active (необратимое для владельца soft-delete). Салон и все
     # его данные остаются нетронутыми, просто не показывается в каталоге/поиске

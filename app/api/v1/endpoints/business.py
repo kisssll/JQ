@@ -465,6 +465,41 @@ async def apply_business(
     }
 
 
+class SalonArchiveBody(BaseModel):
+    archived: bool
+
+
+@router.post("/my-salon/archive")
+async def set_salon_archive(
+    salon_id: int,
+    body: SalonArchiveBody,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Создатель явно задаёт состояние архива, в том числе при повторе запроса."""
+    membership = await get_salon_membership(db, current_user.id, salon_id)
+    if membership is None or not membership.is_creator:
+        raise HTTPException(status_code=403, detail="Это действие доступно только создателю салона")
+    # Новые записи держат совместимую блокировку FOR SHARE до коммита.
+    # Архив и запись проходят последовательно, даже если форма уже открыта.
+    salon = await db.scalar(select(Salon).where(Salon.id == salon_id).with_for_update())
+    if salon is None:
+        raise HTTPException(status_code=404, detail="Салон не найден")
+    if salon.is_deleted or not salon.is_active:
+        raise HTTPException(status_code=409, detail="Удалённый или отключённый салон недоступен для этой операции")
+
+    if (salon.archived_at is not None) != body.archived:
+        salon.archived_at = datetime.now(timezone.utc) if body.archived else None
+        db.add(AdminAudit(
+            actor_id=current_user.id,
+            action="archive_salon" if body.archived else "restore_salon_archive",
+            target_type="salon", target_id=salon.id, salon_id=salon.id,
+            detail="Салон архивирован" if body.archived else "Салон восстановлен из архива",
+        ))
+        await db.commit()
+    return {"archived": body.archived}
+
+
 @router.delete("/my-salon")
 async def delete_salon(
     salon_id: int,

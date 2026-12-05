@@ -16,7 +16,7 @@ from app.api.deps import check_salon_permission, get_current_user, require_appro
 from app.db.session import get_db
 from app.models.models import (
     Booking, BookingStatus, Master, ModelMatch, ModelMatchStatus, ModelModerationStatus,
-    SalonSubscriptionStatus, Service, User,
+    Salon, SalonSubscriptionStatus, Service, User,
 )
 from app.services.booking_service import BookingService
 from app.services.model_matching_service import (
@@ -191,7 +191,9 @@ async def accept_slot(
     # Мэтч мог случиться до того, как мастер ушёл из сервиса (решение 0016).
     from app.services.live_accounts import live_master
     if (await db.execute(
-        select(Master.id).where(Master.id == match.master_id, live_master())
+        select(Master.id).join(Salon, Salon.id == Master.salon_id)
+        .where(Master.id == match.master_id, live_master(), Salon.archived_at.is_(None))
+        .with_for_update(of=Salon, read=True)
     )).scalar_one_or_none() is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Мастер больше не принимает записи")
 
