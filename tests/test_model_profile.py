@@ -39,6 +39,8 @@ async def test_active_model_updates_profile_and_photo_and_returns_after_login(cl
     assert ('href="/model/join#model-city" class="r-btn r-btn--secondary r-btn--sm">'
             'Указать город</a>') in dashboard.text
     assert "Пока нет фото." in dashboard.text
+    assert ('href="/model/join#model-gallery" class="r-btn r-btn--secondary r-btn--sm"'
+            in dashboard.text)
     assert "/uploads/models/other-gallery.jpg" not in dashboard.text
     editor = await client.get("/model/join")
     assert "Прежняя анкета" in editor.text and "Старинная категория" in editor.text

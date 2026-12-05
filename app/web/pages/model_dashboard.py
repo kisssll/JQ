@@ -160,7 +160,7 @@ async def render_model_dashboard(db: AsyncSession, user) -> str:
             <section class="card" style="padding:1.25rem;margin-bottom:1rem" aria-labelledby="model-cabinet-gallery-title">
                 <h3 id="model-cabinet-gallery-title" style="margin-bottom:0.75rem;font-size:0.95rem">Галерея</h3>
                 {gallery_body}
-                <a href="/model/join#model-gallery" style="display:inline-block;margin-top:0.6rem;font-size:0.85rem">Редактировать галерею</a>
+                <a href="/model/join#model-gallery" class="r-btn r-btn--secondary r-btn--sm" style="margin-top:0.6rem">Редактировать галерею</a>
             </section>
             <div class="card" style="padding:1.25rem">
                 <h3 style="margin-bottom:0.75rem;font-size:0.95rem">Как получить больше заявок</h3>
