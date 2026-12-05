@@ -15,7 +15,7 @@ from app.services.subscription import booking_access_clause
 from app.services.price import format_service_price
 from app.web.pages.home import render_home_page
 from app.web.pages.login import render_login_page         
-from app.web.pages.register import render_register_page
+from app.web.registration import page_response as register_page_response
 from app.web.pages.model_landing import render_model_landing_page
 from app.web.pages.model_join import render_model_join_page
 from app.web.pages.about import render_about_page
@@ -59,7 +59,7 @@ async def sport_login_page(request: Request):
 
 @router.get("/sport/register", response_class=HTMLResponse, include_in_schema=False)
 async def sport_register_page(request: Request):
-    return HTMLResponse(content=render_register_page(request))
+    return register_page_response(request)
 
 
 @router.get("/sport/logout", response_class=HTMLResponse, include_in_schema=False)
@@ -1177,7 +1177,7 @@ async def login_page(request: Request):
 
 @router.get("/register", response_class=HTMLResponse)
 async def register_page(request: Request):
-    return HTMLResponse(content=render_register_page(request))
+    return register_page_response(request)
 
 
 @router.get("/logout", response_class=HTMLResponse)

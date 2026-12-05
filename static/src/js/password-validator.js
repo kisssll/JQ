@@ -2,7 +2,7 @@
 (function() {
     var pw = document.getElementById('pw');
     var btn = document.getElementById('submitBtn');
-    if (!pw || !btn) return;
+    if (!pw || !btn || pw.form.dataset.registrationFlow) return;
 
     var rules = {
         len: function(v) { return Array.from(v).length >= 8; },

@@ -33,12 +33,11 @@ from app.core.config import settings
 from app.core.limiter import get_redis
 from app.schemas.user import try_normalize_phone
 from app.services.otp import (
-    TG_STATUS_CONFIRMED,
     TG_STATUS_PENDING,
     _hash,
     _key,
     _mask_phone,
-    save_tg_chat_id,
+    confirm_messenger_contact,
 )
 
 logger = logging.getLogger("tg_bot")
@@ -887,10 +886,7 @@ async def _find_pending_register_token(r, phone: str) -> str | None:
     """
     target = _hash(phone)
     try:
-        async for key in r.scan_iter(match="otp:*", count=100):
-            # исключаем служебные строки otp:tg-chat:* и otp:tg-pending:*
-            if key.startswith("otp:tg-"):
-                continue
+        async for key in r.scan_iter(match="otp:????????-????-????-????-????????????", count=100):
             rec = await r.hgetall(key)
             if (
                 rec.get("channel") == "telegram"
@@ -917,10 +913,7 @@ async def _link_existing_account(message: Message) -> None:
 
     phone = try_normalize_phone(message.contact.phone_number or "")
     if not phone:
-        logger.info(
-            "link_bad_phone: tg_user=%s raw=%r",
-            message.from_user.id, message.contact.phone_number,
-        )
+        logger.info("link_bad_phone: tg_user=%s", message.from_user.id)
         await message.answer(
             "Не удалось разобрать номер из контакта.",
             reply_markup=ReplyKeyboardRemove(),
@@ -932,16 +925,14 @@ async def _link_existing_account(message: Message) -> None:
     # Спасение: пришёл без deep-link токена, но на сайте есть ожидающая
     # регистрация-верификация на этот номер — подтверждаем её здесь.
     pending_token = await _find_pending_register_token(r, phone)
-    if pending_token is not None:
-        await r.hset(_key(pending_token), "status", TG_STATUS_CONFIRMED)
+    if pending_token and await confirm_messenger_contact(pending_token, _hash(phone), "telegram", message.chat.id):
         await r.delete(_pending_key(message.from_user.id))
-        await save_tg_chat_id(_hash(phone), message.chat.id)
         logger.info(
             "confirmed_via_link: tg_user=%s phone=%s",
             message.from_user.id, _mask_phone(phone),
         )
         await message.answer(
-            "Номер подтверждён ✅\nВернитесь на сайт и нажмите «Создать аккаунт».\n\n"
+            "Номер подтверждён ✅\nВернитесь в ту же вкладку сайта и завершите регистрацию.\n\n"
             "Кнопка «⚙️ Мои уведомления» внизу — управление подписками.",
             reply_markup=_menu_kb(),
         )
@@ -1006,11 +997,10 @@ async def on_contact(message: Message) -> None:
     )
 
     if verdict == VERDICT_OK:
-        await r.hset(_key(token), "status", TG_STATUS_CONFIRMED)
+        if not await confirm_messenger_contact(token, record["phone_hash"], "telegram", message.chat.id):
+            await message.answer("Подтверждение устарело. Вернитесь на сайт и начните заново.")
+            return
         await r.delete(_pending_key(message.from_user.id))
-        # Запоминаем chat_id: после регистрации он переедет в users.tg_chat_id
-        # (pop_tg_chat_id в register-эндпоинтах) — уведомления заработают сразу.
-        await save_tg_chat_id(record["phone_hash"], message.chat.id)
         logger.info(
             "confirmed: tg_user=%s phone=%s",
             message.from_user.id,

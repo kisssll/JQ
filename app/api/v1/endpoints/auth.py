@@ -1,5 +1,6 @@
 # app/api/v1/endpoints/auth.py
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
@@ -22,8 +23,42 @@ from app.core.limiter import (
     reset_login_failures,
 )
 from app.services import otp
+from app.web.registration import FLOW_HEADER, registration_context
 
 router = APIRouter()
+
+
+async def _registration_attempt(request: Request) -> tuple[str, str] | None:
+    if FLOW_HEADER not in request.headers:
+        return None
+    context = registration_context(request)
+    return await otp.replace_registration(context, start=True), context
+
+
+class RegistrationVerification(SendCodeRequest):
+    request_id: str = Field(default="", max_length=36)
+    code: str = Field(default="", max_length=16)
+
+
+@router.post("/register/verify-web")
+@limiter.limit("30/minute")
+async def verify_registration_phone(request: Request, data: RegistrationVerification):
+    context = registration_context(request)
+    try:
+        return {"status": await otp.verify_registration(context, data.request_id, data.code, data.phone)}
+    except otp.OTPError as e:
+        raise HTTPException(503, str(e)) from e
+
+
+@router.delete("/register/verify-web")
+@limiter.limit("30/minute")
+async def cancel_registration_verification(request: Request):
+    context = registration_context(request)
+    try:
+        await otp.replace_registration(context)
+    except otp.OTPError as e:
+        raise HTTPException(503, str(e)) from e
+    return {"status": "cancelled"}
 
 
 @router.post("/register/send-code")
@@ -60,7 +95,7 @@ async def send_register_code(
         )
 
     try:
-        result = await otp.send_code(data.phone)
+        result = await otp.send_code(data.phone, registration=await _registration_attempt(request))
     except otp.OTPError as e:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(e))
 
@@ -102,7 +137,9 @@ async def start_tg_verification(
         )
 
     try:
-        return await otp.start_tg_verification(data.phone)
+        return await otp.start_messenger_verification(
+            data.phone, "telegram", registration=await _registration_attempt(request),
+        )
     except otp.OTPError as e:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(e))
 
@@ -138,7 +175,9 @@ async def start_max_verification(
         )
 
     try:
-        return await otp.start_messenger_verification(data.phone, "max")
+        return await otp.start_messenger_verification(
+            data.phone, "max", registration=await _registration_attempt(request),
+        )
     except otp.OTPError as e:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(e))
 

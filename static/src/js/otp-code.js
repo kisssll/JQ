@@ -2,10 +2,21 @@
 // Подключается только при включённом OTP (см. app/web/pages/register.py).
 import { toastNetworkError } from './ui-feedback.js';
 
+export function postRegisterPhone(url, phone, fields = {}, flow = '') {
+  return fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(flow ? { 'X-Registration-Flow': flow } : {}),
+    },
+    body: JSON.stringify({ phone, ...fields }),
+  });
+}
+
 (function () {
   var requestIdInput = document.getElementById('request_id');
   var verifyRequired = document.getElementById('verifyRequired');
-  if (!requestIdInput || !verifyRequired) return;
+  if (!requestIdInput || !verifyRequired || requestIdInput.form.dataset.registrationFlow) return;
   var phoneInput = document.getElementById('phone');
   var codeGroup = document.getElementById('codeGroup');
   var code = document.getElementById('code');
@@ -59,11 +70,7 @@ import { toastNetworkError } from './ui-feedback.js';
     btn.disabled = true;
     btn.textContent = 'Отправляем...';
     try {
-      var res = await fetch('/api/v1/auth/register/send-code', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone: phone })
-      });
+      var res = await postRegisterPhone(btn.dataset.startUrl, phone);
       var data = await res.json();
       if (res.ok && phone === phoneInput.value) {
         requestIdInput.value = data.request_id;
@@ -73,7 +80,7 @@ import { toastNetworkError } from './ui-feedback.js';
         code.value = '';
         code.required = true;
         code.focus();
-        var recipient = data.masked_phone || phone;
+        var recipient = data.masked_phone || 'ваш номер';
         var hint = data.delivery_method === 'flash_call'
           ? 'Ответьте на звонок на ' + recipient + ' и введите код, который услышите.'
           : 'Код отправлен на ' + recipient;

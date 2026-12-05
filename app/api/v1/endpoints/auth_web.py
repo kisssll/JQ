@@ -1,7 +1,8 @@
 # app/api/v1/endpoints/auth_web.py
 from urllib.parse import quote
 from fastapi import APIRouter, Depends, Request, Form
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
@@ -24,9 +25,10 @@ from app.core.limiter import (
     reset_login_failures,
 )
 from app.services import otp
-from app.services.consent_service import record_consent
+from app.services.consent_service import add_consents
 from app.services import password_reset
-from app.services.auth_redirect import safe_sport_redirect
+from app.services.auth_redirect import safe_redirect, safe_sport_redirect
+from app.web.registration import FLOW_HEADER, registration_context
 
 router = APIRouter()
 
@@ -122,6 +124,7 @@ async def register_web(
     request: Request,
     phone: str = Form(...),
     password: str = Form(...),
+    password_confirmation: str = Form(""),
     full_name: str = Form(""),
     last_name: str = Form(""),
     first_name: str = Form(""),
@@ -134,15 +137,11 @@ async def register_web(
     consent_version: str = Form(""),
     redirect: str = Form(""),
     auth_variant: str = Form(""),
+    classic: bool = Form(False),
     db: AsyncSession = Depends(get_db),
 ):
-    """Регистрация через веб-форму. Роль всегда CLIENT (назначает сервер).
-
-    ВНИМАНИЕ ПРИ MERGE: поля request_id/code и блок verify_code ниже — это
-    подтверждение телефона (блоки 07 SMS + 18 Telegram). Эта обвязка уже
-    трижды терялась при разрешении конфликтов «в пользу frontend-ветки» —
-    не удалять; без неё регистрация не проверяет телефон вовсе.
-    """
+    """Роль назначает сервер. Оба варианта формы требуют одноразового подтверждения."""
+    context = registration_context(request) if FLOW_HEADER in request.headers else ""
     norm_phone = try_normalize_phone(phone)
     sport_flow = auth_variant == "sport"
     register_path = "/sport/register" if sport_flow else "/register"
@@ -152,57 +151,64 @@ async def register_web(
     if sport_flow:
         redirect = _sport_redirect(redirect)
     elif redirect:
-        redirect = _safe_redirect(redirect)
+        redirect = safe_redirect(redirect) or "/"
     sparta_signup = sport_flow and redirect.startswith("/sport/sparta/")
     name_parts = (last_name.strip(), first_name.strip(), "" if no_patronymic else patronymic.strip())
     if sparta_signup and structured_name:
         full_name = " ".join(part for part in name_parts if part)
-    keep = f"phone={quote(norm_phone or phone)}&full_name={quote(full_name)}"
-    if sparta_signup and structured_name:
-        keep += f"&last_name={quote(name_parts[0])}&first_name={quote(name_parts[1])}&patronymic={quote(name_parts[2])}"
-        if no_patronymic:
-            keep += "&no_patronymic=1"
-    if redirect:
-        keep += f"&redirect={quote(redirect, safe='')}"
+
+    def error(reason: str, status_code: int = 422):
+        if context:
+            return JSONResponse({"error": reason}, status_code, headers={"Cache-Control": "no-store"})
+        suffix = "&form=classic" if classic else ""
+        if redirect:
+            suffix += f"&redirect={quote(redirect, safe='')}"
+        return RedirectResponse(f"{register_path}?error={reason}{suffix}", status_code=302)
 
     if norm_phone is None:
-        return RedirectResponse(url=f"{register_path}?error=bad_phone&{keep}", status_code=302)
+        return error("bad_phone")
     if sparta_signup and (
         len(full_name.split()) < 2 or len(full_name.strip()) > 100
         or structured_name and (not all(name_parts[:2]) or not (name_parts[2] or no_patronymic))
     ):
-        return RedirectResponse(url=f"{register_path}?error=bad_full_name&{keep}", status_code=302)
+        return error("bad_full_name")
 
     # Согласие на обработку ПДн обязательно: без него нельзя создавать учётную
     # запись, потому что сама регистрация и есть сбор персональных данных.
     if pd_consent != "1":
-        return RedirectResponse(url=f"{register_path}?error=no_consent&{keep}", status_code=302)
+        return error("no_consent")
+
+    if context and password != password_confirmation:
+        return error("password_mismatch")
 
     try:
         validate_password_strength(password)
     except ValueError:
-        return RedirectResponse(url=f"{register_path}?error=weak_password&{keep}", status_code=302)
+        return error("weak_password")
 
-    existing = (await db.execute(select(User).where(User.phone == norm_phone))).scalar_one_or_none()
+    existing = await db.scalar(select(User).where(User.phone == norm_phone).with_for_update())
     # Реальный аккаунт с этим номером блокирует регистрацию; гостя (создан
     # гостевой записью) — не блокируем, «заберём» после верификации ниже.
     if existing is not None and not existing.is_guest:
-        return RedirectResponse(url=f"{register_path}?error=phone_exists&{keep}", status_code=302)
+        return error("phone_exists", 409)
 
     # При выключенном OTP (нет каналов) поля подтверждения не требуем вовсе —
     # страница их и не показывает; verify_code в этом режиме всегда True.
     # Требуем только request_id: код нужен лишь СМС-каналу, для Telegram
     # его нет по устройству — какой канал и что проверять, решает verify_code.
     if settings.OTP_ENABLED and not request_id:
-        return RedirectResponse(url=f"{register_path}?error=no_code&{keep}", status_code=302)
+        return error("no_code")
 
     try:
-        code_valid = await otp.verify_code(request_id, code, norm_phone)
+        if context:
+            code_valid = await otp.consume_registration(context, request_id, norm_phone)
+        else:
+            code_valid = await otp.verify_code(request_id, code, norm_phone)
     except otp.OTPError:
-        return RedirectResponse(url=f"{register_path}?error=otp_unavailable&{keep}", status_code=302)
+        return error("otp_unavailable", 503)
 
     if not code_valid:
-        return RedirectResponse(url=f"{register_path}?error=bad_code&{keep}", status_code=302)
+        return error("bad_code")
 
     if existing is not None:
         # Гость «забирается»: апгрейд до полноценного аккаунта. Гостевые брони
@@ -221,27 +227,31 @@ async def register_web(
             is_active=True,
         )
         db.add(user)
-    await db.commit()
-    await db.refresh(user)
+    try:
+        await db.flush()
+        user_id = user.id
+        add_consents(
+            db, versions=[(ConsentDocument.PD_CONSENT, consent_version)],
+            source="register", user_id=user_id, phone=norm_phone, request=request,
+        )
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        if await db.scalar(select(User.id).where(User.phone == norm_phone)) is not None:
+            return error("phone_exists", 409)
+        raise
 
-    # Если номер подтверждали ботом (Telegram или MAX) — забираем оставленный
-    # им chat_id в профиль и выставляем канал уведомлений: чем подтвердил,
-    # туда и шлём. Уведомления о записях заработают с первого дня.
     from app.services.notify_channel import bind_after_verification
+    await db.refresh(user)
     await bind_after_verification(db, user, norm_phone)
-
-    # id читаем до записи журнала: record_consent делает commit, а он сбрасывает
-    # состояние объекта, и обращение к user.id после него уходит в ленивую
-    # подгрузку внутри async-контекста.
-    user_id = user.id
-    await record_consent(
-        db, document=ConsentDocument.PD_CONSENT, version=consent_version,
-        source="register", user_id=user_id, phone=norm_phone, request=request,
-    )
 
     if sport_flow and redirect.rstrip("/") == "/sport/sparta/account":
         redirect = "/sport/sparta/account?section=athletes"
-    response = RedirectResponse(url=redirect or "/profile", status_code=302)
+    target = redirect or "/profile"
+    if context:
+        response = JSONResponse({"redirect": target}, headers={"Cache-Control": "no-store"})
+    else:
+        response = RedirectResponse(url=target, status_code=302)
     _set_auth_cookie(response, user_id)
     return response
 
