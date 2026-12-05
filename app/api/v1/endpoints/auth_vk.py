@@ -80,16 +80,27 @@ async def vk_start(request: Request):
     if not settings.VK_OAUTH_ENABLED:
         return RedirectResponse(url="/login", status_code=302)
 
+    from urllib.parse import urlencode, urlsplit
+    from app.services.auth_redirect import remember_for_oauth, safe_sport_redirect
+
+    target = request.query_params.get("redirect") or ""
+    if target == "/sport" or target.startswith("/sport/"):
+        target = safe_sport_redirect(target)
+        # VK сверяет базовый домен и callback одного приложения.
+        # Переносим запуск целиком, чтобы cookie и обмен кода остались на одном хосте.
+        auth_host = settings.BEAUTY_HOST
+        if not auth_host and settings.ENVIRONMENT == "production":
+            auth_host = urlsplit(settings.PUBLIC_BASE_URL).netloc
+        if auth_host and request.url.netloc != auth_host:
+            query = urlencode({"redirect": target})
+            return RedirectResponse(f"https://{auth_host}/api/v1/auth/vk/start?{query}", status_code=302)
+
     state = str(uuid.uuid4())
     verifier, challenge = _pkce_pair()
     r = get_redis()
     # Храним code_verifier по state (он же — CSRF-маркер, одноразовый).
     await r.set(f"oauth:vk:{state}", verifier, ex=_STATE_TTL)
-    from app.services.auth_redirect import remember_for_oauth
-    target = request.query_params.get("redirect") or ""
     await remember_for_oauth("vk", state, target)
-
-    from urllib.parse import urlencode
 
     params = urlencode({
         "response_type": "code",
@@ -198,18 +209,20 @@ async def vk_callback(
             status_code=302,
         )
 
-    from urllib.parse import urlencode
+    from urllib.parse import urlencode, urlsplit
     from app.services.auth_redirect import pop_for_oauth
 
     user = (await db.execute(select(User).where(User.phone == phone))).scalar_one_or_none()
     redirect = None
-    if user is None:
+    if user is None or user.is_guest:
         redirect = await pop_for_oauth("vk", state)
-        if redirect.startswith("/sport/sparta/") or redirect.rstrip("/") == "/sport/sparta":
+        path = urlsplit(redirect).path
+        if path == "/sport/sparta" or path.startswith("/sport/sparta/"):
             return RedirectResponse(
                 url="/sport/register?" + urlencode({"error": "sparta_vk_signup", "redirect": redirect}),
                 status_code=302,
             )
+    if user is None:
         display_name = " ".join(
             p for p in (profile.get("first_name"), profile.get("last_name")) if p
         ).strip()[:100]

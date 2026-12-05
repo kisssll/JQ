@@ -112,8 +112,11 @@ async def test_sparta_checkout_return_survives_registration_and_login(client):
     assert logged_in.headers["location"] == checkout
 
 
-@pytest.mark.parametrize("target", ["/sport/sparta/account", "/sport/sparta/book?kind=trial"])
-async def test_sparta_registration_opens_athlete_profile(client, target):
+@pytest.mark.parametrize("target,destination", [
+    ("/sport/sparta/account", "/sport/sparta/account?section=athletes"),
+    ("/sport/sparta/book?kind=trial", "/sport/sparta/book?kind=trial"),
+])
+async def test_sparta_registration_respects_booking_destination(client, target, destination):
     with patch("app.api.v1.endpoints.auth_web.otp.verify_code", new=AsyncMock(return_value=True)):
         registered = await client.post("/api/v1/auth/register-web", data={
             "phone": "+79995550111", "password": "Testpass1", "redirect": target,
@@ -121,7 +124,7 @@ async def test_sparta_registration_opens_athlete_profile(client, target):
             "request_id": "verified-phone", "pd_consent": "1", "consent_version": LEGAL_VERSION,
         })
     assert registered.status_code == 302, registered.text
-    assert registered.headers["location"] == "/sport/sparta/account?section=athletes"
+    assert registered.headers["location"] == destination
 
 
 async def test_sparta_structured_registration_requires_name_fields(client):

@@ -239,8 +239,7 @@ async def register_web(
         source="register", user_id=user_id, phone=norm_phone, request=request,
     )
 
-    if sport_flow and (redirect.partition("?")[0].rstrip("/") == "/sport/sparta/book"
-                       or redirect.rstrip("/") == "/sport/sparta/account"):
+    if sport_flow and redirect.rstrip("/") == "/sport/sparta/account":
         redirect = "/sport/sparta/account?section=athletes"
     response = RedirectResponse(url=redirect or "/profile", status_code=302)
     _set_auth_cookie(response, user_id)
