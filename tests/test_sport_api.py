@@ -780,6 +780,10 @@ async def test_sport_payment_and_catalog_changes_return_success_after_commit(cli
     management = (await client.get(f"{base}/manage")).json()
     assert management["venues"] == management["disciplines"] == management["plans"] == []
     assert management["payments"] == [payment.json()["payment"]]
+    editor_catalog = await client.get(f"{base}/manage", params={"include_hidden_plans": True})
+    assert editor_catalog.status_code == 200
+    hidden_plan, = editor_catalog.json()["plans"]
+    assert hidden_plan["id"] == plan.id and hidden_plan["is_active"] is False
 
 
 async def test_manual_sport_clients_appear_before_booking_and_follow_verified_family(client, db_session):

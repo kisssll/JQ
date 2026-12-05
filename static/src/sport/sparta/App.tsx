@@ -430,7 +430,7 @@ export default function App() {
       }
       try {
         const response = await fetch(
-          `/api/v1/sport/organizations/${encodeURIComponent(GYM_SLUG)}/manage?include_payments=false`,
+          `/api/v1/sport/organizations/${encodeURIComponent(GYM_SLUG)}/manage?include_payments=false&include_hidden_plans=true`,
           { signal: controller.signal },
         );
         if (response.status === 401) {

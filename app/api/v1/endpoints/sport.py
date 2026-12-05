@@ -631,6 +631,7 @@ async def get_sport_management(
     request: Request,
     slug: str,
     include_payments: bool = True,
+    include_hidden_plans: bool = False,
     db: AsyncSession = Depends(get_db),
 ):
     organization = await _organization(db, slug, published_only=False)
@@ -772,7 +773,8 @@ async def get_sport_management(
     plan_rows = (await db.execute(
         select(SportMembershipPlan).where(
             SportMembershipPlan.organization_id == organization.id,
-            *((SportMembershipPlan.is_active.is_(True),) if not permissions["edit_site"] else ()),
+            *((SportMembershipPlan.is_active.is_(True),)
+              if not (permissions["edit_site"] and (include_hidden_plans or organization.slug == "sparta")) else ()),
         ).order_by(SportMembershipPlan.sort_order, SportMembershipPlan.id)
     )).scalars().all()
     gallery_rows = (await db.execute(

@@ -415,7 +415,7 @@ export function SiteCatalogEditor({ slug, catalog, onSaved, sections }: {
       ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
     });
     try {
-      onSaved(await sportRequest<SiteCatalog>(slug, "/manage"));
+      onSaved(await sportRequest<SiteCatalog>(slug, "/manage?include_payments=false&include_hidden_plans=true"));
       return "Изменения сохранены.";
     } catch {
       return "Изменения сохранены. Обновите страницу, чтобы увидеть актуальный список.";
