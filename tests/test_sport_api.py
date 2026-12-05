@@ -586,7 +586,7 @@ async def test_archived_sport_booking_leaves_working_list(client, db_session):
     assert (await client.delete(endpoint)).status_code == 200
     assert (await client.get(f"{base}/manage/bookings")).json()["bookings"] == []
     archived, = (await client.get(f"{base}/manage/bookings", params={"archived": True})).json()["bookings"]
-    assert archived["id"] == booking_id
+    assert archived["id"] == str(booking_id)
     assert (await client.post(f"{endpoint}/status", data={"status": "pending"})).status_code == 409
 
 
