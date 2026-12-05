@@ -27,7 +27,11 @@ async def _salon_bookable(db, master_id: int) -> bool:
         .join(Master, Master.salon_id == Salon.id)
         # Аккаунты мастера и владельца не отключены (решение 0016, п. 3) —
         # иначе строки нет, и запись закрыта.
-        .where(Master.id == master_id, live_master(), salon_has_live_owner(), booking_access_clause(Salon))
+        .where(
+            Master.id == master_id, live_master(), salon_has_live_owner(), booking_access_clause(Salon),
+            Salon.archived_at.is_(None),
+        )
+        .with_for_update(of=Salon, read=True)
     )).first()
     # Салон одобрен, опубликован владельцем (published_at не NULL), активен и не
     # скрыт владельцем И сам мастер активен (мягко удалённый — is_active=False —
@@ -80,7 +84,7 @@ async def create_booking(
         raise HTTPException(status_code=400, detail="Услуга не принадлежит этому мастеру")
 
     if not await _salon_bookable(db, booking_data.master_id):
-        raise HTTPException(status_code=403, detail="Салон ещё не подтверждён — запись недоступна.")
+        raise HTTPException(status_code=403, detail="Салон сейчас не принимает записи.")
 
     # Салон нужен для таймзоны и «вечерних окон со скидкой». start_time хранится
     # наивным в зоне салона, поэтому «прошедшее время» проверяем салонно-локальным
@@ -324,6 +328,8 @@ async def get_available_slots(
         return {"slots": [], "message": "Услуга не найдена"}
     
     salon = (await db.execute(select(Salon).where(Salon.id == master.salon_id))).scalar_one_or_none()
+    if salon and salon.archived_at is not None:
+        return {"slots": [], "message": "Салон в архиве — новые записи закрыты"}
     if not salon or not salon.working_hours:
         return {"slots": [], "message": "График работы салона не задан"}
 
@@ -387,7 +393,7 @@ async def create_booking_web(
     if not master:
         return HTMLResponse(content="<h1>Мастер не найден</h1>", status_code=404)
     if not await _salon_bookable(db, master_id):
-        return HTMLResponse(content="<h1>Салон ещё не подтверждён — запись недоступна</h1>", status_code=403)
+        return HTMLResponse(content="<h1>Салон сейчас не принимает записи</h1>", status_code=403)
     svc_result = await db.execute(select(Service).where(
         or_(
             Service.master_id == master_id,
@@ -440,6 +446,9 @@ async def confirm_booking_web(
     )).where(Service.id == service_id)):
         return HTMLResponse(content="<h1>Эта услуга недоступна у выбранного мастера</h1>", status_code=400)
     
+    if not await _salon_bookable(db, master_id):
+        return HTMLResponse(content="<h1>Салон сейчас не принимает записи</h1>", status_code=403)
+
     try:
         start = datetime.strptime(start_time, "%Y-%m-%dT%H:%M")
         end = start + timedelta(minutes=service.duration_minutes)
@@ -489,9 +498,6 @@ async def confirm_booking_web(
         <a href="javascript:history.back()" style="color:var(--color-danger)">← Назад</a>
         </body></html>""", status_code=409)
     
-    if not await _salon_bookable(db, master_id):
-        return HTMLResponse(content="<h1>Салон ещё не подтверждён — запись недоступна</h1>", status_code=403)
-
     booking = Booking(
         client_id=user.id, master_id=master_id, service_id=service_id,
         start_time=start, end_time=end, status=BookingStatus.PENDING, final_price=service.price

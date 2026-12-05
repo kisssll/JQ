@@ -97,6 +97,19 @@ async def render_model_dashboard(db: AsyncSession, user) -> str:
     """
 
     body = f"""
+    <p id="modelSaveStatus" class="profile-alert" role="status" hidden></p>
+    <script>
+    (() => {{
+        const url = new URL(window.location.href);
+        const saved = url.searchParams.get('saved');
+        if (saved !== 'photo' && saved !== 'profile') return;
+        url.searchParams.delete('saved');
+        window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+        const status = document.getElementById('modelSaveStatus');
+        status.textContent = saved === 'photo' ? 'Анкета сохранена. Фото сохранено.' : 'Анкета сохранена.';
+        status.hidden = false;
+    }})();
+    </script>
     {status_banner}
     {stat_cards}
     <div class="models-dash-grid">
@@ -122,7 +135,7 @@ async def render_model_dashboard(db: AsyncSession, user) -> str:
         <div>
             <div class="card" style="padding:1.25rem;margin-bottom:1rem">
                 <div style="display:flex;align-items:center;gap:0.75rem">
-                    {f'<img src="{user.model_photo_url}" alt="" loading="lazy" style="width:56px;height:56px;border-radius:50%;object-fit:cover">' if getattr(user, "model_photo_url", None) else '<div style="width:56px;height:56px;border-radius:50%;background:var(--color-surface-alt);display:flex;align-items:center;justify-content:center;color:var(--color-muted)">?</div>'}
+                    {f'<img src="{e(user.model_photo_url)}" alt="" loading="lazy" style="width:56px;height:56px;border-radius:50%;object-fit:cover">' if getattr(user, "model_photo_url", None) else '<div style="width:56px;height:56px;border-radius:50%;background:var(--color-surface-alt);display:flex;align-items:center;justify-content:center;color:var(--color-muted)">?</div>'}
                     <strong>{e(user.full_name or "Ваше имя")}</strong>
                 </div>
                 <a href="/model/join" class="btn-outline" style="display:block;text-align:center;margin-top:1rem;font-size:0.85rem">Редактировать профиль</a>

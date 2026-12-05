@@ -57,6 +57,7 @@ async def search_salons(
             Salon.name.ilike(f"%{q}%"),
             Salon.id != exclude_salon_id,
             Salon.is_active == True,  # noqa: E712
+            Salon.archived_at.is_(None),
             Salon.is_hidden == False,  # noqa: E712
             Salon.moderation_status == SalonModerationStatus.APPROVED,
             Salon.published_at.isnot(None),

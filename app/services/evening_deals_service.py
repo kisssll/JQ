@@ -147,6 +147,7 @@ def _public_salon_filter():
         (Salon.is_active == True)  # noqa: E712
         & (Salon.moderation_status == SalonModerationStatus.APPROVED)
         & (Salon.is_hidden == False)  # noqa: E712
+        & Salon.archived_at.is_(None)
         & salon_has_live_owner()
     )
 

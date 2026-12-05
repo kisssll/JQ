@@ -324,6 +324,7 @@ async def render_salon_detail(db: AsyncSession, salon_id: int, user=None,
     salon = (await db.execute(select(Salon).where(
         Salon.id == salon_id,
         Salon.is_active == True,  # noqa: E712
+        Salon.archived_at.is_(None),
         Salon.moderation_status == SalonModerationStatus.APPROVED,
         Salon.published_at.isnot(None),
         booking_access_clause(Salon),
@@ -387,6 +388,7 @@ async def render_salon_detail(db: AsyncSession, salon_id: int, user=None,
             Salon.chain_id == salon.chain_id,
             Salon.id != salon.id,
             Salon.is_active == True,  # noqa: E712
+            Salon.archived_at.is_(None),
             Salon.moderation_status == SalonModerationStatus.APPROVED,
             Salon.published_at.isnot(None),
             booking_access_clause(Salon),

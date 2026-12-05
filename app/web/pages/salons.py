@@ -165,6 +165,7 @@ def _build_search_sql(p: SalonQuery, trgm: bool):
     binds: dict = {}
     where = [
         "s.is_active = true",
+        "s.archived_at IS NULL",
         "s.moderation_status = 'APPROVED'",
         "s.published_at IS NOT NULL",
         "s.is_hidden = false",
@@ -272,8 +273,15 @@ def _build_search_sql(p: SalonQuery, trgm: bool):
     return stmt, binds
 
 
+# Внешняя карточка, связанная с архивом, тоже не появляется в выдаче.
+_EXTERNAL_WITHOUT_ARCHIVED_SALON = (
+    "NOT EXISTS (SELECT 1 FROM salons archived WHERE archived.id = e.salon_id "
+    "AND archived.archived_at IS NOT NULL)"
+)
+
+
 def _combined_search_sql(p, trgm, native_where, binds, extra_cols, dist):
-    ext_where = [public_card_sql()]
+    ext_where = [public_card_sql(), _EXTERNAL_WITHOUT_ARCHIVED_SALON]
     if p.external_id is not None:
         ext_where.append("e.id = :external_id")
         binds["external_id"] = p.external_id
@@ -398,10 +406,10 @@ async def _load_page(db: AsyncSession, p: SalonQuery):
 async def _available_cities(db: AsyncSession, include_external: bool = False) -> list[str]:
     """Города, где есть видимые салоны — для дропдауна (не зависит от текущих
     фильтров, список стабилен)."""
-    extra = f" UNION SELECT e.city FROM external_cards e WHERE {public_card_sql()}" if include_external else ""
+    extra = f" UNION SELECT e.city FROM external_cards e WHERE {public_card_sql()} AND {_EXTERNAL_WITHOUT_ARCHIVED_SALON}" if include_external else ""
     rows = await db.execute(text(
         "SELECT DISTINCT s.city FROM salons s "
-        "WHERE s.is_active = true AND s.moderation_status = 'APPROVED' "
+        "WHERE s.is_active = true AND s.moderation_status = 'APPROVED' AND s.archived_at IS NULL "
         f"AND s.published_at IS NOT NULL AND s.is_hidden = false AND {_BOOKING_ACCESS} "
         f"AND {salon_has_live_owner_sql('s')} "
         "AND s.city IS NOT NULL AND s.city <> ''"
@@ -414,14 +422,14 @@ async def _categories_by_city(db: AsyncSession, include_external: bool = False) 
     """Карта {город: [слаги категорий, реально предлагаемых в городе]} — чтобы
     фронт-этап прятал из фильтра категории, которых в выбранном городе нет.
     Ключ "" — все категории (когда город не выбран)."""
-    extra = (f" UNION SELECT e.city, e.category FROM external_cards e WHERE {public_card_sql()}"
+    extra = (f" UNION SELECT e.city, e.category FROM external_cards e WHERE {public_card_sql()} AND {_EXTERNAL_WITHOUT_ARCHIVED_SALON}"
              if include_external else "")
     rows = await db.execute(text(
         "SELECT DISTINCT s.city, sv.category "
         "FROM salons s "
         "JOIN masters m ON m.salon_id = s.id "
         "JOIN services sv ON sv.master_id = m.id "
-        "WHERE s.is_active = true AND s.moderation_status = 'APPROVED' "
+        "WHERE s.is_active = true AND s.moderation_status = 'APPROVED' AND s.archived_at IS NULL "
         f"AND s.published_at IS NOT NULL AND s.is_hidden = false AND {_BOOKING_ACCESS} "
         "AND s.city IS NOT NULL AND s.city <> '' "
         f"AND {salon_has_live_owner_sql('s')} AND {live_master_sql('m')} "
@@ -589,7 +597,7 @@ async def load_cards_by_ids(db: AsyncSession, salon_ids: list[int]) -> dict[int,
     stmt = text(f"""
         SELECT {_CARD_COLUMNS}
         FROM salons s
-        WHERE s.id IN :ids AND s.is_active = true AND s.is_hidden = false
+        WHERE s.id IN :ids AND s.is_active = true AND s.is_hidden = false AND s.archived_at IS NULL
           AND {salon_has_live_owner_sql("s")}
     """).bindparams(bindparam("ids", expanding=True))
     rows = (await db.execute(stmt, {"ids": salon_ids})).mappings().all()

@@ -57,6 +57,7 @@ async def get_feed_cards(db: AsyncSession, model_user_id: int, limit: int = 10) 
             Service.model_seeking_open == True,  # noqa: E712
             live_master(),  # noqa: E712
             Salon.is_active == True,  # noqa: E712
+            Salon.archived_at.is_(None),
             Salon.moderation_status == SalonModerationStatus.APPROVED,
             Salon.published_at.isnot(None),
             Salon.is_hidden == False,  # noqa: E712
@@ -153,6 +154,7 @@ async def get_invitations_for_model(db: AsyncSession, model_user_id: int) -> lis
             ModelMatch.model_user_id == model_user_id,
             ModelMatch.salon_liked == True,  # noqa: E712
             ModelMatch.model_liked.is_(None),
+            Salon.archived_at.is_(None),
         )
         .order_by(ModelMatch.salon_liked_at.desc())
     )
@@ -185,7 +187,10 @@ async def get_active_matches_for_model(db: AsyncSession, model_user_id: int) -> 
         .join(Service, Service.id == ModelMatch.service_id)
         .join(Master, Master.id == ModelMatch.master_id)
         .join(Salon, Salon.id == Master.salon_id)
-        .where(ModelMatch.model_user_id == model_user_id, ModelMatch.status == ModelMatchStatus.MATCHED)
+        .where(
+            ModelMatch.model_user_id == model_user_id, ModelMatch.status == ModelMatchStatus.MATCHED,
+            Salon.archived_at.is_(None),
+        )
         .order_by(ModelMatch.matched_at.desc())
     )
     cards = []

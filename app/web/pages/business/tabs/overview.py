@@ -641,7 +641,7 @@ async def render_overview_tab(
         path_html = _render_path(salon, readiness, checklist, next_links, solo)
 
     booking_link_html = ""
-    if show_booking_link:
+    if show_booking_link and salon.archived_at is None:
         # enabled — ровно про тумблер «запись без регистрации», потому что
         # приписка под заголовком объясняет именно его. Передавать сюда
         # readiness.link_works нельзя: он False и когда салон не опубликован,

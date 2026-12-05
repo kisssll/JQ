@@ -64,12 +64,13 @@ async def generate_sitemap(db: AsyncSession) -> str:
     
     # Получаем салоны из БД
     salons = (await db.execute(
-        select(Salon).where(Salon.is_active == True, salon_has_live_owner())
+        select(Salon).where(Salon.is_active == True, Salon.archived_at.is_(None), salon_has_live_owner())
     )).scalars().all()
     
     # Получаем мастеров из БД (если нужны)
     masters = (await db.execute(
-        select(Master).where(live_master())
+        select(Master).join(Salon, Salon.id == Master.salon_id)
+        .where(live_master(), Salon.archived_at.is_(None))
     )).scalars().all()
     
     # Создаем XML
