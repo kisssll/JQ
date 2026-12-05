@@ -2430,7 +2430,7 @@ async def test_last_sport_promo_reservation_is_atomic(client, db_session, monkey
     assert replay["amount"] == 3000 and replay["id"] == payment["id"]
 
 
-async def test_trial_deletion_preserves_payment_audit_and_visited_booking(client, db_session):
+async def test_trial_archiving_preserves_booking_with_linked_payment(client, db_session):
     from app.models.sport import SportBookingEvent
     base, club_id = await _sport_owner_panel(client, db_session, slug="sparta")
     async with db_session() as db:
@@ -2449,11 +2449,12 @@ async def test_trial_deletion_preserves_payment_audit_and_visited_booking(client
     url = f"{base}/bookings/{trial_id}"
     assert (await client.delete(url)).status_code == 409
     assert (await client.post(f"{base}/payments/{payment_id}/status", data={"status":"pending"})).status_code == 200
-    assert (await client.delete(url)).status_code == 200
+    assert (await client.delete(url)).status_code == 409
     async with db_session() as db:
+        assert (await db.get(SportBooking, trial_id)).status == "confirmed"
         assert (await db.get(SportPayment, payment_id)).amount == 150
         events = (await db.scalars(select(SportBookingEvent).order_by(SportBookingEvent.id))).all()
-        assert [e.action for e in events] == ["payment_unconfirmed","deleted"]
+        assert [e.action for e in events] == ["payment_unconfirmed"]
         assert all(e.booking_id == trial_id and e.details["paymentId"] == payment_id for e in events)
 
 

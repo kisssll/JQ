@@ -49,9 +49,14 @@ async def test_session_round_trip_and_logout(client, source, other):
 
 
 @pytest.mark.parametrize("provider", ["vk", "yandex"])
-async def test_provider_uses_registered_callback_and_returns_to_club(client, monkeypatch, provider):
+async def test_provider_uses_registered_callback_and_returns_to_club(client, db_session, monkeypatch, provider):
     monkeypatch.setattr(settings, provider.upper() + "_OAUTH_ENABLED", True)
     if provider == "vk":
+        from app.models.models import User, UserRole
+
+        async with db_session() as db:
+            db.add(User(phone="+79991113568", full_name="Тестовый клиент", hashed_password="unused", role=UserRole.CLIENT))
+            await db.commit()
         _mock_vk(monkeypatch, {"phone": "79991113568", "first_name": "Тест"})
     else:
         _mock_yandex(monkeypatch, {"default_phone": {"number": "79991113568"}})
@@ -64,6 +69,20 @@ async def test_provider_uses_registered_callback_and_returns_to_club(client, mon
                                 follow_redirects=True)
     assert str(response.url) == SPORT + CLUB
     assert (await client.get(SPORT + "/api/v1/users/me")).json()["phone"] == "+79991113568"
+
+
+async def test_new_sparta_vk_user_completes_club_registration(client, monkeypatch):
+    monkeypatch.setattr(settings, "VK_OAUTH_ENABLED", True)
+    _mock_vk(monkeypatch, {"phone": "79991113568", "first_name": "Тест"})
+    start = await client.get(SPORT + "/api/v1/auth/vk/start", params={"redirect": CLUB})
+    response = await client.get(start.headers["location"])
+    params = parse_qs(urlsplit(response.headers["location"]).query)
+    response = await client.get(params["redirect_uri"][0],
+                                params={"state": params["state"][0], "code": "test", "device_id": "test"},
+                                follow_redirects=True)
+    assert response.url.path == "/sport/register"
+    assert response.url.params["redirect"] == CLUB
+    assert (await client.get(SPORT + "/api/v1/users/me")).status_code == 401
 
 
 async def test_grant_is_bound_to_browser_and_single_use(client):
