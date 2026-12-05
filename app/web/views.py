@@ -720,11 +720,11 @@ self.addEventListener('activate', (e) => {
 });
 self.addEventListener('fetch', (e) => {
   const req = e.request;
-  if (req.method !== 'GET') return;
-  // network-first: всегда свежее из сети; app-shell НЕ кэшируем — нет устаревших версий.
-  e.respondWith(
-    fetch(req).catch(() => (req.mode === 'navigate' ? caches.match(OFFLINE) : Response.error()))
-  );
+  // Офлайн-страница нужна только для навигации. Фото и другие ресурсы
+  // загружает браузер напрямую: connect-src воркера строже, чем img-src страницы.
+  if (req.method !== 'GET' || req.mode !== 'navigate' ||
+      new URL(req.url).origin !== self.location.origin) return;
+  e.respondWith(fetch(req).catch(() => caches.match(OFFLINE)));
 });
 """
 

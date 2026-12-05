@@ -23,6 +23,9 @@ async def test_service_worker(client):
     assert "javascript" in r.headers["content-type"]
     assert r.headers.get("cache-control") == "no-cache"
     assert "addEventListener('fetch'" in r.text  # network-first fetch-хендлер (для установки)
+    assert "req.mode !== 'navigate'" in r.text
+    assert "new URL(req.url).origin !== self.location.origin" in r.text
+    assert "caches.match(OFFLINE)" in r.text
 
 
 async def test_offline_page(client):
