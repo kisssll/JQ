@@ -354,13 +354,16 @@ async def upload_model_photos(
 
     Не проверяем current_user.is_model — модель может начать собирать
     галерею до отправки анкеты (та же логика, что и upsert профиля)."""
+    # Параллельные загрузки делят один лимит, поэтому сначала блокируем
+    # строку владельца галереи до завершения транзакции.
+    await db.execute(select(User.id).where(User.id == current_user.id).with_for_update())
     existing_count = (await db.execute(
         select(func.count(ModelPhoto.id)).where(ModelPhoto.model_user_id == current_user.id)
     )).scalar() or 0
 
-    saved, errors = [], []
+    photos, errors = [], []
     for file in files:
-        if existing_count + len(saved) >= MAX_MODEL_PHOTOS:
+        if existing_count + len(photos) >= MAX_MODEL_PHOTOS:
             errors.append({"file": file.filename or "файл", "detail": f"Максимум {MAX_MODEL_PHOTOS} фото в галерее"})
             continue
         try:
@@ -368,14 +371,19 @@ async def upload_model_photos(
         except UploadError as e:
             errors.append({"file": file.filename or "файл", "detail": str(e)})
             continue
-        db.add(ModelPhoto(model_user_id=current_user.id, url=url))
-        saved.append(url)
-    if saved:
+        photo = ModelPhoto(model_user_id=current_user.id, url=url)
+        db.add(photo)
+        photos.append(photo)
+    if photos:
         await db.commit()
 
-    if not saved and errors:
+    if not photos and errors:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=errors[0]["detail"])
-    return {"saved": saved, "errors": errors}
+    return {
+        "saved": [photo.url for photo in photos],
+        "photos": [{"id": photo.id, "url": photo.url} for photo in photos],
+        "errors": errors,
+    }
 
 
 @router.post("/model/photo/{photo_id}/delete")

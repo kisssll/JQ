@@ -59,17 +59,22 @@ async def upsert_model_profile(
     Модерация (см. ModelModerationStatus) ставится в PENDING только при
     первом включении — повторные правки уже одобренной анкеты не отправляют
     её на повторную проверку (как и у салонов)."""
+    # Параллельная правка должна брать актуальную обложку: прежнюю можно
+    # убрать только после коммита, принявшего новую.
+    current_user = await db.scalar(
+        select(User).where(User.id == current_user.id)
+        .execution_options(populate_existing=True).with_for_update()
+    )
     was_model = current_user.is_model
+    old_photo = None
 
     if photo is not None and photo.filename:
         try:
             url = await save_image(photo, "models")
         except UploadError as e:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
-        old = current_user.model_photo_url
+        old_photo = current_user.model_photo_url
         current_user.model_photo_url = url
-        if old and old.startswith("/uploads/"):
-            delete_stored(old)
 
     current_user.is_model = True
     current_user.model_bio = bio or None
@@ -83,6 +88,8 @@ async def upsert_model_profile(
         # редактироваться так же, как обычные анкеты моделей.
         current_user.model_moderation_status = ModelModerationStatus.PENDING
     await db.commit()
+    if old_photo and old_photo.startswith("/uploads/"):
+        delete_stored(old_photo)
     return {
         "status": "ok", "is_model": True, "model_photo_url": current_user.model_photo_url,
         "moderation_status": current_user.model_moderation_status.value,
