@@ -661,7 +661,11 @@
     overflow-wrap: anywhere;
 }
 
-.external-work {
+.external-page {
+    padding-top: calc(var(--site-header-height) + 1px);
+}
+
+.main-content .external-work {
     max-width: 48rem;
     margin-inline: auto;
     padding-block: 1.25rem 3rem;
@@ -669,6 +673,13 @@
 
 .external-work > h1 {
     font-size: clamp(1.7rem, 5vw, 2.5rem);
+}
+
+@media (max-width: 960px) {
+    .external-work > h1 {
+        /* Этикетка аккаунта свисает ниже шапки и качается над правым краем. */
+        padding-inline-end: 5rem;
+    }
 }
 
 .external-form fieldset {
@@ -708,4 +719,14 @@
 .external-catalog-card__links a {
     color: var(--color-accent-text);
     text-underline-offset: 0.18em;
+}
+
+
+.external-catalog-card__photo {
+    display: block;
+    width: 100%;
+    max-height: 16rem;
+    object-fit: contain;
+    border-radius: var(--radius-16);
+    background: var(--color-surface-alt);
 }

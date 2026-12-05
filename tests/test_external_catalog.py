@@ -2,12 +2,15 @@
 
 import asyncio
 import hmac
+import io
 import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+import httpx
 import pytest
+from PIL import Image
 from aiogram.types import Update
 from sqlalchemy import func, select
 
@@ -15,9 +18,10 @@ from app.api.v1.endpoints import auth_vk
 from app.core.config import settings
 from app.core.security import create_access_token
 from app.external_catalog_bot import deliver_digest, process_update
-from app.models.external_catalog import ExternalBotDelivery, ExternalBotInput, ExternalCard, ExternalEvent, ExternalRequest
+from app.models.external_catalog import ExternalBotDelivery, ExternalBotInput, ExternalCard, ExternalCardPhoto, ExternalEvent, ExternalRequest
 from app.models.models import Master, Salon, SalonMember, SalonModerationStatus, SalonRole, Service, User
 from app.services import external_catalog as catalog
+from app.services import external_catalog_photos as photos
 from app.services import external_catalog_telegram as tg
 from app.web import external_catalog_telegram as mini
 from app.web.pages.salons import SalonQuery, _load_page
@@ -215,6 +219,18 @@ class TelegramAPI:
     async def edit_message_text(self, text, **kwargs):
         self.edited.append((kwargs["chat_id"], text, kwargs))
 
+    async def edit_message_media(self, media, **kwargs):
+        self.edited.append((kwargs["chat_id"], media.caption, kwargs | {"photo": media.media.data}))
+
+    async def send_photo(self, chat_id, photo, *, caption, **kwargs):
+        return await self.send_message(chat_id, caption, **kwargs, photo=photo.data)
+
+    async def edit_message_reply_markup(self, **kwargs):
+        return None
+
+    async def download(self, attachment, *, destination, timeout):
+        destination.write(self.incoming_file)
+
     async def answer_callback_query(self, callback_query_id, **kwargs):
         self.answered.append(kwargs)
 
@@ -405,13 +421,13 @@ async def test_bot_field_input_cancel_validation_and_stale(client, db_session, p
     assert "Данные изменились" in bot.sent[-1][1]
     assert "Новосибирск" in bot.sent[-1][1]
 
-    await press(13, 101, f"field:{c}:2:announced_on")
+    await press(13, 101, f"field:{c}:2:category")
     prompt = bot.prompt_id
     async with db_session() as db:
         row = await db.get(ExternalBotInput, a.id)
         row.expires_at = tg.utcnow() - timedelta(seconds=1)
         await db.commit()
-    await send(14, 101, "02.02.2026", prompt)
+    await send(14, 101, "Окрашивание", prompt)
     assert "Время ввода истекло" in bot.sent[-1][1]
     async with db_session() as db:
         card = await db.get(ExternalCard, c)
@@ -528,15 +544,133 @@ async def test_publish_custom_reason_and_resolve_requests_in_bot(client, db_sess
         assert next(event.basis for event in events if event.action == "publish") == basis
 
 
-async def test_vk_links_use_stable_id_and_the_linked_post(client, db_session, pilot, monkeypatch):
-    a, _, _, _ = pilot
+async def test_vk_catalog_and_bot_link_to_same_profile(client, db_session, pilot, monkeypatch):
+    a, _, owner, _ = pilot
     monkeypatch.setattr(settings, "EXTERNAL_CATALOG_BOT_TOKEN", "777:test-stage-token")
     monkeypatch.setattr(settings, "EXTERNAL_CATALOG_ALLOW_REAL", True)
     ids = await imported(client, candidate(341, kind="organization", synthetic=False, source_post="wall-234_7"),
-                         candidate(101, synthetic=False))
+                         candidate(101, synthetic=False, vk_kind="community"), candidate(101, synthetic=False))
+    expected_links = ["https://vk.com/club101", "https://vk.com/club341", "https://vk.com/id101"]
     async with db_session() as db:
-        for entry, expected in zip(ids, [["https://vk.com/wall-234_7", "https://vk.com/club341"], ["https://vk.com/id101"]]):
+        signed = []
+        for entry in ids:
             card = await db.get(ExternalCard, entry["id"])
-            grant = parse_qs(urlsplit(tg.mini_url(card, a.id, "source")).query)["grant"][0]
-            response = await mini_call(client, grant, 101)
-            assert [link["url"] for link in response.json()["links"]] == expected
+            signed.append(parse_qs(urlsplit(tg.mini_url(card, a.id, "source")).query)["grant"][0])
+    for entry, grant, expected in zip(ids, signed, expected_links, strict=True):
+        response = await mini_call(client, grant, 101)
+        assert [link["url"] for link in response.json()["links"]] == [expected]
+        assert (await decide(client, a, entry["id"], "publish", 1)).status_code == 303
+        public = await client.get(f"/external/{entry['id']}/source")
+        assert public.status_code == 302 and public.headers["location"] == expected
+    community_master = ids[0]["id"]
+    async with db_session() as db:
+        assert await catalog.request_card(db, owner, community_master, "claim", "Проверка полномочий", vk_id=101) == "queued"
+        assert (await db.get(ExternalCard, community_master)).owner_id is None
+
+
+def image_bytes(color):
+    data = io.BytesIO()
+    Image.new("RGB", (192, 96), color).save(data, format="PNG")
+    return data.getvalue()
+
+
+@pytest.mark.parametrize(("cover", "expected"), [("valid", "cover"), ("invalid", "avatar"), ("absent", None)])
+async def test_vk_photo_prefers_cover_and_falls_back_to_avatar(cover, expected):
+    items = {
+        "/large": image_bytes("blue") if cover == "valid" else b"Invalid image",
+        "/avatar": image_bytes("green"),
+    }
+    visits = []
+
+    def fixture(request):
+        visits.append((request.url.host, request.url.path))
+        if request.url.host == "api.vk.com":
+            assert request.method == "POST"
+            assert parse_qs(request.content.decode())["group_id"] == ["341"]
+            group = {"id": 341}
+            if cover != "absent":
+                group.update({
+                    "cover": {"enabled": 1, "images": [
+                        {"url": "https://sun.example.userapi.com/small", "width": 100},
+                        {"url": "https://sun.example.userapi.com/large", "width": 400},
+                    ]},
+                    "photo_200": "https://sun.example.userapi.com/avatar",
+                })
+            return httpx.Response(200, json={"response": {"groups": [group]}})
+        return httpx.Response(200, content=items.get(request.url.path, b""))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(fixture)) as http:
+        result = await photos.vk_photo(http, 341, "synthetic-token")
+        if expected is None:
+            assert result is None and len(visits) == 1
+        else:
+            assert result[0] == expected and result[1].startswith(b"\xff\xd8")
+            assert visits[1][1] == "/large"
+            assert (visits[-1][1] == "/avatar") == (expected == "avatar")
+        assert await photos.download_vk_image(http, "https://127.0.0.1/image.jpg") is None
+
+
+async def test_moderator_photo_replacement_is_used_and_can_be_removed(client, db_session, pilot):
+    a, _, owner, stranger = pilot
+    [item] = await imported(client, candidate(kind="organization", name="Вымышленный салон Ива"))
+    cid = item["id"]
+    cover = photos.normalize_photo(image_bytes("blue"))
+    replacement = photos.normalize_photo(image_bytes("red"))
+    async with db_session() as db:
+        db.add(ExternalCardPhoto(card_id=cid, origin="cover", jpeg=cover))
+        await db.commit()
+    bot = TelegramAPI()
+    bot.incoming_file = image_bytes("red")
+    await process_update(bot, update(1, 101, "start"), db_session)
+    _, caption, options = bot.edited[-1]
+    assert options["photo"] == cover
+    for visible in ("Вымышленный салон Ива", "Томск", "Стрижки", "Работает со стрижками", "Черновик"):
+        assert visible in caption
+    preview = await client.get(f"{MOD}/{cid}/preview", headers=auth(a.id))
+    assert f'{MOD}/{cid}/photo' in preview.text and "05.01.2026" not in preview.text
+    media = await client.get(f"{MOD}/{cid}/photo", headers=auth(a.id))
+    assert media.content == cover and media.headers["content-type"] == "image/jpeg"
+    assert (await client.get(f"{MOD}/{cid}/photo", headers=auth(stranger.id))).status_code == 403
+    assert (await client.get(f"/external/{cid}/photo")).status_code == 404
+
+    await process_update(bot, update(2, 101, f"edit:{cid}:1"), db_session)
+    assert all("announced_on" not in action for action in callback_values(bot.edited[-1][2]["reply_markup"]) if action)
+    await process_update(bot, update(3, 101, f"field:{cid}:1:photo"), db_session)
+    message = update(4, 101, "", command=True, reply_to=bot.prompt_id).message
+    data = message.model_dump(exclude_none=True)
+    data["photo"] = [{"file_id": "fake-photo", "file_unique_id": "fake-unique", "width": 192, "height": 96}]
+    uploaded = Update.model_validate({"update_id": 4, "message": data})
+    await process_update(bot, uploaded, db_session)
+    await process_update(bot, uploaded, db_session)
+    assert bot.sent[-1][2]["photo"] == replacement
+    await process_update(bot, update(5, 101, f"unphoto:{cid}:1"), db_session)
+    assert "Данные изменились" in bot.edited[-1][1]
+    await process_update(bot, update(6, 101, f"do:{cid}:2:publish"), db_session)
+    await process_update(bot, update(7, 101, f"reason:{cid}:2:consent"), db_session)
+    public = await client.get(f"/external/{cid}")
+    assert f'/external/{cid}/photo' in public.text and "05.01.2026" not in public.text
+    assert (await client.get(f"/external/{cid}/photo")).content == replacement
+    await process_update(bot, update(8, 101, f"unphoto:{cid}:3"), db_session)
+    assert "Фото снято" in bot.edited[-1][1]
+    assert (await client.get(f"/external/{cid}/photo")).status_code == 404
+    assert "external-catalog-card__photo" not in (await client.get(f"/external/{cid}")).text
+    for kind in ("claim", "removal"):
+        screen = await client.get(f"/external/{cid}/{kind}", headers=auth(owner.id))
+        assert screen.status_code == 200 and 'class="main-content external-page"' in screen.text
+        assert 'name="announced_on"' not in screen.text and "05.01.2026" not in screen.text
+    async with db_session() as db:
+        row = await db.get(ExternalCardPhoto, cid)
+        assert (row.origin, row.jpeg) == ("removed", None)
+        assert await db.scalar(select(func.count()).select_from(ExternalEvent).where(ExternalEvent.action == "photo_replace")) == 1
+
+
+async def test_master_bot_preserves_description_and_hides_name(client, db_session, pilot):
+    [item] = await imported(client, candidate(name="Вера Вымыслова",
+                                              description="Вера Вымыслова делает женские стрижки."))
+    bot = TelegramAPI()
+    await process_update(bot, update(1, 101, "start"), db_session)
+    text = bot.edited[-1][1]
+    assert "делает женские стрижки" in text
+    assert "Вера" not in text and "Вымыслова" not in text and "05.01.2026" not in text
+    preview = await client.get(f"{MOD}/{item['id']}/preview", headers=auth(pilot[0].id))
+    assert "Вера Вымыслова" in preview.text and "external-catalog-card__photo" not in preview.text

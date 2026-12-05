@@ -6,7 +6,7 @@ from time import time
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import distinct, func, select
 from sqlalchemy.exc import IntegrityError
@@ -17,6 +17,7 @@ from app.db.session import get_db
 from app.models.external_catalog import ExternalCard, ExternalEvent, ExternalRequest
 from app.models.models import Master, User
 from app.services import external_catalog as catalog
+from app.services import external_catalog_photos as photos
 from app.services.booking_readiness import collect
 from app.services.live_accounts import live_master
 from app.services.web_session import session_claims
@@ -39,7 +40,7 @@ def page(title, content, user, status=200, *, analytics=False):
         f'<!doctype html><html lang="ru"><head><meta charset="utf-8">'
         f'<meta name="viewport" content="width=device-width, initial-scale=1">'
         f'<title>{escape(title)} — Руми</title>{get_base_styles(analytics=analytics)}</head><body>'
-        f'{render_header("salons", user)}<main class="main-content"><div class="section-container external-work">'
+        f'{render_header("salons", user)}<main class="main-content external-page"><div class="section-container external-work">'
         f'<h1 class="r-display">{escape(title)}</h1>{content}</div></main></body></html>',
         status_code=status, headers=PRIVATE,
     )
@@ -92,7 +93,7 @@ async def import_batch(request: Request, db=Depends(get_db)):
         candidates = IMPORT_BATCH.validate_json(body)
     except ValidationError:
         raise HTTPException(422, "Проверьте поля и формат пакета") from None
-    if not 1 <= len(candidates) <= 100 or len({(c.kind, c.vk_id) for c in candidates}) != len(candidates):
+    if not 1 <= len(candidates) <= 100 or len({(c.vk_kind, c.vk_id) for c in candidates}) != len(candidates):
         raise HTTPException(422, "Допустимы от 1 до 100 уникальных профилей")
     return await catalog.import_candidates(db, candidates)
 
@@ -118,12 +119,12 @@ async def open_source(card_id: int, request: Request, db=Depends(get_db)):
         user = await signed_in(request, db)
         if card.status != "published":
             catalog.require_moderator(user)
-        body = (f"<p>{escape(card.name)} · {escape(card.city)} · {card.announced_on:%d.%m.%Y}</p>"
+        body = (f"<p>{escape(card.name)} · {escape(card.city)}</p>"
                 f"<p>{escape(card.description)}</p>")
         return page("Вымышленное объявление", body, user)
     if card.status != "published":
         raise HTTPException(404)
-    return RedirectResponse(card.source_url, status_code=302, headers={**PRIVATE, "Referrer-Policy": "no-referrer"})
+    return RedirectResponse(catalog.profile_url(card), status_code=302, headers={**PRIVATE, "Referrer-Policy": "no-referrer"})
 
 
 def button(text, *, href=None, kind="primary"):
@@ -147,7 +148,6 @@ def copy_fields(card):
     for key, label, limit, field_type in (
         ("name", "Публичное имя или название", 120, "text"),
         ("city", "Город", 100, "text"),
-        ("announced_on", "Дата объявления", 10, "date"),
     ):
         value = escape(str(getattr(card, key)), quote=True)
         fields.append(f'<label class="r-field">{label}<input class="r-input" type="{field_type}" '
@@ -161,9 +161,10 @@ def copy_fields(card):
     return "".join(fields)
 
 
-def read_copy(fields):
+def read_copy(fields, card):
     try:
-        return catalog.CardCopy.model_validate({key: fields.get(key) for key in catalog.CardCopy.model_fields})
+        data = {key: fields.get(key) for key in catalog.CardCopy.model_fields if key != "announced_on"}
+        return catalog.CardCopy.model_validate(data | {"announced_on": card.announced_on})
     except ValidationError:
         raise HTTPException(422, "Проверьте поля профиля") from None
 
@@ -202,7 +203,7 @@ async def applicant_page(card_id: int, kind: str, request: Request, db=Depends(g
         body += "<p>Карточка исчезнет из каталога сразу после подтверждения.</p>"
         body += form(path, button("Снять карточку", kind="danger"))
     else:
-        if kind == "claim" and card.kind == "person":
+        if kind == "claim" and card.kind == "person" and card.vk_kind == "personal":
             vk_id = await fresh_vk_id(request)
             if vk_id == card.vk_id:
                 return page(title, body + form(path, button("Подтвердить профиль ВКонтакте")), user)
@@ -296,7 +297,7 @@ async def edit_action(card_id: int, request: Request, db=Depends(get_db)):
                 catalog.changed(db, card, "link_booking" if salon_id else "unlink_booking",
                                 user.id, "Выбор подтверждённого владельца")
         else:
-            for field, value in read_copy(fields).model_dump().items():
+            for field, value in read_copy(fields, card).model_dump().items():
                 setattr(card, field, value)
             catalog.changed(db, card, "owner_edit", user.id, "Правка подтверждённого владельца")
     try:
@@ -347,17 +348,40 @@ async def queue_jump(request: Request, db=Depends(get_db)):
         return redirect(mod_url(number(fields.get("id"))))
 
 
+async def photo_response(db, card):
+    image = await photos.selected_photo(db, card)
+    if not image:
+        raise HTTPException(404)
+    return Response(image, media_type="image/jpeg", headers=PRIVATE)
+
+
+@router.get("/external/{card_id:int}/photo")
+async def public_photo(card_id: int, db=Depends(get_db)):
+    card = await catalog.get_card(db, card_id)
+    if card.status != "published":
+        raise HTTPException(404)
+    return await photo_response(db, card)
+
+
+@router.get(QUEUE + "/{card_id:int}/photo")
+async def moderator_photo(card_id: int, request: Request, db=Depends(get_db)):
+    catalog.require_moderator(await signed_in(request, db))
+    return await photo_response(db, await catalog.get_card(db, card_id))
+
+
 @router.get(QUEUE + "/{card_id:int}/preview")
 async def preview_page(card_id: int, request: Request, db=Depends(get_db)):
     user = await operator(request, db)
     if not user:
         return login(mod_url(card_id) + "/preview")
     card = await catalog.get_card(db, card_id)
+    if await photos.ensure_vk_photo(db, card):
+        await db.commit()
     rows, _ = await _load_page(db, SalonQuery(include_external=True, external_id=card_id))
     row = rows[0] if rows else {
         "id": card.id, "name": card.name, "city": card.city, "category": card.category,
-        "announced_on": card.announced_on, "description": card.description,
-        "can_book": False, "confirmed": card.owner_id is not None, "synthetic": card.synthetic,
+        "description": card.description, "can_book": False, "confirmed": card.owner_id is not None,
+        "synthetic": card.synthetic, "has_photo": bool(await photos.selected_photo(db, card)),
     }
     return page("Предпросмотр карточки", render_external_card(row, readonly=True), user)
 
@@ -367,7 +391,10 @@ async def review_page(card_id: int, request: Request, db=Depends(get_db)):
     user = await operator(request, db)
     if not user:
         return login(mod_url(card_id))
-    return await review_view(db, user, await catalog.get_card(db, card_id))
+    card = await catalog.get_card(db, card_id)
+    if await photos.ensure_vk_photo(db, card):
+        await db.commit()
+    return await review_view(db, user, card)
 
 
 def source_checked():
@@ -383,6 +410,7 @@ EVENT_LABELS = {
     "claim_approved": "Владелец подтверждён", "claim_rejected": "Заявка отклонена",
     "removal_approved": "Снятие одобрено", "removal_rejected": "Снятие отклонено",
     "link_booking": "Связь с записью", "unlink_booking": "Связь с записью снята",
+    "photo_auto": "Фото из VK", "photo_replace": "Фото заменено", "photo_remove": "Фото снято",
     "owner_edit": "Правка владельца", "edit": "Правка модератора", "comment": "Комментарий",
 }
 
@@ -393,15 +421,11 @@ async def review_view(db, user, card, error=None):
     if error:
         body += f'<p role="alert">{escape(str(error.detail))}</p>'
     body += (f'<p>{escape(card.city)} · {escape(slug_to_label(card.category))} · '
-             f'{catalog.STATUS_LABELS[card.status]} · {card.announced_on:%d.%m.%Y}</p>'
+             f'{catalog.STATUS_LABELS[card.status]}</p>'
              f'<p>{escape(card.description)}</p>')
-    source = f"{card_url(card.id)}/source" if card.synthetic else card.source_url
+    source = f"{card_url(card.id)}/source" if card.synthetic else catalog.profile_url(card)
     body += (f'<p><a href="{escape(source, quote=True)}" target="_blank" rel="noopener noreferrer">'
              'Открыть источник</a></p>')
-    if not card.synthetic:
-        prefix = "id" if card.kind == "person" else "club"
-        body += (f'<p><a href="https://vk.com/{prefix}{card.vk_id}" target="_blank" rel="noopener noreferrer">'
-                 'Страница автора ВКонтакте</a></p>')
     body += (f'<p>Подтверждённый владелец Руми №{card.owner_id}</p>' if card.owner_id
              else "<p>Профиль не подтверждён</p>")
     actions = await catalog.available_actions(db, card)
@@ -483,7 +507,7 @@ async def review_action(card_id: int, action: str, request: Request, db=Depends(
                 if action == "comment":
                     catalog.audit(db, card, action, user.id, basis)
                 elif action == "edit" and card.status != "removed":
-                    for field, value in read_copy(fields).model_dump().items():
+                    for field, value in read_copy(fields, card).model_dump().items():
                         setattr(card, field, value)
                     catalog.changed(db, card, action, user.id, basis)
                 elif action == "resolve" and fields.get("decision") in {"approved", "rejected"}:

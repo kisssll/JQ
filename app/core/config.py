@@ -113,6 +113,7 @@ class Settings(BaseSettings):
     EXTERNAL_CATALOG_ENABLED: bool = False
     EXTERNAL_CATALOG_ALLOW_REAL: bool = False
     EXTERNAL_CATALOG_IMPORT_KEY: str = ""
+    EXTERNAL_CATALOG_VK_TOKEN: str = ""
     # Отдельные привязки Telegram ID → Rumi user ID, без общих аккаунтов.
     EXTERNAL_CATALOG_MODERATORS: dict[int, int] = {}
     EXTERNAL_CATALOG_BOT_TOKEN: str = ""

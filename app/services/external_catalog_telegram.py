@@ -22,7 +22,6 @@ FIELDS = {
     "name": "Публичное имя / название",
     "city": "Город",
     "category": "Специализация",
-    "announced_on": "Дата объявления",
     "description": "Краткое описание",
 }
 CATEGORY_NAMES = {
@@ -31,17 +30,8 @@ CATEGORY_NAMES = {
 }
 CONTACT_DETAILS = re.compile(r"https?://|www\.|(?:vk\.com|t\.me)/|[\w.+-]+@[\w.-]+\.[a-zа-я]{2,}|"
                              r"(?<!\d)\+?\d(?:[ ()-]*\d){8,}", re.IGNORECASE)
-POST_SOURCE = re.compile(r"https://vk\.com/wall-?[1-9][0-9]{0,18}_[1-9][0-9]{0,18}\Z")
-
-
 def utcnow():
     return datetime.now(timezone.utc)
-
-
-def source_links(card):
-    prefix = "id" if card.kind == "person" else "club"
-    profile = f"https://vk.com/{prefix}{card.vk_id}"
-    return profile, card.source_url if POST_SOURCE.fullmatch(card.source_url) else None
 
 
 def prompt_active(pending):
@@ -88,17 +78,11 @@ def edit_field(db, user, card, field, value):
     value = value.strip()
     if field == "category":
         value = CATEGORY_NAMES.get(value.casefold(), value.casefold())
-    if field == "announced_on":
-        if re.fullmatch(r"[0-9]{2}\.[0-9]{2}\.[0-9]{4}", value):
-            day, month, year = value.split(".")
-            value = f"{year}-{month}-{day}"
-        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
-            raise HTTPException(422, "Укажите дату в формате ДД.ММ.ГГГГ")
     if field in {"name", "description"}:
         value = no_contacts(value)
     try:
         copy = catalog.CardCopy.model_validate({
-            key: value if key == field else getattr(card, key) for key in FIELDS
+            key: value if key == field else getattr(card, key) for key in catalog.CardCopy.model_fields
         })
     except ValidationError:
         raise HTTPException(422, f"Проверьте значение поля «{FIELDS[field]}»") from None

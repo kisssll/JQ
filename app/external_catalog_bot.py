@@ -8,7 +8,6 @@ from zoneinfo import ZoneInfo
 from aiogram import Bot
 from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
-from aiogram.types import LinkPreviewOptions
 from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import insert
 
@@ -18,9 +17,9 @@ from app.models.external_catalog import ExternalBotCursor, ExternalBotDelivery
 from app.services import external_catalog as catalog
 from app.services.external_catalog_telegram import get_input
 from app.services.external_catalog_bot_actions import digest, prepare_reply, start_markup
+from app.services.external_catalog_bot_media import clear_keyboard, edit_card_message, receive_photo, send_card_message
 
 log = logging.getLogger(__name__)
-NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
 
 
 async def process_update(bot, update, sessions=AsyncSessionLocal):
@@ -30,7 +29,7 @@ async def process_update(bot, update, sessions=AsyncSessionLocal):
         cursor = await db.get(ExternalBotCursor, bot.id, with_for_update=True)
         if update.update_id < cursor.offset:
             return
-        reply = await prepare_reply(db, update)
+        reply = await prepare_reply(db, update, lambda attachment: receive_photo(bot, attachment))
         cursor.offset = update.update_id + 1
         await db.commit()
     cq = update.callback_query
@@ -46,13 +45,13 @@ async def process_update(bot, update, sessions=AsyncSessionLocal):
     chat_id = cq.message.chat.id if cq else update.message.chat.id
     if cq and not reply.prompt_nonce:
         try:
-            await bot.edit_message_text(reply.text, chat_id=chat_id, message_id=cq.message.message_id,
-                                        reply_markup=reply.markup, link_preview_options=NO_PREVIEW)
+            await edit_card_message(bot, reply, chat_id, cq.message.message_id)
             return
         except TelegramBadRequest as error:
             if "message is not modified" in error.message.lower():
                 return
-    sent = await bot.send_message(chat_id, reply.text, reply_markup=reply.markup, protect_content=True)
+            await clear_keyboard(bot, chat_id, cq.message.message_id)
+    sent = await send_card_message(bot, chat_id, reply)
     if reply.prompt_nonce:
         async with sessions() as db:
             row = await get_input(db, reply.actor_id, lock=True)

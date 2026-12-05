@@ -6,7 +6,6 @@ import secrets
 from aiogram import Bot
 from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.exceptions import TelegramAPIError
-from aiogram.types import LinkPreviewOptions
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
@@ -16,6 +15,7 @@ from app.db.session import get_db
 from app.services import external_catalog as catalog
 from app.services import external_catalog_telegram as tg
 from app.services.external_catalog_bot_actions import card_reply, open_ticket
+from app.services.external_catalog_bot_media import edit_card_message
 
 router = APIRouter()
 PRIVATE = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer"}
@@ -176,8 +176,7 @@ async def refresh_name_message(db, user, card, sender, message_id):
     try:
         async with Bot(settings.EXTERNAL_CATALOG_BOT_TOKEN,
                        session=AiohttpSession(proxy=settings.TG_PROXY_URL or None, timeout=8)) as bot:
-            await bot.edit_message_text(reply.text, chat_id=sender, message_id=message_id, reply_markup=reply.markup,
-                                        link_preview_options=LinkPreviewOptions(is_disabled=True))
+            await edit_card_message(bot, reply, sender, message_id)
         return True
     except TelegramAPIError:
         # Изменение уже сохранено. Повторный ввод с прежней формы закрыт.
@@ -219,10 +218,9 @@ async def mini_data(request: Request, db=Depends(get_db)):
         if card.synthetic:
             return JSONResponse({"title": "Вымышленное объявление",
                                  "details": f"Тестовый источник №{card.id}\n{card.description}"}, headers=PRIVATE)
-        profile, post = tg.source_links(card)
-        links = [{"label": "Открыть объявление в VK", "url": post}] if post else []
-        links.append({"label": "Открыть страницу в VK", "url": profile})
-        return JSONResponse({"title": "Оригинал в VK", "links": links}, headers=PRIVATE)
+        return JSONResponse({"title": "Оригинал в VK", "links": [
+            {"label": "Открыть профиль в VK", "url": catalog.profile_url(card)},
+        ]}, headers=PRIVATE)
     if not argument.isdecimal() or not 0 < int(argument) < 2**31:
         raise HTTPException(403)
     ticket = await open_ticket(db, card, int(argument))

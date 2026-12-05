@@ -53,10 +53,15 @@ class Candidate(CardCopy):
     kind: Literal["person", "organization"]
     vk_id: Annotated[int, Field(gt=0, le=2**63 - 1, strict=True)]
     synthetic: bool
+    vk_kind: Literal["personal", "community"] | None = None
     source_post: str | None = Field(default=None, pattern=r"^wall-?[1-9][0-9]{0,18}_[1-9][0-9]{0,18}$")
 
     @model_validator(mode="after")
     def synthetic_source(self):
+        if self.vk_kind is None:
+            self.vk_kind = "community" if self.kind == "organization" else "personal"
+        if self.kind == "organization" and self.vk_kind != "community":
+            raise ValueError("Для салона укажите официальное сообщество")
         if self.synthetic and self.source_post:
             raise ValueError("У вымышленного профиля нет объявления ВКонтакте")
         if self.synthetic != (self.vk_id >= 9_000_000_000_000_000_000):
@@ -67,8 +72,12 @@ class Candidate(CardCopy):
     def source_url(self):
         if self.source_post:
             return f"https://vk.com/{self.source_post}"
-        prefix = "id" if self.kind == "person" else "club"
-        return f"https://vk.com/{prefix}{self.vk_id}"
+        return profile_url(self)
+
+
+def profile_url(card):
+    prefix = "club" if card.vk_kind == "community" else "id"
+    return f"https://vk.com/{prefix}{card.vk_id}"
 
 
 def gate():
@@ -125,7 +134,7 @@ async def import_candidates(db, candidates):
         raise HTTPException(403, "Доступен импорт вымышленных профилей")
     results = []
     # Единый порядок блокировок для параллельных пакетных импортов.
-    for candidate in sorted(candidates, key=lambda c: (c.kind, c.vk_id)):
+    for candidate in sorted(candidates, key=lambda c: (c.vk_kind, c.vk_id)):
         values = candidate.model_dump(exclude={"source_post"}) | {"source_url": candidate.source_url}
         inserted = await db.scalar(
             insert(ExternalCard).values(**values)
@@ -136,8 +145,10 @@ async def import_candidates(db, candidates):
             results.append((inserted, "created"))
             continue
         card = await db.scalar(select(ExternalCard).where(
-            ExternalCard.kind == candidate.kind, ExternalCard.vk_id == candidate.vk_id,
+            ExternalCard.vk_kind == candidate.vk_kind, ExternalCard.vk_id == candidate.vk_id,
         ).with_for_update().execution_options(populate_existing=True))
+        if card.kind != candidate.kind:
+            raise HTTPException(409, "Категория владельца уже зафиксирована для этого VK-профиля")
         if card.synthetic != candidate.synthetic:
             raise HTTPException(409, "Источник уже есть в другом режиме пилота")
         if card.status in {"draft", "skipped"} and any(getattr(card, k) != v for k, v in values.items()):
@@ -228,7 +239,7 @@ async def request_card(db, user, card_id, kind, basis, vk_id=None):
         if card.owner_id == user.id:
             return "owner"
         raise HTTPException(409, "У карточки уже есть подтверждённый владелец")
-    if kind == "claim" and card.kind == "person" and vk_id == card.vk_id:
+    if kind == "claim" and card.kind == "person" and card.vk_kind == "personal" and vk_id == card.vk_id:
         card.owner_id = user.id
         changed(db, card, "claim_vk", user.id, "Совпал VK ID из свежего входа")
         await close_other_claims(db, card, user.id)

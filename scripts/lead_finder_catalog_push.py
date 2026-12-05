@@ -22,8 +22,8 @@ def payload(connection, selections):
         raise ValueError("Выберите от 1 до 100 карточек")
     result = []
     for selection in selections:
-        if not isinstance(selection, dict) or selection.keys() != {"id", "category", "description"}:
-            raise ValueError("В списке отбора допустимы только id, category и description")
+        if not isinstance(selection, dict) or not {"id", "category", "description"} <= selection.keys() <= {"id", "category", "description", "kind"}:
+            raise ValueError("Укажите id, category, description и при необходимости kind")
         lead_id = selection["id"]
         description = selection["description"]
         category = selection["category"]
@@ -44,12 +44,17 @@ def payload(connection, selections):
         if not re.fullmatch(r"wall-?[1-9][0-9]{0,18}_[1-9][0-9]{0,18}", source_post):
             raise ValueError(f"У лида №{lead_id} не распознан номер объявления ВКонтакте")
         announced = date.fromisoformat(facts.get("post_date") or facts.get("last_work") or "")
+        kind = selection.get("kind", "person" if vk_id > 0 else "organization")
+        if kind not in {"person", "organization"} or (kind == "organization" and vk_id > 0):
+            raise ValueError(f"Для салона №{lead_id} нужно сообщество ВКонтакте")
         result.append({
-            "kind": "person" if vk_id > 0 else "organization", "vk_id": abs(vk_id),
+            "kind": kind, "vk_id": abs(vk_id),
             "name": facts["name"], "city": facts["city"], "category": category,
             "announced_on": announced.isoformat(), "description": description,
             "source_post": source_post, "synthetic": False,
         })
+        if kind == "person" and vk_id < 0:
+            result[-1]["vk_kind"] = "community"
     return result
 
 

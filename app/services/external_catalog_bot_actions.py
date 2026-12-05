@@ -1,6 +1,7 @@
 """Диалог модератора. Изменения и Telegram update фиксируются в одной транзакции."""
 
 from dataclasses import dataclass
+import re
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 from fastapi import HTTPException
@@ -9,6 +10,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from app.models.external_catalog import ExternalBotDesk, ExternalCard, ExternalRequest
 from app.services import external_catalog as catalog
+from app.services import external_catalog_photos as photos
 from app.services import external_catalog_telegram as tg
 from app.web.service_categories import slug_to_label
 
@@ -21,7 +23,7 @@ TICKET_LABELS = {"claim": "Заявка на подтверждение", "remov
 PROMPTS = {
     "city": "Напишите город из справочника Руми.",
     "category": "Напишите название специализации. Варианты: " + ", ".join(tg.CATEGORY_NAMES) + ".",
-    "announced_on": "Напишите дату в формате ДД.ММ.ГГГГ.",
+    "photo": "Пришлите новое фото салона в ответ на это сообщение.",
     "description": "Напишите краткое описание до 420 знаков своими словами. Контакты и ссылки оставьте за пределами текста.",
     "publish": "Напишите, какое основание для публикации вы проверили.",
     "hide": "Напишите, почему карточку нужно скрыть до проверки.",
@@ -53,6 +55,7 @@ class Reply:
     unauthorized: bool = False
     actor_id: int | None = None
     prompt_nonce: str | None = None
+    photo: bytes | None = None
 
 
 async def digest(db):
@@ -80,8 +83,20 @@ async def desk_card(db, user, *, resume=False, exclude=None):
 
 
 def summary(card, notice=""):
-    text = f"Черновик №{card.id}\n{card.city}\n{slug_to_label(card.category)}\n{catalog.STATUS_LABELS[card.status]}"
-    return text + (f"\n\n{notice}" if notice else "")
+    description = tg.CONTACT_DETAILS.sub("", card.description).strip()
+    if card.kind == "person":
+        words = re.findall(r"[^\W_]+", card.name)
+        for word in sorted(set(words), key=len, reverse=True):
+            description = re.sub(rf"(?<!\w){re.escape(word)}(?!\w)", "…", description, flags=re.IGNORECASE)
+    title = f"Черновик №{card.id}" + (f" · {card.name}" if card.kind == "organization" else "")
+    header = "\n".join((title, card.city, slug_to_label(card.category)))
+    tail = catalog.STATUS_LABELS[card.status] + (f"\n\n{notice}" if notice else "")
+    if card.kind == "organization":
+        allowance = 1024 - len(f"{header}\n\n{tail}".encode("utf-16-le")) // 2
+        encoded = description.encode("utf-16-le")
+        if len(encoded) > allowance * 2:
+            description = encoded[:max(0, allowance - 1) * 2].decode("utf-16-le", errors="ignore") + "…"
+    return "\n".join(filter(None, (header, description, tail)))
 
 
 def back(card):
@@ -110,24 +125,25 @@ async def card_reply(db, user, card, *, notice=""):
         buttons.extend(callback(f"{TICKET_LABELS[t.kind]} №{t.id}", f"ticket:{card.id}:{card.version}:{t.id}")
                        for t in tickets)
     buttons.append(callback("Продолжить", f"next:{card.id}"))
-    return Reply(summary(card, notice), keyboard(*buttons))
+    return Reply(summary(card, notice), keyboard(*buttons), photo=await photos.selected_photo(db, card))
 
 
 async def show_input(db, user, card, kind, message_id, ticket_id=None):
     pending = await tg.start_input(db, user, card, kind, message_id, ticket_id=ticket_id)
     if kind == "name":
         return Reply(summary(card, "Публичное имя или название в защищённом поле."),
-                     keyboard(mini_button("Открыть поле", card, user, "name", pending.nonce), cancel(pending)))
+                     keyboard(mini_button("Открыть поле", card, user, "name", pending.nonce), cancel(pending)),
+                     photo=await photos.selected_photo(db, card))
     return Reply(summary(card, PROMPTS[kind] + "\nОтветьте на это сообщение. Время на ввод — 5 минут."),
                  keyboard(cancel(pending)), actor_id=user.id, prompt_nonce=pending.nonce)
 
 
-async def accept_text(db, user, message, pending):
+async def accept_input(db, user, message, pending, load_photo):
     raw = (message.text or "").strip()
     command = raw.partition(" ")[0].split("@")[0]
     if command in {"/start", "/status"}:
         return Reply(await digest(db), start_markup())
-    if not pending or pending.kind == "name" or not raw or raw.startswith("/"):
+    if not pending or pending.kind == "name" or (not raw and not message.photo) or raw.startswith("/"):
         return None
     original = message.reply_to_message
     if not original or original.message_id != pending.prompt_message_id:
@@ -141,17 +157,24 @@ async def accept_text(db, user, message, pending):
             await db.delete(pending)
             return await card_reply(db, user, card, notice="Время ввода истекло. Откройте действие снова.")
         catalog.check_version(card, pending.version)
-        if pending.kind in tg.FIELDS:
+        if pending.kind == "photo":
+            if not message.photo or load_photo is None:
+                raise HTTPException(422, "Пришлите изображение как фото")
+            await photos.change_photo(db, user, card, await load_photo(message.photo[-1]))
+            notice = "Фото заменено."
+        elif pending.kind in tg.FIELDS:
             tg.edit_field(db, user, card, pending.kind, raw)
             notice = "Поле сохранено."
         elif pending.kind in {"publish", "hide"}:
             await catalog.moderate(db, user, card.id, pending.version, pending.kind,
                                    basis=tg.short_basis(raw), channel="telegram", commit=False)
             notice = "Решение сохранено."
-        else:
+        elif pending.kind in {"approved", "rejected"}:
             await catalog.resolve_request(db, user, card, pending.ticket_id, pending.kind, tg.short_basis(raw),
                                           channel="telegram", commit=False)
             notice = "Решение по обращению сохранено."
+        else:
+            raise HTTPException(409, "Поле больше недоступно")
     except HTTPException as error:
         if error.status_code == 422:
             return Reply(f"{error.detail}. Ответьте на исходный запрос ещё раз.", keyboard(cancel(pending)))
@@ -195,11 +218,13 @@ async def handle_callback(db, user, query, pending):
         exclude = positive_int(parts[1]) if command == "next" else None
         card = await desk_card(db, user, resume=command == "continue", exclude=exclude)
         if card:
+            await photos.ensure_vk_photo(db, card)
             return await card_reply(db, user, card)
         return Reply("В очереди пока нет следующей карточки.", start_markup())
 
     card = await catalog.get_card(db, positive_int(parts[1]), lock=command != "refresh")
     if command == "refresh":
+        await photos.ensure_vk_photo(db, card)
         return await card_reply(db, user, card)
     version = positive_int(parts[2])
     try:
@@ -212,9 +237,23 @@ async def handle_callback(db, user, query, pending):
                 raise HTTPException(409, "Правка недоступна")
             if command == "edit":
                 buttons = [callback(label, f"field:{card.id}:{version}:{key}") for key, label in tg.FIELDS.items()]
-                return Reply(summary(card, "Выберите поле."), keyboard(*buttons, back(card)))
-            if parts[3] in tg.FIELDS:
-                return await show_input(db, user, card, parts[3], query.message.message_id)
+                image = await photos.selected_photo(db, card)
+                if card.kind == "organization":
+                    buttons.append(callback("Заменить фото" if image else "Добавить фото",
+                                            f"field:{card.id}:{version}:photo"))
+                    if image:
+                        buttons.append(callback("Убрать фото", f"unphoto:{card.id}:{version}"))
+                return Reply(summary(card, "Выберите поле."), keyboard(*buttons, back(card)), photo=image)
+            field = parts[3]
+            if field in tg.FIELDS or (field == "photo" and card.kind == "organization"):
+                return await show_input(db, user, card, field, query.message.message_id)
+        if command == "unphoto":
+            if not await photos.selected_photo(db, card):
+                raise HTTPException(409, "У карточки нет фото")
+            await photos.change_photo(db, user, card, None)
+            if pending and pending.card_id == card.id:
+                await db.delete(pending)
+            return await card_reply(db, user, card, notice="Фото снято.")
         if command in {"ticket", "answer"}:
             ticket = await open_ticket(db, card, positive_int(parts[3]))
             if command == "ticket":
@@ -260,7 +299,7 @@ async def handle_callback(db, user, query, pending):
     return await card_reply(db, user, card, notice="Решение сохранено.")
 
 
-async def prepare_reply(db, update):
+async def prepare_reply(db, update, load_photo=None):
     query = update.callback_query
     message = query.message if query else update.message
     sender = query.from_user if query else getattr(message, "from_user", None)
@@ -273,6 +312,6 @@ async def prepare_reply(db, update):
     try:
         if query:
             return await handle_callback(db, user, query, pending)
-        return await accept_text(db, user, message, pending)
+        return await accept_input(db, user, message, pending, load_photo)
     except (ValueError, IndexError, HTTPException):
         return Reply("Карточка недоступна.", start_markup())

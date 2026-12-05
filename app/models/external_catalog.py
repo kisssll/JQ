@@ -2,7 +2,7 @@
 
 from datetime import date, datetime
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Index, String, Text, UniqueConstraint, func, text
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Index, LargeBinary, String, Text, UniqueConstraint, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.models import Base
@@ -11,8 +11,10 @@ from app.models.models import Base
 class ExternalCard(Base):
     __tablename__ = "external_cards"
     __table_args__ = (
-        UniqueConstraint("kind", "vk_id", name="uq_external_card_source"),
+        UniqueConstraint("vk_kind", "vk_id", name="uq_external_card_source"),
         CheckConstraint("kind IN ('person','organization') AND vk_id > 0", name="ck_external_card_source"),
+        CheckConstraint("vk_kind IN ('personal','community') AND (kind <> 'organization' OR vk_kind = 'community')",
+                        name="ck_external_card_vk_kind"),
         CheckConstraint("status IN ('draft','published','skipped','hidden','removed')", name="ck_external_card_status"),
         Index("ix_external_cards_catalog", "city", "category", postgresql_where=text("status = 'published'")),
     )
@@ -20,6 +22,7 @@ class ExternalCard(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     kind: Mapped[str] = mapped_column(String(12))
     vk_id: Mapped[int] = mapped_column(BigInteger)
+    vk_kind: Mapped[str] = mapped_column(String(9))
     source_url: Mapped[str] = mapped_column(String(160))
     name: Mapped[str] = mapped_column(String(120))
     city: Mapped[str] = mapped_column(String(100))
@@ -102,3 +105,15 @@ class ExternalBotInput(Base):
     ticket_id: Mapped[int | None] = mapped_column(ForeignKey("external_card_requests.id"))
     prompt_message_id: Mapped[int | None] = mapped_column(BigInteger)
     card_message_id: Mapped[int | None] = mapped_column(BigInteger)
+
+
+class ExternalCardPhoto(Base):
+    __tablename__ = "external_card_photos"
+    __table_args__ = (
+        CheckConstraint("origin IN ('cover','avatar','manual','removed') AND (jpeg IS NULL) = (origin = 'removed')",
+                        name="ck_external_card_photo_origin"),
+    )
+
+    card_id: Mapped[int] = mapped_column(ForeignKey("external_cards.id", ondelete="CASCADE"), primary_key=True)
+    origin: Mapped[str] = mapped_column(String(8))
+    jpeg: Mapped[bytes | None] = mapped_column(LargeBinary)

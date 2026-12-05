@@ -332,7 +332,7 @@ def _combined_search_sql(p, trgm, native_where, binds, extra_cols, dist):
         ), native AS (
             SELECT {_CARD_COLUMNS}{native_columns}, FALSE AS external, TRUE AS can_book,
                    NULL::date AS announced_on, NULL::text AS category, NULL::int AS linked_salon_id,
-                   FALSE AS confirmed, FALSE AS synthetic
+                   FALSE AS confirmed, FALSE AS synthetic, FALSE AS has_photo
             FROM salons s LEFT JOIN sn ON sn.salon_id = s.id
             WHERE {' AND '.join(native_where)}
         ), external AS (
@@ -344,7 +344,8 @@ def _combined_search_sql(p, trgm, native_where, binds, extra_cols, dist):
                    ({rank}) AS rank, ({dist}) AS dist,
                    TRUE AS external, s.id IS NOT NULL AS can_book,
                    e.announced_on, e.category, s.id AS linked_salon_id,
-                   e.owner_id IS NOT NULL AS confirmed, e.synthetic
+                   e.owner_id IS NOT NULL AS confirmed, e.synthetic,
+                   EXISTS (SELECT 1 FROM external_card_photos p WHERE p.card_id = e.id AND p.jpeg IS NOT NULL) AS has_photo
             FROM external_cards e
             LEFT JOIN salons s ON s.id = e.salon_id AND s.is_active AND NOT s.is_deleted
                AND s.moderation_status = 'APPROVED' AND NOT s.is_hidden AND s.published_at IS NOT NULL
@@ -370,13 +371,13 @@ def _combined_search_sql(p, trgm, native_where, binds, extra_cols, dist):
         SELECT * FROM (
             SELECT id, name, description, address, city, rating, reviews_count, latitude, longitude,
                    logo_url, panel_mode::text, is_winner, is_promoted, master_count, owner_is_master,
-                   rank, dist, external, can_book, announced_on, category, linked_salon_id, confirmed, synthetic
+                   rank, dist, external, can_book, announced_on, category, linked_salon_id, confirmed, synthetic, has_photo
             FROM native n
             WHERE NOT EXISTS (SELECT 1 FROM external e WHERE e.linked_salon_id = n.id)
             UNION ALL
             SELECT id, name, description, address, city, rating, reviews_count, latitude, longitude,
                    logo_url, panel_mode, is_winner, is_promoted, master_count, owner_is_master,
-                   rank, dist, external, can_book, announced_on, category, linked_salon_id, confirmed, synthetic
+                   rank, dist, external, can_book, announced_on, category, linked_salon_id, confirmed, synthetic, has_photo
             FROM external
         ) catalog
         ORDER BY {order}, external, id DESC
@@ -548,12 +549,15 @@ def render_external_card(card, *, readonly=False) -> str:
     status = "" if card["confirmed"] else ui.status("Профиль не подтверждён", "neutral")
     place = html.escape(card["city"])
     category = html.escape(slug_to_label(card["category"]))
+    image = ""
+    if card.get("has_photo"):
+        image_root = f"/external/moderation/{card['id']}" if readonly else root
+        image = f'<img class="external-catalog-card__photo" src="{image_root}/photo" alt="Фото салона">'
     return (
         '<article class="salon-card r-card external-catalog-card">'
-        f'<div class="external-catalog-card__intro"><h2 class="r-card__title">'
+        f'{image}<div class="external-catalog-card__intro"><h2 class="r-card__title">'
         f'{title}</h2>'
-        f'<p class="r-muted">{place} · {category} · <time datetime="{card["announced_on"]}">'
-        f'{card["announced_on"]:%d.%m.%Y}</time></p>{status}</div>'
+        f'<p class="r-muted">{place} · {category}</p>{status}</div>'
         f'<p class="r-card__text">{html.escape(card["description"])}</p>'
         f'<div class="external-actions">{"".join(actions)}</div>'
         f'<div class="external-catalog-card__links">{"".join(links)}</div>'
