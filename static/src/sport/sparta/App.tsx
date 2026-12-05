@@ -93,6 +93,7 @@ type MembershipQuote = {
 };
 type PurchaseAttempt = {
   key: string; details: string; participantId: number; coachId: number; venueId: number;
+  startDate?: string;
   lessons?: number; promo: string; period?: "current" | "current_and_next"; quoteKey: string; quote: MembershipQuote;
 };
 type Participant = { height_cm?: number; weight_kg?: number; id: number; name: string; kind: "self" | "child"; age?: number | null };
@@ -1690,6 +1691,7 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
   const [section, setSection] = useState(checkoutOnly || requestedTariff ? "payment" : requestedBooking || (CABINET_RETURN && !IS_SPARTA) ? "training"
     : IS_SPARTA && (requestedSection === "athletes" || requestedSection === "training" || requestedSection === "payment") ? requestedSection : "profile");
   const [editProfile, setEditProfile] = useState<"self" | "child" | "edit">();
+  const [editAccountName, setEditAccountName] = useState(false);
   const [checkoutPerson, setCheckoutPerson] = useState<"self" | "child">();
   const athleteCreateKey = useRef<string | undefined>(undefined);
   const newChild = () => { athleteCreateKey.current = crypto.randomUUID(); };
@@ -1714,7 +1716,10 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
   const participantId = refreshInvoice?.participantId ?? resumedInvoice?.participantId ?? selected ?? renewal?.participantId ?? targetBooking?.participantId ?? (Number(search.get("participant")) || rememberedParticipant);
   const participant = account?.participants?.find((item) => item.id === participantId)
     ?? ((!selectedPlan || account?.participants.length === 1) ? account?.participants[0] : undefined);
+  const chooseStartDate = IS_SPARTA && !requestedRefresh && !!selectedPlan?.checkout_settings?.choose_start_date;
   const assigned = !!selectedPlan && (selectedPlan.checkout_settings?.assignment ?? (IS_SPARTA && selectedPlan.id !== "unlimited"));
+  const [pickedStartDate, setStartDate] = useState(savedAttempt?.startDate ?? "");
+  const startDate = chooseStartDate ? pickedStartDate : "";
   const variants = selectedPlan?.checkout_settings?.variants ?? (IS_SPARTA && selectedPlan?.id === "base" ? [3, 6, 8, 12] : []);
   const packagePlan = !!variants.length;
   const [choices, setChoices] = useState<Assignment[]>([]);
@@ -1739,17 +1744,21 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
   const coachChoices = [...new Map(choices.map(row => [row.coachId, row])).values()];
   const previousAssignment = previousPart?.assignment;
   const validPrevious = choices.find(row => row.coachId === previousAssignment?.coachId && row.venueId === previousAssignment?.venueId);
-  const coachId = pickedCoach ?? validPrevious?.coachId ?? (coachChoices.length === 1 ? coachChoices[0].coachId : 0);
+  const coachId = pickedCoach ?? validPrevious?.coachId ?? (!chooseStartDate && coachChoices.length === 1 ? coachChoices[0].coachId : 0);
   const venues = choices.filter(row => row.coachId === coachId);
-  const venueId = venues.length === 1 ? venues[0].venueId : pickedVenue ?? (validPrevious?.coachId === coachId ? validPrevious.venueId : 0);
+  const venueId = venues.find(row => row.venueId === pickedVenue)?.venueId
+    ?? (pickedVenue === undefined && validPrevious?.coachId === coachId ? validPrevious.venueId
+      : !chooseStartDate && venues.length === 1 ? venues[0].venueId : 0);
   const paymentSettings = account?.paymentSettings;
-  const checkoutDay = Number((account?.asOf || today()).slice(-2));
+  const earliestStart = account?.asOf || today();
+  const dateReady = !chooseStartDate || startDate >= earliestStart;
+  const checkoutDay = Number((startDate || earliestStart).slice(-2));
   const defaultsToNextMonth = paymentSettings?.proration_method
     && paymentSettings.include_next_month && checkoutDay >= (paymentSettings.proration_start_day ?? 11);
   const includesNextMonth = refreshInvoice ? (refreshInvoice.payment?.parts?.length ?? 0) > 1 : !!renewal || defaultsToNextMonth;
   const checkoutPeriod = !packagePlan && IS_SPARTA && selectedPlan?.monthly
     ? billingPeriod ?? (includesNextMonth ? "current_and_next" : "current") : undefined;
-  const quoteKey = `${selectedPlan?.id ?? ""}:${participant?.id ?? ""}:${checkoutPeriod ?? ""}:${refreshId ?? ""}:${coachId}:${venueId}:${lessons}:${promo}`;
+  const quoteKey = `${selectedPlan?.id ?? ""}:${participant?.id ?? ""}:${checkoutPeriod ?? ""}:${refreshId ?? ""}:${coachId}:${venueId}:${lessons}:${promo}${startDate ? `:${startDate}` : ""}`;
   const [preview, setPreview] = useState<{ key: string; quote: MembershipQuote } | undefined>(
     savedAttempt && { key: savedAttempt.quoteKey, quote: savedAttempt.quote });
   const [quoteError, setQuoteError] = useState<{ key: string; message: string }>();
@@ -1767,12 +1776,13 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
     }
   }, [resumedInvoice?.payment?.id]);
   useEffect(() => {
-    if (!selectedPlan || !participant || requestedInvoice || (assigned && !venueId) || (requestedRefresh && !refreshId)) return;
+    if (!selectedPlan || !participant || requestedInvoice || !dateReady || (assigned && !venueId) || (requestedRefresh && !refreshId)) return;
     if (savedAttempt?.quoteKey === quoteKey && purchaseRequest.current?.key === savedAttempt.key) return;
     const controller = new AbortController();
     const query = new URLSearchParams();
     if (participant) query.set("participant_id", String(participant.id));
     if (promo) query.set("promo_code", promo);
+    if (startDate) query.set("start_date", startDate);
     if (assigned) { query.set("coach_id", String(coachId)); query.set("venue_id", String(venueId)); }
     if (packagePlan) query.set("lessons", String(lessons));
     if (checkoutPeriod) query.set("billing_period", checkoutPeriod);
@@ -1923,6 +1933,38 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
         {account && <>
           {!checkoutOnly && !dashboard && sections}
           {(section === "profile" || section === "athletes") && <div className="account-records sport-profile">
+            {dashboard && <section className="sport-profile-card" aria-label="Данные аккаунта">
+              <div className="sport-profile-details">
+                <div><small>ФИО аккаунта</small><strong>{account.profile?.name || "Не указано"}</strong></div>
+              </div>
+              {editAccountName ? <form className="form sport-checkout-fields sport-athlete-edit" onSubmit={(event) => {
+                event.preventDefault();
+                const name = String(new FormData(event.currentTarget).get("full_name") ?? "").trim();
+                void perform(async () => {
+                  if (name.split(/\s+/).length < 2) throw new Error("Укажите фамилию и имя.");
+                  const response = await fetch("/api/v1/users/me", {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ full_name: name }),
+                  });
+                  if (!response.ok) {
+                    const error = await response.json().catch(() => null);
+                    throw new Error(typeof error?.detail === "string" ? error.detail : "Не удалось сохранить ФИО.");
+                  }
+                  await refresh();
+                  setEditAccountName(false);
+                  setMessage("ФИО аккаунта сохранено.");
+                });
+              }}>
+                <label>Фамилия, имя, отчество (при наличии)
+                  <input name="full_name" autoComplete="name" autoFocus required maxLength={100} defaultValue={account.profile?.name} disabled={busy} />
+                </label>
+                <button className="btn btn-red" disabled={busy}>Сохранить</button>
+                <button className="admin-secondary" type="button" disabled={busy} onClick={() => setEditAccountName(false)}>Отмена</button>
+              </form> : <div className="sport-profile-actions">
+                <button type="button" className="admin-secondary" disabled={busy} onClick={() => setEditAccountName(true)}>Изменить ФИО аккаунта</button>
+              </div>}
+            </section>}
             {dashboard && section === "profile" && <>
               <div className="sport-cabinet-overview-top">
                 <section className="sport-overview-membership">
@@ -1994,7 +2036,6 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
               </div>
               <div className="sport-profile-actions">
               <button type="button" className="btn btn-black" disabled={busy} onClick={() => { newChild(); setEditProfile("child"); }}>Добавить ребёнка</button>
-                {dashboard && <a className="admin-secondary" href="/sport/profile">Изменить ФИО в аккаунте</a>}
                 {!account.participants.some((item) => item.kind === "self") && <button type="button" className="btn btn-black" onClick={() => setEditProfile("self")}>Добавить себя</button>}
                 {participant && <button type="button" className="btn btn-black" onClick={() => setEditProfile("edit")}>Изменить данные спортсмена</button>}
               </div>
@@ -2094,32 +2135,38 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
                 <button className="btn btn-red" disabled={busy}>Сохранить участника</button>
               </form>}
             </div>}
-            {checkoutLayout && participant && !requestedInvoice && (assigned || packagePlan || checkoutPeriod) && <h2 className="sparta-checkout-step sparta-checkout-training"><span>2</span>Параметры тренировок</h2>}
+            {checkoutLayout && participant && !requestedInvoice && (assigned || chooseStartDate || packagePlan || checkoutPeriod) && <h2 className="sparta-checkout-step sparta-checkout-training"><span>2</span>Параметры тренировок</h2>}
             <div className="sparta-checkout-parameters">
             {assigned && participant && !requestedInvoice && <fieldset className="sport-billing-period sport-checkout-assignment" aria-label={checkoutLayout ? "Тренер и зал" : undefined} disabled={busy}>
               {!checkoutLayout && <legend>Тренер и зал</legend>}
-              {coachChoices.length === 1 ? <p>Тренер: {coachChoices[0].coach}</p> : <label>Тренер<select value={coachId} onChange={event => { setCoachId(Number(event.target.value)); setPickedVenue(undefined); }}>
+              {!chooseStartDate && coachChoices.length === 1 ? <p>Тренер: {coachChoices[0].coach}</p> : <label>Тренер<select required value={coachId} onChange={event => { setCoachId(Number(event.target.value)); setPickedVenue(0); }}>
                 <option value={0}>Выберите тренера</option>
                 {coachChoices.map(row => <option key={row.coachId} value={row.coachId}>{row.coach}</option>)}
               </select></label>}
-              {!!coachId && (venues.length === 1 ? !checkoutLayout && <p>Зал: {venues[0].gym}</p> : <label>Зал<select value={venueId} onChange={event => setPickedVenue(Number(event.target.value))}>
+              {(chooseStartDate || !!coachId) && (!chooseStartDate && venues.length === 1 ? !checkoutLayout && <p>Зал: {venues[0].gym}</p> : <label>Зал<select required disabled={!coachId} value={venueId} onChange={event => setPickedVenue(Number(event.target.value))}>
                 <option value={0}>Выберите зал</option>
                 {venues.map(row => <option key={row.venueId} value={row.venueId}>{row.gym}</option>)}
               </select></label>)}
               {choiceError && <p role="alert">{choiceError}</p>}
               {renewal && previousAssignment && !validPrevious && choices.length > 0 && <p>Прежнее сочетание тренера и зала недоступно для этого тарифа. Выберите доступный вариант.</p>}
             </fieldset>}
+            {chooseStartDate && participant && !requestedInvoice && <div className="sport-billing-period">
+              <label>{selectedPlan?.checkout_settings?.duration_days === 1 ? "Дата тренировки" : "Дата начала абонемента"}
+                <input type="date" required disabled={busy} min={earliestStart} value={startDate} onChange={event => setStartDate(event.target.value)} />
+              </label>
+              {startDate && !dateReady && <p role="status">Выберите сегодняшнюю или будущую дату.</p>}
+            </div>}
             {packagePlan && participant && !requestedInvoice && <div className="sport-billing-period">
               <label>Занятий в пакете<select value={lessons} disabled={busy} onChange={event => setLessons(Number(event.target.value))}>
                 {variants.map(n => <option key={n}>{n}</option>)}
               </select></label>
             </div>}
             </div>
-            {checkoutLayout && assigned && participant && !requestedInvoice && venues.length === 1 && <p className="sparta-checkout-venue">Зал: {venues[0].gym}</p>}
+            {checkoutLayout && assigned && !chooseStartDate && participant && !requestedInvoice && venues.length === 1 && <p className="sparta-checkout-venue">Зал: {venues[0].gym}</p>}
             {checkoutPeriod && participant && !requestedInvoice && <fieldset className="sport-billing-period" disabled={busy || !!checkoutInvoice?.payment}>
               <legend>Период оплаты</legend>
-              <label><input type="radio" name="membership-period" checked={checkoutPeriod === "current"} onChange={() => { setPreview(undefined); setBillingPeriod("current"); }} /> До конца текущего месяца</label>
-              <label><input type="radio" name="membership-period" checked={checkoutPeriod === "current_and_next"} onChange={() => { setPreview(undefined); setBillingPeriod("current_and_next"); }} /> До конца следующего месяца</label>
+              <label><input type="radio" name="membership-period" checked={checkoutPeriod === "current"} onChange={() => { setPreview(undefined); setBillingPeriod("current"); }} /> До конца месяца начала</label>
+              <label><input type="radio" name="membership-period" checked={checkoutPeriod === "current_and_next"} onChange={() => { setPreview(undefined); setBillingPeriod("current_and_next"); }} /> Месяц начала и следующий</label>
               {checkoutInvoice?.payment && <small>Для участника уже есть счёт. Его период указан в деталях оплаты.</small>}
             </fieldset>}
             {IS_SPARTA && selectedPlan && participant && !requestedInvoice && <details className="sport-checkout-promo"><summary>{promo ? `Промокод: ${promo}` : checkoutLayout ? "Добавить промокод" : "У меня есть промокод"}</summary><form onSubmit={(event) => {
@@ -2132,7 +2179,7 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
             </form></details>}
             {selectedPlan && quoteError?.key === quoteKey && <p role="status">{quoteError.message}</p>}
             {account && requestedRefresh && !refreshId && <p role="alert">Счёт недоступен в этом аккаунте.</p>}
-            {selectedPlan && participant && !requestedInvoice && (!requestedRefresh || refreshId) && (!assigned || venueId > 0) && !quote && quoteError?.key !== quoteKey && <p role="status">Рассчитываем стоимость…</p>}
+            {selectedPlan && participant && !requestedInvoice && dateReady && (!requestedRefresh || refreshId) && (!assigned || venueId > 0) && !quote && quoteError?.key !== quoteKey && <p role="status">Рассчитываем стоимость…</p>}
             </div>
             {selectedPlan && quote && participant && !requestedInvoice && <div className="sport-checkout-summary">
               {checkoutLayout && <h2>Ваш абонемент</h2>}
@@ -2167,7 +2214,7 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
                 if (purchaseRequest.current?.details !== details) {
                   const key = crypto.randomUUID();
                   purchaseRequest.current = { details, key, participantId: participant.id, coachId, venueId,
-                    lessons: packagePlan ? lessons : undefined, promo, period: checkoutPeriod, quoteKey, quote };
+                    startDate: startDate || undefined, lessons: packagePlan ? lessons : undefined, promo, period: checkoutPeriod, quoteKey, quote };
                   try {
                     if (attempt) sessionStorage.removeItem(`sport:${GYM_SLUG}:attempt:${attempt}`);
                     sessionStorage.setItem(`sport:${GYM_SLUG}:attempt:${key}`, JSON.stringify(purchaseRequest.current));
@@ -2177,7 +2224,7 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
                 }
                 const response = await fetch(`/api/v1/sport/organizations/${encodeURIComponent(GYM_SLUG)}/account/memberships`, {
                   method: "POST", headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ participant_id: participant.id, plan_code: selectedPlan.id, request_key: purchaseRequest.current.key, promo_code: promo, coach_id: assigned ? coachId : undefined, venue_id: assigned ? venueId : undefined, lessons: packagePlan ? lessons : undefined, billing_period: checkoutPeriod, refresh_payment_id: refreshId ? Number(refreshId) : undefined, expected: quote }),
+                  body: JSON.stringify({ participant_id: participant.id, plan_code: selectedPlan.id, request_key: purchaseRequest.current.key, promo_code: promo, coach_id: assigned ? coachId : undefined, venue_id: assigned ? venueId : undefined, start_date: startDate || undefined, lessons: packagePlan ? lessons : undefined, billing_period: checkoutPeriod, refresh_payment_id: refreshId ? Number(refreshId) : undefined, expected: quote }),
                 });
                 const result = await response.json();
                 if (response.status === 409 && result.detail?.quote) {

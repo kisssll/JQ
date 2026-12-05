@@ -225,6 +225,7 @@ class SportProrationBand(BaseModel):
 
 
 class SportMembershipCheckout(BaseModel):
+    start_date: date | None = None
     promo_code: str = Field("", max_length=64)
     coach_id: int | None = Field(None, ge=1)
     venue_id: int | None = Field(None, ge=1)
@@ -371,6 +372,7 @@ class SportDisciplineCreate(BaseModel):
 
 class SportPlanCheckoutSettings(BaseModel):
     assignment: bool
+    choose_start_date: bool = False
     coaches: list[int] = Field(default_factory=list, max_length=200)
     venues: list[int] = Field(default_factory=list, max_length=200)
     variants: list[int] = Field(default_factory=list, max_length=100)

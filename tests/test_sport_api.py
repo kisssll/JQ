@@ -578,6 +578,15 @@ async def _sport_owner_panel(client, db_session, slug="test-sport-club"):
     return f"/api/v1/sport/organizations/{slug}", organization.id
 
 
+async def test_sparta_account_displays_updated_account_name(client, db_session):
+    base, _ = await _sport_owner_panel(client, db_session, slug="sparta")
+    response = await client.patch("/api/v1/users/me", json={"full_name": "Иванов Иван"})
+    assert response.status_code == 200, response.text
+    account = await client.get(f"{base}/account")
+    assert account.status_code == 200, account.text
+    assert account.json()["profile"]["name"] == "Иванов Иван"
+
+
 async def test_archived_sport_booking_leaves_working_list(client, db_session):
     base, _ = await _sport_owner_panel(client, db_session)
     booked = await client.post(f"{base}/bookings", json=_booking_payload(_booking_date()))
@@ -2302,6 +2311,53 @@ async def test_trial_followup_worklist_matches_summary_and_saves_client_contact(
     assert (await client.get(overview)).json()["followup"] == data
     refreshed = await client.get(f"{base}/manage/reports/trial-followups", params={"start": today, "end": today})
     assert refreshed.json()["followups"][0]["next_on"] == data["next_on"]
+
+
+async def test_sparta_one_day_plan_persists_training_date_and_assignment(client, db_session):
+    base, club_id = await _sport_owner_panel(client, db_session, slug="sparta")
+    async with db_session() as db:
+        coach = SportCoach(organization_id=club_id, name="Тренер")
+        db.add(coach)
+        await db.flush()
+        training = await db.scalar(select(SportTraining).where(SportTraining.organization_id == club_id))
+        training.coach_id = coach.id
+        training.venue_id = await db.scalar(select(SportVenue.id).where(SportVenue.organization_id == club_id))
+        await db.commit()
+    created = await client.post(f"{base}/manage/plans", json={
+        "code": "one-day", "name": "Одно занятие", "booking_kind": "group", "price": 500,
+        "monthly": False, "checkout_settings": {"assignment": True, "choose_start_date": True, "duration_days": 1},
+    })
+    assert created.status_code == 200, created.text
+    plan, = [plan for plan in (await client.get(f"{base}/catalog")).json()["plans"] if plan["id"] == "one-day"]
+    assert plan["checkout_settings"]["choose_start_date"] is True
+    participant = await client.post(f"{base}/account/participants", json={"kind": "self", "name": "Иван Иванов"})
+    assert participant.status_code == 200, participant.text
+    participant_id = participant.json()["id"]
+    today = date.fromisoformat((await client.get(f"{base}/account")).json()["asOf"])
+    choice, = (await client.get(f"{base}/membership-assignments?plan_code=one-day")).json()
+    params = {"participant_id": participant_id, "coach_id": choice["coachId"], "venue_id": choice["venueId"]}
+    quote_url = f"{base}/membership-quote/one-day"
+    first = (today.replace(day=28) + timedelta(days=4)).replace(day=1)
+    assert (await client.get(quote_url, params=params)).status_code == 422
+    assert (await client.get(quote_url, params={**params, "start_date": today - timedelta(days=1)})).status_code == 422
+    assert (await client.get(quote_url, params={"participant_id": participant_id, "start_date": first})).status_code == 422
+    payment_ids = []
+    for day in (first, first + timedelta(days=1)):
+        args = {**params, "start_date": day.isoformat()}
+        quoted = await client.get(quote_url, params=args)
+        assert quoted.status_code == 200, quoted.text
+        quote = quoted.json()
+        assert quote["startsOn"] == quote["endsOn"] == day.isoformat()
+        body = {**args, "plan_code": "one-day", "expected": quote, "request_key": str(uuid4())}
+        invoice = await client.post(f"{base}/account/memberships", json=body)
+        assert invoice.status_code == 200, invoice.text
+        payment = invoice.json()["payment"]
+        assert payment["parts"][0]["assignment"] == choice
+        assert payment["parts"][0]["startsOn"] == day.isoformat()
+        replay = await client.post(f"{base}/account/memberships", json=body)
+        assert replay.json()["payment"]["id"] == payment["id"]
+        payment_ids.append(payment["id"])
+    assert len(set(payment_ids)) == 2
 
 
 async def test_sparta_package_paid_volume_and_trial_directory(client, db_session):

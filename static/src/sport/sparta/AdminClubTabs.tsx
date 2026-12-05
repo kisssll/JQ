@@ -17,7 +17,7 @@ export type ClubProfile = {
   track_attendance?: boolean;
 };
 
-export type CheckoutSettings = { assignment: boolean; variants: number[]; coaches: number[]; venues: number[]; base_lessons?: number; duration_days?: number | null };
+export type CheckoutSettings = { assignment: boolean; variants: number[]; coaches: number[]; venues: number[]; base_lessons?: number; duration_days?: number | null; choose_start_date?: boolean };
 type SiteItem = {
   is_active?: boolean;
   checkout_settings?: CheckoutSettings;
@@ -501,6 +501,7 @@ export function SiteCatalogEditor({ slug, catalog, onSaved, sections }: {
                     is_active: fields.has("is_active"),
                     checkout_settings: fields.has("duration") ? {
                       assignment: fields.has("assignment"), variants, base_lessons: base,
+                      choose_start_date: fields.has("choose_start_date"),
                       duration_days: duration === "days" ? Number(value("duration_days")) : null,
                       coaches: assignments ? fields.getAll("coaches").map(Number) : item?.checkout_settings?.coaches ?? [],
                       venues: assignments ? fields.getAll("venues").map(Number) : item?.checkout_settings?.venues ?? [],
@@ -536,6 +537,7 @@ export function SiteCatalogEditor({ slug, catalog, onSaved, sections }: {
               {planKind === "group" && !/сертификат/i.test(editor.item?.name || "") && <details className="admin-plan-conditions admin-editor-wide">
                 <summary>Тренеры и залы</summary>
                 <label><input type="checkbox" name="assignment" defaultChecked={editor.item?.checkout_settings?.assignment ?? (slug === "sparta" && editor.item?.code !== "unlimited")}/>При покупке выбрать тренера и зал</label>
+                {slug === "sparta" && <label><input type="checkbox" name="choose_start_date" defaultChecked={editor.item?.checkout_settings?.choose_start_date} />При покупке выбрать дату тренировки</label>}
                 {assignments && <><fieldset><legend>Доступные тренеры (по умолчанию все)</legend>
                   {[...new Map(assignments.map(a => [a.coachId,a])).values()].map(a => <label key={a.coachId}><input type="checkbox" name="coaches" value={a.coachId}
                     defaultChecked={editor.item?.checkout_settings?.coaches.includes(a.coachId)}/>{a.coach}</label>)}</fieldset>

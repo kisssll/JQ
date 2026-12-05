@@ -2389,7 +2389,8 @@ async def membership_assignments(slug: str, plan_code: str | None = None, db: As
 
 
 async def _monthly_checkout_quote(db, club, plan_code, person_id=None, billing_period=None, refresh_payment_id=None,
-                                  coach_id=None, venue_id=None, lessons=None, promo_code="", issuing=False, calculation_day=None):
+                                  coach_id=None, venue_id=None, lessons=None, promo_code="", issuing=False,
+                                  calculation_day=None, start_date: date | None = None, public_checkout=False):
     plan = await db.scalar(select(SportMembershipPlan).where(
         SportMembershipPlan.organization_id == club.id, SportMembershipPlan.code == plan_code,
         SportMembershipPlan.is_active.is_(True),
@@ -2397,8 +2398,17 @@ async def _monthly_checkout_quote(db, club, plan_code, person_id=None, billing_p
     if plan is None or _sport_plan_kind(plan) != "group" or "сертификат" in plan.name.lower():
         raise HTTPException(404, "Абонемент недоступен")
     config = _sport_payment_settings(club)
+    rules = plan.checkout_settings or {}
     club_today = datetime.now(sport_club_timezone(club)).date()
-    today = calculation_day or club_today
+    choose_start_date = club.slug == "sparta" and rules.get("choose_start_date") and refresh_payment_id is None
+    if public_checkout and choose_start_date and person_id is not None and start_date is None:
+        raise HTTPException(422, "Выберите дату тренировки")
+    if start_date is not None:
+        if not choose_start_date or person_id is None:
+            raise HTTPException(422, "Выбор даты недоступен для этого оформления")
+        if start_date < club_today or start_date > date.max - timedelta(days=3650):
+            raise HTTPException(422, "Выберите доступную дату начала")
+    today = start_date or calculation_day or club_today
     if refresh_payment_id is not None:
         original = await db.scalar(select(SportPayment)
             .join(SportClientMembership, SportClientMembership.id == SportPayment.membership_id)
@@ -2416,7 +2426,6 @@ async def _monthly_checkout_quote(db, club, plan_code, person_id=None, billing_p
             "endsOn": None, "dueDate": None, "basePrice": f"{plan.price:.2f}",
         }
     }
-    rules = plan.checkout_settings or {}
     assigned = rules.get("assignment", club.slug == "sparta" and plan.code != "unlimited")
     variants = rules.get("variants", [3, 6, 8, 12] if club.slug == "sparta" and plan.code == "base" else [])
     package = bool(variants)
@@ -2453,6 +2462,8 @@ async def _monthly_checkout_quote(db, club, plan_code, person_id=None, billing_p
             .where(SportPayment.organization_id == club.id, SportPayment.plan_id == plan.id,
                    SportClientMembership.participant_id == person_id,
                    SportPayment.month == today.strftime("%Y-%m"), SportPayment.status.in_(("pending", "paid"))))
+        if start_date is not None and duration_days == 1:
+            existing_payments = existing_payments.where(SportClientMembership.starts_on == start_date)
         payments = (await db.execute(existing_payments.order_by(SportPayment.id))).all()
         payments = [(p, start) for p, start in payments if not any(part.get("kind") == "package" for part in (p.period_parts or {}).values())]
         for payment, _ in payments:
@@ -2482,7 +2493,7 @@ async def _monthly_checkout_quote(db, club, plan_code, person_id=None, billing_p
     breakdown = _sport_checkout_parts_payload(parts)
     first, last = breakdown[0], breakdown[-1]
     total = sum(Decimal(part["amount"]) for part in breakdown)
-    return plan, today, {
+    return plan, club_today if start_date is not None else today, {
         "amount": f"{total:.2f}", "startsOn": first["startsOn"], "endsOn": last["endsOn"],
         "dueDate": first["dueDate"], "parts": breakdown,
     }, None
@@ -2493,6 +2504,7 @@ async def get_sport_membership_quote(
     request: Request, slug: str, plan_code: str, participant_id: int | None = Query(None, ge=1),
     billing_period: Literal["current", "current_and_next"] | None = None,
     promo_code: str = Query("", max_length=64),
+    start_date: date | None = None,
     coach_id: int | None = Query(None, ge=1), venue_id: int | None = Query(None, ge=1),
     lessons: int | None = Query(None, ge=1, le=12), refresh_payment_id: int | None = Query(None, ge=1),
     db: AsyncSession = Depends(get_db),
@@ -2510,7 +2522,10 @@ async def get_sport_membership_quote(
             raise HTTPException(404, "Участник не найден")
     if refresh_payment_id is not None and participant_id is None:
         raise HTTPException(400, "Выберите участника")
-    _, _, quote, _ = await _monthly_checkout_quote(db, club, plan_code, participant_id, billing_period, refresh_payment_id, coach_id, venue_id, lessons, promo_code)
+    _, _, quote, _ = await _monthly_checkout_quote(
+        db, club, plan_code, participant_id, billing_period, refresh_payment_id,
+        coach_id, venue_id, lessons, promo_code, start_date=start_date, public_checkout=True,
+    )
     return quote
 
 
@@ -2539,7 +2554,8 @@ async def checkout_sport_membership(request: Request, slug: str, data: SportMemb
     if data.lessons is not None and not data.request_key:
         raise HTTPException(422, "Для пакета нужен идентификатор покупки")
     plan, today, quote, existing = await _monthly_checkout_quote(db, club, data.plan_code, person.id, data.billing_period, data.refresh_payment_id,
-                                                            data.coach_id, data.venue_id, data.lessons, data.promo_code, issuing=True)
+                                                            data.coach_id, data.venue_id, data.lessons, data.promo_code,
+                                                            issuing=True, start_date=data.start_date, public_checkout=True)
     if existing:
         return {"payment": _sport_payment_card(existing, club)}
     if data.expected != quote:
