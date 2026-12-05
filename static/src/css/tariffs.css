@@ -309,6 +309,22 @@
     transition: background 0.2s;
 }
 
+.tariffs-page .plan-card .plan-actions {
+    margin-top: auto;
+    padding-top: var(--space-16);
+}
+
+.tariffs-page .plan-actions .plan-btn {
+    padding-inline: var(--space-12);
+    font-size: var(--text-14);
+    line-height: 1.2;
+    white-space: nowrap;
+}
+
+.tariffs-page .plan-actions .plan-btn svg {
+    flex-shrink: 0;
+}
+
 .tariffs-page .plan-btn:hover {
     transform: none;
 }

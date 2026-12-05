@@ -68,6 +68,20 @@ async def test_tariff_prices_come_from_the_catalog(client):
     assert '<span class="amount">' not in model_section
 
 
+async def test_tariffs_corporate_terms_are_a_feature_and_card_actions_are_grouped(client):
+    response = await client.get("/tariffs")
+    assert response.status_code == 200
+    cards = re.findall(r'<article class="plan-card[^"]*">([\s\S]*?)</article>', response.text)
+    assert len(cards) == 4
+    corporate = next(card for card in cards if '>Корпоративный</h3>' in card)
+    features = corporate.split('<ul class="plan-features">', 1)[1].split('</ul>', 1)[0]
+    assert re.search(r'<li>[^<]*<svg[\s\S]*?</svg><span>Индивидуальные интеграции, '
+                     r'расширенная отчётность и выделенный менеджер согласуются отдельно\.</span></li>',
+                     features)
+    for card in cards:
+        assert re.search(r'</ul>\s*<div class="plan-actions">\s*<a [^>]+class="plan-btn">', card)
+
+
 async def test_three_tabs_render_one_pane_active_each(client):
     for key, pane in (("", "plans"), ("plans", "plans"), ("documents", "documents"),
                       ("guides", "guides"), ("мусор", "plans")):

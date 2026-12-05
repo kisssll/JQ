@@ -70,6 +70,10 @@ def _plan_card_html(plan: dict, cta_href: str, cta_label: str) -> str:
     features_html = "".join(
         f'<li>{ICON_CIRCLE_CHECK}<span>{f}</span></li>' for f in plan["features"]
     )
+    if plan["separate_terms"]:
+        features_html += (
+            f'<li>{ICON_CIRCLE_CHECK}<span>{e(plan["separate_terms"])}</span></li>'
+        )
     popular = plan.get("popular")
     badge = '<span class="plan-badge">Популярный</span>' if popular else ""
     return f"""
@@ -86,8 +90,9 @@ def _plan_card_html(plan: dict, cta_href: str, cta_label: str) -> str:
             <span class="period">{plan['period']}</span>
         </p>
         <ul class="plan-features">{features_html}</ul>
-        {f'<p class="plan-size">{plan["separate_terms"]}</p>' if plan["separate_terms"] else ""}
-        <a href="{cta_href}" class="plan-btn">{cta_label} {ICON_ARROW_RIGHT}</a>
+        <div class="plan-actions">
+            <a href="{cta_href}" class="plan-btn">{cta_label} {ICON_ARROW_RIGHT}</a>
+        </div>
     </article>"""
 
 
