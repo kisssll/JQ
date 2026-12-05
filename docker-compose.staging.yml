@@ -53,6 +53,7 @@ services:
       ENVIRONMENT: production
       TZ: Asia/Novosibirsk
       COOKIE_SECURE: "true"
+      SPORT_MAINTENANCE_ENABLED: "false"
       BEAUTY_HOST: ${STAGING_DOMAIN:-staging.201-24-60-247.sslip.io}
       SPORT_HOST: sport-staging.rrumi.ru
       POSTGRES_HOST: db

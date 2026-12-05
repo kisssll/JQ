@@ -107,6 +107,7 @@ class Settings(BaseSettings):
     # переопределяется через окружение.
     BEAUTY_HOST: str = ""
     SPORT_HOST: str = ""
+    SPORT_MAINTENANCE_ENABLED: bool = False
     PUBLIC_BASE_URL: str = "https://rrumi.ru"
 
     # --- Яндекс.Метрика ---

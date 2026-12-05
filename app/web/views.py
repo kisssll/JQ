@@ -1584,17 +1584,20 @@ def render_status_page(
     блок (кнопка, путь и т.п.) параметризованы, стиль и низ (быстрые
     ссылки) — общие."""
     body_class = "sport-directory" if sport else ""
-    links = (
-        '<a href="/sport" class="btn-primary">Руми Спорт</a>'
-        '<a href="/sport/clubs" class="btn-outline">Найти клуб</a>'
-        '<a href="/sport/business" class="btn-outline">Для клуба</a>'
-        if sport
-        else (
+    if sport and code == 503:
+        links = '<a href="/directions/beauty" class="btn-primary">Перейти в Руми Бьюти</a>'
+    elif sport:
+        links = (
+            '<a href="/sport" class="btn-primary">Руми Спорт</a>'
+            '<a href="/sport/clubs" class="btn-outline">Найти клуб</a>'
+            '<a href="/sport/business" class="btn-outline">Для клуба</a>'
+        )
+    else:
+        links = (
             f'<a href="/" class="btn-primary">{ICON_HOUSE} На главную</a>'
             f'<a href="/salons" class="btn-outline">{ICON_SCISSORS} Найти салон</a>'
             f'<a href="/model" class="btn-outline">{ICON_CAMERA} Стать моделью</a>'
         )
-    )
     return f"""<!DOCTYPE html>
 <html lang="ru">
 <head>

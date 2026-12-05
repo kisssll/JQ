@@ -8,7 +8,7 @@ from urllib.parse import urlencode
 
 from fastapi import APIRouter, HTTPException, Request
 from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.responses import RedirectResponse
+from starlette.responses import HTMLResponse, RedirectResponse
 
 from app.core.config import settings
 from app.core.limiter import get_redis
@@ -44,21 +44,44 @@ def _to_peer(request: Request, target: str):
 
 class DirectionRoutes(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
-        if request.method in {"GET", "HEAD"} and _peer(request):
+        if request.method in {"GET", "HEAD"}:
             path = request.url.path
-            raw = request.scope["raw_path"].decode("ascii")
-            query = request.scope["query_string"].decode("ascii")
-            target = raw + ("?" + query if query else "")
-            if request.url.netloc == settings.BEAUTY_HOST and (
-                path == "/sport" or path.startswith("/sport/")
-            ) and path != "/sport/logout":
-                return _to_peer(request, target)
-            if request.url.netloc == settings.SPORT_HOST and path in {
-                "/api/v1/auth/vk/start", "/api/v1/auth/yandex/start",
-            }:
-                # У провайдеров уже зарегистрирован callback основного стенда.
-                params = {"redirect": safe_sport_redirect(request.query_params.get("redirect"))}
-                return _redirect("https://" + settings.BEAUTY_HOST + path + "?" + urlencode(params))
+            is_sport_page = path == "/sport" or path.startswith("/sport/")
+            if (
+                settings.SPORT_MAINTENANCE_ENABLED
+                and is_sport_page
+                and path != "/sport/logout"
+            ):
+                from app.web.views import render_status_page
+
+                return HTMLResponse(
+                    content=render_status_page(
+                        503,
+                        "Техническое обслуживание",
+                        "Раздел Руми Спорт временно недоступен. "
+                        "Пожалуйста, зайдите позже.",
+                        sport=True,
+                    ),
+                    status_code=503,
+                    headers={"Cache-Control": "no-store"},
+                )
+
+            if _peer(request):
+                raw = request.scope["raw_path"].decode("ascii")
+                query = request.scope["query_string"].decode("ascii")
+                target = raw + ("?" + query if query else "")
+                if (
+                    request.url.netloc == settings.BEAUTY_HOST
+                    and is_sport_page
+                    and path != "/sport/logout"
+                ):
+                    return _to_peer(request, target)
+                if request.url.netloc == settings.SPORT_HOST and path in {
+                    "/api/v1/auth/vk/start", "/api/v1/auth/yandex/start",
+                }:
+                    # У провайдеров уже зарегистрирован callback основного стенда.
+                    params = {"redirect": safe_sport_redirect(request.query_params.get("redirect"))}
+                    return _redirect("https://" + settings.BEAUTY_HOST + path + "?" + urlencode(params))
         return await call_next(request)
 
 

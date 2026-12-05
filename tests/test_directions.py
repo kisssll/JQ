@@ -27,6 +27,45 @@ async def test_old_guest_link_preserves_exact_target(client):
     assert (await client.get("https://rrumi.ru/directions/start")).status_code == 404
 
 
+@pytest.mark.parametrize(
+    ("host", "path", "method"),
+    [
+        (BEAUTY, "/sport", "GET"),
+        (SPORT, "/sport/", "GET"),
+        (SPORT, "/sport/sparta/schedule", "GET"),
+        (SPORT, "/sport/clubs", "HEAD"),
+    ],
+)
+async def test_sport_maintenance_precedes_redirect_and_covers_sport_pages(
+    client, monkeypatch, host, path, method
+):
+    monkeypatch.setattr(settings, "SPORT_MAINTENANCE_ENABLED", True)
+
+    response = await client.request(method, host + path, follow_redirects=False)
+
+    assert response.status_code == 503
+    assert response.headers["cache-control"] == "no-store"
+    if method == "GET":
+        assert "Техническое обслуживание" in response.text
+        assert 'href="/directions/beauty"' in response.text
+    else:
+        assert not response.content
+
+
+async def test_sport_maintenance_preserves_beauty_api_static_and_logout(
+    client, monkeypatch
+):
+    monkeypatch.setattr(settings, "SPORT_MAINTENANCE_ENABLED", True)
+
+    assert (await client.get(BEAUTY + "/login")).status_code == 200
+    assert (await client.get(SPORT + "/api/v1/users/me")).status_code == 401
+    assert (await client.get(SPORT + "/static/images/rumi-sport-logo.svg")).status_code == 200
+
+    logout_response = await client.get(SPORT + "/sport/logout", follow_redirects=False)
+    assert logout_response.status_code == 302
+    assert logout_response.headers["location"] == BEAUTY + "/directions/signed-out"
+
+
 @pytest.mark.parametrize("source,other", [(BEAUTY, SPORT), (SPORT, BEAUTY)])
 async def test_session_round_trip_and_logout(client, source, other):
     phone = "+79991113567"
