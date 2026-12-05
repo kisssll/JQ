@@ -24,7 +24,7 @@ from app.core.config import settings
 from app.core.limiter import limiter
 from app.core.security import get_password_hash
 from app.db.session import get_db
-from app.models.models import ConsentDocument, User, UserRole
+from app.models.models import AdminAudit, ConsentDocument, User, UserRole
 from app.models.sport import (
     SPORT_ADMIN_PERMISSIONS,
     SPORT_MANAGER_PERMISSIONS,
@@ -68,6 +68,7 @@ from app.schemas.sport import (
     SportProrationPreview,
     SportMembershipCheckout,
     SportParticipantInput,
+    SportClientProfileUpdate,
     SportManualClientInput,
     SportClientFollowupInput,
     SportPlanCreate,
@@ -945,13 +946,21 @@ async def list_sport_bookings(
     sort: Literal["default", "name", "phone", "gym", "coach", "date", "status"] = "default",
     descending: bool = False,
     needs_time: bool = False, page: int = Query(1, ge=1), per_page: int = Query(30, ge=1, le=100),
+    archived: bool = False,
     db: AsyncSession = Depends(get_db),
 ):
     organization = await _organization(db, slug, published_only=False)
     if organization is None:
         raise HTTPException(404, "Спортивная организация не найдена")
     _, membership, coach = await _gym_access(request, db, organization.id)
-    scope = [SportBooking.organization_id == organization.id]
+    archive_event = exists(select(SportBookingEvent.id).where(
+        SportBookingEvent.booking_id == SportBooking.id,
+        SportBookingEvent.organization_id == organization.id,
+        SportBookingEvent.action == "archived",
+    ))
+    if archived and not _can_sport(membership, "manage_bookings"):
+        raise HTTPException(403, "Нет доступа к архиву заявок")
+    scope = [SportBooking.organization_id == organization.id, archive_event if archived else ~archive_event]
     if membership:
         if not _can_sport(membership, "manage_bookings"):
             raise HTTPException(403, "Нет доступа к заявкам клуба")
@@ -1325,10 +1334,10 @@ async def sport_client_overview(
 
 @router.put("/organizations/{slug}/manage/clients/{participant_id:int}/profile")
 async def update_sport_client_profile(
-    request: Request, slug: str, participant_id: int, data: SportParticipantInput,
+    request: Request, slug: str, participant_id: int, data: SportClientProfileUpdate,
     db: AsyncSession = Depends(get_db),
 ):
-    organization, _ = await _sport_clients_access(request, db, slug)
+    organization, member = await _sport_clients_access(request, db, slug)
     participant = await db.scalar(select(SportParticipant).where(
         SportParticipant.id == participant_id, SportParticipant.organization_id == organization.id,
         SportParticipant.kind == data.kind,
@@ -1337,10 +1346,18 @@ async def update_sport_client_profile(
         raise HTTPException(404, "Участник не найден")
     if len(data.name.strip()) < 2 or (participant.kind == "child" and data.age is None):
         raise HTTPException(422, "Проверьте имя и возраст спортсмена")
-    participant.name = data.name.strip()
+    changes = {"name": data.name.strip()}
     for field in ("age", "height_cm", "weight_kg"):
         if field in data.model_fields_set:
-            setattr(participant, field, getattr(data, field))
+            changes[field] = getattr(data, field)
+    if participant.kind == "child" and "representative" in data.model_fields_set:
+        changes["manual_contact_name"] = (data.representative or "").strip() or None
+    modified = [field for field, value in changes.items() if getattr(participant, field) != value]
+    for field in modified:
+        setattr(participant, field, changes[field])
+    if modified:
+        db.add(AdminAudit(actor_id=member.user_id, action="sport_client_profile_update", target_type="sport_participant",
+                          target_id=participant.id, detail=f"club={organization.id}; fields={','.join(modified)}"))
     await db.commit()
     return {"ok": True}
 
@@ -1710,13 +1727,13 @@ async def update_sport_schedule(
 @router.delete("/organizations/{slug}/bookings/{booking_id}")
 async def delete_sport_booking(request: Request, slug: str, booking_id: int, db: AsyncSession = Depends(get_db)):
     club = await _organization(db, slug, published_only=False)
-    if club is None or slug != "sparta":
+    if club is None:
         raise HTTPException(404, "Заявка не найдена")
     actor, member, _ = await _gym_access(request, db, club.id)
     if not _can_sport(member, "manage_bookings"):
         raise HTTPException(403, "Нет права удалять заявку")
     booking = await db.scalar(select(SportBooking).where(SportBooking.organization_id == club.id,
-                              SportBooking.id == booking_id, SportBooking.kind != "individual").with_for_update())
+                              SportBooking.id == booking_id).with_for_update())
     if not booking:
         raise HTTPException(404, "Заявка не найдена")
     if booking.had_visit or booking.status == "came":
@@ -1725,13 +1742,20 @@ async def delete_sport_booking(request: Request, slug: str, booking_id: int, db:
                               SportPayment.booking_id == booking.id).with_for_update())
     if payment and payment.status == "paid":
         raise HTTPException(409, "Сначала снимите отметку об оплате")
-    db.add(SportBookingEvent(organization_id=club.id, booking_id=booking.id, actor_id=actor.id, action="deleted",
+    if payment:
+        raise HTTPException(409, "Сначала аннулируйте выставленный счёт")
+    if await db.scalar(select(SportBookingEvent.id).where(
+        SportBookingEvent.organization_id == club.id, SportBookingEvent.booking_id == booking.id,
+        SportBookingEvent.action == "archived",
+    ).limit(1)):
+        return {"ok": True}
+    db.add(SportBookingEvent(organization_id=club.id, booking_id=booking.id, actor_id=actor.id, action="archived",
            details={"participantId": booking.participant_id, "paymentId": payment.id if payment else None,
                     "status": booking.status, "date": str(booking.requested_date) if booking.requested_date else None}))
-    if payment:
-        payment.booking_id = None
-        await db.flush()
-    await db.delete(booking)
+    if booking.status != "cancelled":
+        booking.status = "cancelled"
+        booking.cancelled_by = "club"
+        booking.cancellation_reason = "Заявка перемещена в архив"
     await db.commit()
     return {"ok": True}
 
@@ -1772,6 +1796,12 @@ async def update_sport_booking_status(
         ) is not None)
         if not assigned:
             raise HTTPException(status_code=403, detail="Тренер может менять только заявки на свои занятия")
+    if await db.scalar(select(SportBookingEvent.id).where(
+        SportBookingEvent.organization_id == organization.id,
+        SportBookingEvent.booking_id == booking.id,
+        SportBookingEvent.action == "archived",
+    ).limit(1)):
+        raise HTTPException(409, "Заявка находится в архиве")
     trial_visit = (organization.slug == "sparta" and booking.kind == "Пробное"
                    and status_value == "came" and booking.status in {"confirmed", "came"})
     if status_value in {"came", "no_show"} and not organization.track_attendance and not trial_visit:
@@ -3196,14 +3226,14 @@ async def sport_payment_journal(
             "transfer": ["перевод по реквизитам", "перевод"]}[method])
     if search.strip():
         term = search.strip()
-        matches = [SportPayment.member_name.icontains(term, autoescape=True), User.full_name.icontains(term, autoescape=True),
+        matches = [SportPayment.member_name.icontains(term, autoescape=True), SportParticipant.name.icontains(term, autoescape=True), User.full_name.icontains(term, autoescape=True),
                    SportParticipant.manual_contact_name.icontains(term, autoescape=True), SportGiftOrder.buyer_name.icontains(term, autoescape=True)]
         if digits := re.sub(r"\D", "", term):
             number = try_normalize_phone(term) or digits
             matches.extend((User.phone.contains(number, autoescape=True), SportGiftOrder.buyer_phone.contains(number, autoescape=True)))
         condition &= or_(*matches)
     statement = (select(SportPayment, SportClientMembership.starts_on, func.coalesce(SportParticipant.manual_contact_name, User.full_name),
-                        User.phone, SportMembershipPlan, SportGiftOrder, SportParticipant.id, SportBooking.id, all_gyms, gym_address, coach_name)
+                        User.phone, SportMembershipPlan, SportGiftOrder, SportParticipant.id, SportBooking.id, all_gyms, gym_address, coach_name, SportParticipant.name)
         .select_from(SportPayment)
         .outerjoin(SportClientMembership, SportClientMembership.id == SportPayment.membership_id)
         .outerjoin(User, User.id == SportPayment.client_id)
@@ -3230,16 +3260,16 @@ async def sport_payment_journal(
                        float(item.amount), item.payment_date, item.paid_at.astimezone(zone).date() if item.paid_at else None,
                        item.method, "Оплачено" if item.status == "paid" else "На проверке" if item.review_requested_at else "Ожидается",
                        "Все залы клуба" if clubwide else address or ("—" if gift else "Нет данных"), coach)
-                      for item, _, contact, phone, _, gift, _, _, clubwide, address, coach in rows)
+                      for item, _, contact, phone, _, gift, _, _, clubwide, address, coach, _ in rows)
         return _sport_table_export(format, "Журнал оплат", report)
     return {
         "payments": [{**_sport_payment_card(item, club), "startsOn": start, "representative": contact, "phone": phone,
                       "participantId": person_id, "bookingId": booking_id, "allGyms": bool(clubwide), "gym": address or None, "coach": coach,
-                      "reportAssignment": item.report_assignment,
+                      "reportAssignment": item.report_assignment, "participantName": current_name,
                       "planType": "gift" if gift else "individual" if booking_id else ("monthly" if _sport_plan_monthly(plan) else "single") if plan else None,
                       **({"buyerName": gift.buyer_name, "buyerPhone": gift.buyer_phone,
                           "giverName": gift.giver_name, "anonymous": gift.anonymous} if gift else {})}
-                     for item, start, contact, phone, plan, gift, person_id, booking_id, clubwide, address, coach in rows],
+                     for item, start, contact, phone, plan, gift, person_id, booking_id, clubwide, address, coach, current_name in rows],
         "total": total,
         "summary": {"received": float(received), "paidForMonth": float(paid_month), "pending": float(pending),
                     "reviewCount": reviews, "monthCount": month_count},

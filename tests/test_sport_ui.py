@@ -124,6 +124,24 @@ async def test_sparta_registration_opens_athlete_profile(client, target):
     assert registered.headers["location"] == "/sport/sparta/account?section=athletes"
 
 
+async def test_sparta_structured_registration_requires_name_fields(client):
+    data = {
+        "phone": "+79995550111", "password": "Testpass1", "redirect": "/sport/sparta/account",
+        "auth_variant": "sport", "structured_name": "1", "first_name": "Тест",
+        "request_id": "verified-phone", "pd_consent": "1", "consent_version": LEGAL_VERSION,
+    }
+    with patch("app.api.v1.endpoints.auth_web.otp.verify_code", new=AsyncMock(return_value=True)):
+        missing_surname = await client.post("/api/v1/auth/register-web", data=data)
+        assert "error=bad_full_name" in missing_surname.headers["location"]
+        missing_patronymic = await client.post("/api/v1/auth/register-web", data={**data, "last_name": "Тестов"})
+        assert "error=bad_full_name" in missing_patronymic.headers["location"]
+        registered = await client.post("/api/v1/auth/register-web", data={
+            **data, "last_name": "Тестов", "no_patronymic": "1",
+        })
+    assert registered.status_code == 302, registered.text
+    assert registered.headers["location"] == "/sport/sparta/account?section=athletes"
+
+
 def test_sport_auth_routes_precede_the_organization_slug_route():
     paths = [route.path for route in web_router.routes]
 

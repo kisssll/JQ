@@ -121,6 +121,11 @@ async def register_web(
     phone: str = Form(...),
     password: str = Form(...),
     full_name: str = Form(""),
+    last_name: str = Form(""),
+    first_name: str = Form(""),
+    patronymic: str = Form(""),
+    no_patronymic: bool = Form(False),
+    structured_name: bool = Form(False),
     request_id: str = Form(""),
     code: str = Form(""),
     pd_consent: str = Form(""),
@@ -146,13 +151,24 @@ async def register_web(
         redirect = _sport_redirect(redirect)
     elif redirect:
         redirect = _safe_redirect(redirect)
+    sparta_signup = sport_flow and redirect.startswith("/sport/sparta/")
+    name_parts = (last_name.strip(), first_name.strip(), "" if no_patronymic else patronymic.strip())
+    if sparta_signup and structured_name:
+        full_name = " ".join(part for part in name_parts if part)
     keep = f"phone={quote(norm_phone or phone)}&full_name={quote(full_name)}"
+    if sparta_signup and structured_name:
+        keep += f"&last_name={quote(name_parts[0])}&first_name={quote(name_parts[1])}&patronymic={quote(name_parts[2])}"
+        if no_patronymic:
+            keep += "&no_patronymic=1"
     if redirect:
         keep += f"&redirect={quote(redirect, safe='')}"
 
     if norm_phone is None:
         return RedirectResponse(url=f"{register_path}?error=bad_phone&{keep}", status_code=302)
-    if sport_flow and redirect.startswith("/sport/sparta/") and (len(full_name.split()) < 2 or len(full_name.strip()) > 100):
+    if sparta_signup and (
+        len(full_name.split()) < 2 or len(full_name.strip()) > 100
+        or structured_name and (not all(name_parts[:2]) or not (name_parts[2] or no_patronymic))
+    ):
         return RedirectResponse(url=f"{register_path}?error=bad_full_name&{keep}", status_code=302)
 
     # Согласие на обработку ПДн обязательно: без него нельзя создавать учётную

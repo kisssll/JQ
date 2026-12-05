@@ -120,6 +120,7 @@ function ClientCard({ slug, participantId, onProfileSaved }: { slug: string; par
           await sportRequest(slug, `${path}/profile`, {
             method: "PUT", headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ kind: profile.kind, name: fields.get("name"),
+              ...(profile.kind === "child" ? { representative: fields.get("representative") } : {}),
               age: Number(fields.get("age")) || null, height_cm: Number(fields.get("height_cm")) || null, weight_kg: Number(fields.get("weight_kg")) || null }),
           });
           setEditingProfile(false);
@@ -131,6 +132,7 @@ function ClientCard({ slug, participantId, onProfileSaved }: { slug: string; par
         } finally { setSaving(false); }
       }}>
         <label>Имя<input name="name" required minLength={2} maxLength={100} defaultValue={profile.name} /></label>
+        {profile.kind === "child" && <label>ФИО представителя<input name="representative" maxLength={100} defaultValue={profile.representative ?? ""} /></label>}
         <label>Возраст<input name="age" type="number" min={profile.kind === "child" ? 5 : 18} max={profile.kind === "child" ? 17 : 120} required={profile.kind === "child"} defaultValue={profile.age ?? undefined} /></label>
         <label>Рост, см<input name="height_cm" type="number" min=".1" max="300" step=".1" defaultValue={profile.heightCm ?? undefined} /></label>
         <label>Вес, кг<input name="weight_kg" type="number" min=".1" max="600" step=".1" defaultValue={profile.weightKg ?? undefined} /></label>
