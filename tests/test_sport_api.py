@@ -607,6 +607,20 @@ async def _sport_owner_panel(client, db_session, slug="test-sport-club"):
     return f"/api/v1/sport/organizations/{slug}", organization.id
 
 
+async def test_archived_sport_booking_leaves_working_list(client, db_session):
+    base, _ = await _sport_owner_panel(client, db_session)
+    booked = await client.post(f"{base}/bookings", json=_booking_payload(_booking_date()))
+    assert booked.status_code == 201, booked.text
+    booking_id = booked.json()["booking_id"]
+    endpoint = f"{base}/bookings/{booking_id}"
+    assert (await client.delete(endpoint)).status_code == 200
+    assert (await client.delete(endpoint)).status_code == 200
+    assert (await client.get(f"{base}/manage/bookings")).json()["bookings"] == []
+    archived, = (await client.get(f"{base}/manage/bookings", params={"archived": True})).json()["bookings"]
+    assert archived["id"] == booking_id
+    assert (await client.post(f"{endpoint}/status", data={"status": "pending"})).status_code == 409
+
+
 async def test_sparta_owner_manages_public_documents_and_agreements(client, db_session):
     base, _ = await _sport_owner_panel(client, db_session, slug="sparta")
     endpoint = f"{base}/manage/documents"

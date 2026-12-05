@@ -258,6 +258,10 @@ class SportClientFollowupInput(BaseModel):
     outcome: str = Field("", max_length=1000)
 
 
+class SportClientProfileUpdate(SportParticipantInput):
+    representative: str | None = Field(default=None, max_length=100)
+
+
 class SportManualClientInput(SportParticipantInput):
     phone: str = Field(max_length=32)
     representative: str = Field(default="", max_length=100)

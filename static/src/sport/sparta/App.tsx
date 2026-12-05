@@ -48,6 +48,7 @@ export type Booking = {
 type Payment = {
   id: string;
   name: string;
+  participantName?: string | null;
   plan: string;
   planType?: "gift" | "monthly" | "single" | "individual" | null;
   amount: number;
@@ -2454,6 +2455,18 @@ function IndividualBooking({ plan, coaches, agreements, onClose }: {
   </Modal>;
 }
 
+function BookingNameFields({ prefix, title, initial }: { prefix: string; title: string; initial: string }) {
+  const [lastName, firstName, ...patronymic] = initial.trim().split(/\s+/);
+  const [withoutPatronymic, setWithoutPatronymic] = useState(false);
+  return <fieldset className="sport-booking-name">
+    <legend>{title}</legend>
+    <label>Фамилия<input name={`${prefix}_last`} defaultValue={firstName ? lastName : ""} required maxLength={60} /></label>
+    <label>Имя<input name={`${prefix}_first`} defaultValue={firstName ?? lastName} required maxLength={60} /></label>
+    <label>Отчество<input name={`${prefix}_middle`} defaultValue={patronymic.join(" ")} required={!withoutPatronymic} disabled={withoutPatronymic} maxLength={60} /></label>
+    <label><input type="checkbox" checked={withoutPatronymic} onChange={(event) => setWithoutPatronymic(event.target.checked)} /> Нет отчества</label>
+  </fieldset>;
+}
+
 function BookingModal({
   initial,
   allowTimeRequests = true,
@@ -2540,7 +2553,8 @@ function BookingModal({
           {agreement.text.split(/\r?\n\s*\r?\n/).map((paragraph, index) => <p key={index}>{paragraph}</p>)}
         </div>
         <button type="button" className="btn btn-black" onClick={() => setAgreementOpen(false)}>Вернуться к заявке</button>
-      </> : <>
+      </> : null}
+      <div hidden={agreementOpen && !!agreement}>
       {!IS_SPARTA && <p className="tag booking-eyebrow">Первый шаг на татами</p>}
       {inline ? <h1 className="m-title">{f.kind === "Пробное" ? "Пробная тренировка" : "Запись на тренировку"}</h1>
         : <h2 className="m-title">{f.kind === "Пробное" ? "Пробная тренировка" : "Запись на тренировку"}</h2>}
@@ -2550,19 +2564,26 @@ function BookingModal({
         className="form sport-booking-form"
         onSubmit={async (e) => {
           e.preventDefault();
+          const fields = new FormData(e.currentTarget);
+          const fullName = (prefix: string) => ["last", "first", "middle"].map((part) =>
+            String(fields.get(`${prefix}_${part}`) ?? "").trim()).filter(Boolean).join(" ");
+          const name = IS_SPARTA && !staff ? fullName("contact") : f.name.trim();
+          const childName = f.participant === "child" ? IS_SPARTA && !staff ? fullName("child") : f.childName.trim() : "";
           if (submitting.current || (!findTime && !f.sessionId) || !f.gym) return;
-          if (f.participant === "child" && (!f.childName.trim() || !f.childAge.trim())) return;
-          if (!f.name.trim() || ((IS_SPARTA || agreement) && !statementConsent)) return;
+          if (f.participant === "child" && (!childName || !f.childAge.trim())) return;
+          if (!name || ((IS_SPARTA || agreement) && !statementConsent)) return;
           submitting.current = true;
           setSaving(true);
           setError("");
           try {
-            if (IS_SPARTA && !staff && [f.name, ...(f.participant === "child" ? [f.childName] : [])].some((name) => name.trim().split(/\s+/).length < 2)) {
-              setError("Укажите фамилию и имя полностью, отчество — при наличии.");
+            if (IS_SPARTA && !staff && [name, ...(f.participant === "child" ? [childName] : [])].some((value) => value.split(/\s+/).length < 2 || value.length > 100)) {
+              setError("Проверьте фамилию, имя и отчество. ФИО должно быть не длиннее 100 символов.");
               return;
             }
             const singleVisit = IS_SPARTA && !staff && f.kind === "Обычное";
-            setDone(await onSubmit({ ...f, requestKey, singleVisit, participantId: f.participant === initial.participant ? initial.participantId : undefined, plan: singleVisit ? undefined : initial.plan, name: f.name.trim(), phone: f.phone.trim(), email: f.email.trim(), pdConsent, statementConsent, statementVersion: agreement?.version }));
+            const id = await onSubmit({ ...f, requestKey, singleVisit, participantId: f.participant === initial.participant ? initial.participantId : undefined, plan: singleVisit ? undefined : initial.plan, name, childName, phone: f.phone.trim(), email: f.email.trim(), pdConsent, statementConsent, statementVersion: agreement?.version });
+            setF((previous) => ({ ...previous, name, childName }));
+            setDone(id);
           } catch (submitError) {
             setError(submitError instanceof Error ? submitError.message : "Не удалось отправить заявку. Попробуйте ещё раз.");
           } finally {
@@ -2599,12 +2620,13 @@ function BookingModal({
             <option value="self">Я сам(а)</option><option value="child">Мой ребёнок</option>
           </select>
         </label>
-        <label>
+        {IS_SPARTA && !staff ? <BookingNameFields prefix="contact" title={f.participant === "child" ? "ФИО родителя или представителя" : "Ваше ФИО"} initial={f.name} /> : <label>
           {f.participant === "child" ? "ФИО родителя" : "Ваше ФИО"}
           <input required autoComplete="name" placeholder="Фамилия, имя, отчество (при наличии)" value={f.name} onChange={set("name")} />
-        </label>
+        </label>}
         {f.participant === "child" && <>
-          <label>ФИО ребёнка<input required placeholder="Фамилия, имя, отчество (при наличии)" value={f.childName} onChange={set("childName")} /></label>
+          {IS_SPARTA && !staff ? <BookingNameFields prefix="child" title="ФИО ребёнка" initial={f.childName} />
+            : <label>ФИО ребёнка<input required placeholder="Фамилия, имя, отчество (при наличии)" value={f.childName} onChange={set("childName")} /></label>}
           <label>Возраст ребёнка<input required type="number" min="5" max="17" value={f.childAge} onChange={set("childAge")} /></label>
         </>}
         <label>
@@ -2658,7 +2680,7 @@ function BookingModal({
         </button>
         <p className="m-note">{IS_SPARTA ? "Заявка сохранится в базе клуба. Запись подтвердит администратор." : "Заявка сохранится в базе Руми. Запись подтвердит администратор клуба."}</p>
       </form>
-      </>}
+      </div>
     </Modal>
   );
 }
@@ -2823,7 +2845,7 @@ function Admin({
   };
   const [gym, setGym] = useState("all");
   const [bookingKind, setBookingKind] = useState<"all" | "trial" | "group" | "individual">("all");
-  const [status, setStatus] = useState<"all" | BookingStatus>("all");
+  const [status, setStatus] = useState<"all" | "archived" | BookingStatus>("all");
   const [search, setSearch] = useState("");
   const [bookingStart, setBookingStart] = useState("");
   const [bookingEnd, setBookingEnd] = useState("");
@@ -2948,7 +2970,8 @@ function Admin({
     }}>{label} {active.sort === key ? active.descending ? "↓" : "↑" : "↕"}</button>;
   };
   const bookingExport = new URLSearchParams({ query: search, gym: gym === "all" || gym === "unassigned" ? "" : gym,
-    kind: bookingKind, status, needs_time: String(needsTime), no_gym: String(gym === "unassigned"), coach_name: bookingCoach });
+    kind: bookingKind, status: status === "archived" ? "all" : status, archived: String(status === "archived"),
+    needs_time: String(needsTime), no_gym: String(gym === "unassigned"), coach_name: bookingCoach });
   bookingExport.set("sort", bookSort.sort); bookingExport.set("descending", String(bookSort.descending));
   if (canManagePayments) bookingExport.set("payment_status", bookingPayment);
   if (bookingStart) bookingExport.set("date_from", bookingStart);
@@ -3442,6 +3465,7 @@ function Admin({
                   {s === "all" ? "Все статусы" : STATUS[s]}
                 </button>
               ))}
+              {canManageBookings && <button type="button" aria-pressed={status === "archived"} onClick={() => { resetBookingFilters(); setStatus("archived"); }}>Архив</button>}
             </div>
             <div className="filters adm-booking-filters">
               <label>Поиск <input className="record-search" aria-label="Поиск записи" placeholder="Имя, ребёнок или телефон" value={search} maxLength={120} onChange={(e) => { setBookingPage(1); setSearch(e.target.value); }} /></label>
@@ -3508,7 +3532,7 @@ function Admin({
                     {b.paymentStatus && <small>{b.paymentStatus === "paid" ? "Оплата подтверждена" : b.paymentStatus === "pending" ? "Оплата ожидается" : "Счёт не выставлен"}</small>}
                     {b.cancellationReason && <small>{b.cancellationReason}</small>}
                   </span>
-                  <span className="acts">
+                  <span className="acts">{status !== "archived" && <>
                     {canManageBookings && b.kind !== "individual" && (b.status === "new" || b.status === "confirmed") && <button onClick={() => {
                       setAssigning(b); setAssignmentSlot(""); setAssignmentError("");
                     }}>{b.date && b.time && b.time !== "По согласованию" ? "Перенести" : "Назначить время"}</button>}
@@ -3521,19 +3545,19 @@ function Admin({
                     {b.status === "new" && <button className="ghost" onClick={() => navigator.clipboard.writeText(b.date && b.time
                       ? `Здравствуйте! Вы записаны на ${b.kind?.toLowerCase() ?? ""} занятие клуба «${organization.name}» ${fmtDate(b.date)} в ${b.time}, зал: ${b.gym}. Подтвердите, пожалуйста, что сможете прийти.`
                       : `Здравствуйте! Мы получили вашу заявку на тренировку в клубе «${organization.name}». Давайте согласуем время занятия.`)}>Скопировать сообщение</button>}
-                    {slug === "sparta" && b.kind !== "individual" && !b.hadVisit && b.status !== "came" && <>
+                    {!b.hadVisit && b.status !== "came" && <>
                       {b.paymentStatus === "paid" && canConfirmPayments && <button className="ghost" onClick={async () => {
                         if (!window.confirm("Снять отметку об оплате? Деньги останутся у клуба.")) return;
                         try { await send(`/payments/${b.paymentId}/status`, "POST", new URLSearchParams({ status: "pending" }));
                           setBookingRevision(n => n + 1); refreshPayments(n => n + 1);
                         } catch (e) { setActionError(e instanceof Error ? e.message : "Не удалось изменить оплату"); }
                       }}>Снять отметку об оплате</button>}
-                      {canManageBookings && b.paymentStatus !== "paid" && <button className="ghost" onClick={async () => {
-                        if (!window.confirm(`Удалить заявку: ${b.childName || b.name}, ${b.discipline}, ${b.date ? fmtDate(b.date) : "дата не назначена"}?`)) return;
+                      {canManageBookings && !b.paymentId && b.paymentStatus !== "paid" && <button className="ghost" onClick={async () => {
+                        if (!window.confirm(`Переместить заявку в архив: ${b.childName || b.name}, ${b.discipline}?`)) return;
                         try { await sportRequest(slug, `/bookings/${b.id}`, { method: "DELETE" });
                           setBookings(rows => rows.filter(row => row.id !== b.id)); setBookingRevision(n => n + 1);
-                        } catch (e) { setActionError(e instanceof Error ? e.message : "Не удалось удалить заявку"); }
-                      }}>Удалить заявку</button>}
+                        } catch (e) { setActionError(e instanceof Error ? e.message : "Не удалось архивировать заявку"); }
+                      }}>В архив</button>}
                     </>}
                     {(b.status === "new" || b.status === "confirmed") && (
                       <button className="ghost" onClick={() => {
@@ -3543,7 +3567,7 @@ function Admin({
                         Отменить
                       </button>
                     )}
-                  </span>
+                  </>}</span>
                 </div>
               ))}
             </div>
@@ -3664,9 +3688,9 @@ function Admin({
                       {canManageBookings && (p.participantId || p.bookingId) ? <button className="admin-text-button" onClick={() => {
                         const id = p.participantId ?? p.bookingId;
                         if (!id) return;
-                        setPaymentClient({ id, participantId: p.participantId ?? undefined, name: p.name, phone: p.phone ?? undefined });
+                        setPaymentClient({ id, participantId: p.participantId ?? undefined, name: p.participantName || p.name, phone: p.phone ?? undefined });
                         openTab("clients");
-                      }}>{p.name}</button> : <b>{p.name}</b>}
+                      }}>{p.participantName || p.name}</button> : <b>{p.participantName || p.name}</b>}
                       {p.representative && p.representative !== p.name && <small>Представитель: {p.representative}</small>}
                       {p.phone && <small><a href={`tel:${p.phone}`}>{p.phone}</a></small>}
                       {p.orderNumber && <small>Заказ {p.orderNumber}</small>}

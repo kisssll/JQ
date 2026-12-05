@@ -28,7 +28,7 @@ def _sms_code_block() -> str:
             </div>"""
 
 
-def _messenger_verify_block(tg: bool, max_: bool) -> str:
+def _messenger_verify_block(tg: bool, max_: bool, *, prefer_telegram: bool = False) -> str:
     """Кнопки подтверждения через ботов (блок 18): Telegram и/или MAX.
     Бот просит «Поделиться контактом», страница поллит статус
     (verify-messenger.js — один скрипт на оба канала)."""
@@ -38,9 +38,10 @@ def _messenger_verify_block(tg: bool, max_: bool) -> str:
                 <button type="button" class="btn-primary msgr-verify-btn" style="flex:1"
                     data-channel="Telegram" data-start-url="/api/v1/auth/register/tg-start">Подтвердить в Telegram</button>"""
     if max_:
-        buttons += """
+        max_button = """
                 <button type="button" class="btn-primary msgr-verify-btn" style="flex:1"
                     data-channel="MAX" data-start-url="/api/v1/auth/register/max-start">Подтвердить в MAX</button>"""
+        buttons += f"<details><summary>Другой способ</summary>{max_button}</details>" if prefer_telegram and tg else max_button
     return f"""
             <div class="form-group" id="msgrVerifyGroup">
                 <div style="display:flex;gap:0.5rem;flex-wrap:wrap">{buttons}
@@ -66,6 +67,27 @@ def render_register_page(request: Request) -> str:
     )
     redirect_target = safe_sport_redirect(redirect_raw) if sport_flow else redirect_raw
     sparta_registration = sport_flow and redirect_target.startswith("/sport/sparta/")
+    name_fields = """
+        <label for="full_name">Имя (по желанию)</label>
+        <input type="text" id="full_name" name="full_name" value="{full_name}" autocomplete="name" maxlength="100">
+    """.format(full_name=full_name)
+    if sparta_registration:
+        legacy_parts = q.get("full_name", "").split(maxsplit=2)
+        last_name, first_name, patronymic = (
+            html.escape(q.get(field, legacy_parts[index] if len(legacy_parts) > index else ""), quote=True)
+            for index, field in enumerate(("last_name", "first_name", "patronymic"))
+        )
+        checked = "checked" if q.get("no_patronymic") == "1" else ""
+        name_fields = f"""
+            <input type="hidden" name="structured_name" value="true">
+            <label for="last_name">Фамилия</label>
+            <input id="last_name" name="last_name" value="{last_name}" autocomplete="family-name" maxlength="60" required>
+            <label for="first_name">Имя</label>
+            <input id="first_name" name="first_name" value="{first_name}" autocomplete="given-name" maxlength="60" required>
+            <label for="patronymic">Отчество</label>
+            <input id="patronymic" name="patronymic" value="{patronymic}" autocomplete="additional-name" maxlength="60">
+            <label><input type="checkbox" name="no_patronymic" value="true" {checked}> Нет отчества</label>
+        """
     body_class = "auth-page sport-directory rumi-sport" if sport_flow else "auth-page"
     page_title = "Регистрация в Руми Спорт" if sport_flow else "Регистрация"
     home_href = "/sport" if sport_flow else "/"
@@ -89,7 +111,7 @@ def render_register_page(request: Request) -> str:
         "otp_unavailable": "Сервис подтверждения временно недоступен, попробуйте позже",
         "yandex_no_phone": "Яндекс не поделился вашим номером — зарегистрируйтесь по телефону, это пара минут",
         "vk_no_phone": "VK не поделился вашим номером — зарегистрируйтесь по телефону, это пара минут",
-        "bad_full_name": "Укажите фамилию и имя полностью, отчество — при наличии.",
+        "bad_full_name": "Укажите фамилию, имя и отчество или отметьте «Нет отчества».",
         "sparta_vk_signup": "Для создания аккаунта «Спарты» укажите ФИО и подтвердите номер телефона.",
     }
     error_code = q.get("error", "")
@@ -149,7 +171,7 @@ def render_register_page(request: Request) -> str:
             'Сначала подтвердите номер телефона.</p>'
         )
         if tg_available or max_available:
-            verify_blocks = _messenger_verify_block(tg_available, max_available) + verify_blocks
+            verify_blocks = _messenger_verify_block(tg_available, max_available, prefer_telegram=sparta_registration) + verify_blocks
         if sms_available:
             verify_blocks = _sms_code_block() + verify_blocks
 
@@ -183,8 +205,7 @@ def render_register_page(request: Request) -> str:
                 <p id="passwordHint" class="auth-field-hint">От 8 символов, с большой и маленькой буквами и цифрой.</p>
             </div>
             <div class="form-group">
-                <label for="full_name">{"ФИО (отчество при наличии)" if sparta_registration else "Имя (по желанию)"}</label>
-                <input type="text" id="full_name" name="full_name" value="{full_name}" autocomplete="name" maxlength="100" {"required" if sparta_registration else ""}>
+                {name_fields}
             </div>
             {render_consent_block(action="Регистрируясь")}
             <button type="submit" id="submitBtn" class="btn-primary auth-btn">Создать аккаунт</button>
