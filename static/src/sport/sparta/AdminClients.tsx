@@ -25,7 +25,7 @@ type ClientBooking = { id: string; date: string; time: string; kind: string; dis
 type Followup = { next_on: string | null; responsible: string; outcome: string };
 type ClientOverview = {
   phone: string | null; lastVisit: string | null; followup: Followup | null;
-  profile: { name: string; age: number | null; heightCm: number | null; weightKg: number | null; representative: string | null };
+  profile: { name: string; kind: "self" | "child"; age: number | null; heightCm: number | null; weightKg: number | null; representative: string | null };
   memberships?: { id: number; plan: string; startsOn: string; endsOn: string | null; coversToday: boolean; paidOn: string | null; paymentStatus: "pending" | "paid" | null }[];
 };
 export type SportClientSelection = { id: number; name: string; participantId?: number; phone?: string };
@@ -90,12 +90,14 @@ export function CoachRoster({ slug, coachId, onClient }: {
   </section>;
 }
 
-function ClientCard({ slug, participantId }: { slug: string; participantId: number }) {
+function ClientCard({ slug, participantId, onProfileSaved }: { slug: string; participantId: number; onProfileSaved: (name: string) => void }) {
   const path = `/manage/clients/${participantId}`;
   const overview = useSportPage<ClientOverview>(slug, `${path}/overview`);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const [saveError, setSaveError] = useState("");
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [profileError, setProfileError] = useState("");
   if (!overview.data) return <DataMessage error={overview.error} retry={overview.retry} />;
   const { phone, lastVisit, memberships, followup, profile } = overview.data;
   return <section className="admin-editor" aria-label="Карточка участника">
@@ -108,6 +110,36 @@ function ClientCard({ slug, participantId }: { slug: string; participantId: numb
       {phone && <div><dt>Телефон для связи</dt><dd><a href={`tel:${phone}`}>{phone}</a></dd></div>}
       <div><dt>Последнее посещение</dt><dd>{shortDate(lastVisit)}</dd></div>
     </dl>
+    {profile && (!editingProfile ? <button className="admin-secondary" type="button" onClick={() => setEditingProfile(true)}>Изменить данные спортсмена</button>
+      : <form className="admin-editor-grid" onSubmit={async (event) => {
+        event.preventDefault();
+        const fields = new FormData(event.currentTarget);
+        setSaving(true);
+        setProfileError("");
+        try {
+          await sportRequest(slug, `${path}/profile`, {
+            method: "PUT", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ kind: profile.kind, name: fields.get("name"),
+              age: Number(fields.get("age")) || null, height_cm: Number(fields.get("height_cm")) || null, weight_kg: Number(fields.get("weight_kg")) || null }),
+          });
+          setEditingProfile(false);
+          setMessage("Данные спортсмена обновлены.");
+          onProfileSaved(String(fields.get("name") ?? "").trim());
+          overview.retry();
+        } catch (error) {
+          setProfileError(error instanceof Error ? error.message : "Не удалось сохранить данные.");
+        } finally { setSaving(false); }
+      }}>
+        <label>Имя<input name="name" required minLength={2} maxLength={100} defaultValue={profile.name} /></label>
+        <label>Возраст<input name="age" type="number" min={profile.kind === "child" ? 5 : 18} max={profile.kind === "child" ? 17 : 120} required={profile.kind === "child"} defaultValue={profile.age ?? undefined} /></label>
+        <label>Рост, см<input name="height_cm" type="number" min=".1" max="300" step=".1" defaultValue={profile.heightCm ?? undefined} /></label>
+        <label>Вес, кг<input name="weight_kg" type="number" min=".1" max="600" step=".1" defaultValue={profile.weightKg ?? undefined} /></label>
+        <div className="admin-form-actions">
+          <button type="submit" className="btn btn-black" disabled={saving}>Сохранить</button>
+          <button type="button" className="admin-secondary" disabled={saving} onClick={() => { setEditingProfile(false); setProfileError(""); }}>Отмена</button>
+        </div>
+        {profileError && <p role="alert">{profileError}</p>}
+      </form>)}
     {memberships && <div>
       <h3 className="adm-sub">Абонементы и покупки</h3>
       {memberships.length ? <ul className="admin-report-list">{[...memberships].sort((a, b) => Number(b.coversToday) - Number(a.coversToday)).map((item) => <li key={item.id}>
@@ -375,7 +407,11 @@ export default function AdminClients({ slug, current, gyms, initialClient, initi
         </div>
         {client && <AdminDialog title={client.name} onClose={() => setClient(null)}>
           {client.participantId && onPayment && <button className="admin-secondary" type="button" onClick={() => onPayment(client)}>Выставить счёт или внести оплату</button>}
-          {client.participantId && <ClientCard key={client.participantId} slug={slug} participantId={client.participantId} />}
+          {client.participantId && <ClientCard key={client.participantId} slug={slug} participantId={client.participantId} onProfileSaved={(name) => {
+            setClient((previous) => previous ? { ...previous, name } : previous);
+            clients.retry();
+            visits.retry();
+          }} />}
           {!client.participantId && client.phone && <p><a href={`tel:${client.phone}`}>{client.phone}</a></p>}
           <h3 className="adm-sub">История записей</h3>
           {!history.data ? <DataMessage error={history.error} retry={history.retry} /> : history.data.bookings.length ? <ul className="admin-report-list">

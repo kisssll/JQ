@@ -189,8 +189,18 @@ async def vk_callback(
             status_code=302,
         )
 
+    from urllib.parse import urlencode
+    from app.services.auth_redirect import pop_for_oauth
+
     user = (await db.execute(select(User).where(User.phone == phone))).scalar_one_or_none()
+    redirect = None
     if user is None:
+        redirect = await pop_for_oauth("vk", state)
+        if redirect.startswith("/sport/sparta/") or redirect.rstrip("/") == "/sport/sparta":
+            return RedirectResponse(
+                url="/sport/register?" + urlencode({"error": "sparta_vk_signup", "redirect": redirect}),
+                status_code=302,
+            )
         display_name = " ".join(
             p for p in (profile.get("first_name"), profile.get("last_name")) if p
         ).strip()[:100]
@@ -229,7 +239,6 @@ async def vk_callback(
             status_code=302,
         )
 
-    from app.services.auth_redirect import pop_for_oauth
-    response = RedirectResponse(url=await pop_for_oauth("vk", state), status_code=302)
+    response = RedirectResponse(url=redirect or await pop_for_oauth("vk", state), status_code=302)
     _set_auth_cookie(response, user.id)
     return response

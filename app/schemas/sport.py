@@ -127,6 +127,7 @@ class SportScheduleUpdate(BaseModel):
 
 
 class SportBookingCreate(BaseModel):
+    single_visit: bool = False
     request_key: UUID | None = None
     participant_id: Optional[int] = Field(default=None, ge=1)
     name: str = Field(min_length=2, max_length=100)

@@ -3,6 +3,7 @@ import re
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from starlette.requests import Request
 
 from app.models.models import UserRole
@@ -109,6 +110,18 @@ async def test_sparta_checkout_return_survives_registration_and_login(client):
     logged_in = await client.post("/api/v1/auth/login-web", data=credentials)
     assert logged_in.status_code == 302, logged_in.text
     assert logged_in.headers["location"] == checkout
+
+
+@pytest.mark.parametrize("target", ["/sport/sparta/account", "/sport/sparta/book?kind=trial"])
+async def test_sparta_registration_opens_athlete_profile(client, target):
+    with patch("app.api.v1.endpoints.auth_web.otp.verify_code", new=AsyncMock(return_value=True)):
+        registered = await client.post("/api/v1/auth/register-web", data={
+            "phone": "+79995550111", "password": "Testpass1", "redirect": target,
+            "auth_variant": "sport", "full_name": "Тест Спарта",
+            "request_id": "verified-phone", "pd_consent": "1", "consent_version": LEGAL_VERSION,
+        })
+    assert registered.status_code == 302, registered.text
+    assert registered.headers["location"] == "/sport/sparta/account?section=athletes"
 
 
 def test_sport_auth_routes_precede_the_organization_slug_route():

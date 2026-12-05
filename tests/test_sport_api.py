@@ -1894,7 +1894,7 @@ async def test_sparta_cabinet_keeps_guest_booking_and_schedule_context_after_reg
     base = "/api/v1/sport/organizations/sparta"
     agreement = (await client.get(f"{base}/catalog")).json()["agreements"]["minor"]
     guest = await client.post(f"{base}/bookings", json=_booking_payload(
-        booking_date, participant="child", child_name="Анна", child_age=10, statement_version=agreement["version"],
+        booking_date, participant="child", child_name="Анна Иванова", child_age=10, statement_version=agreement["version"],
     ))
     assert guest.status_code == 201, guest.text
     booking_id = str(guest.json()["booking_id"])
@@ -1910,7 +1910,7 @@ async def test_sparta_cabinet_keeps_guest_booking_and_schedule_context_after_reg
     phone = "+79990001122"
     otp = (await client.post("/api/v1/auth/register/send-code", json={"phone": phone})).json()
     registered = await client.post("/api/v1/auth/register-web", data={
-        "phone": phone, "password": "Testpass1", "full_name": "Родитель", "request_id": otp["request_id"],
+        "phone": phone, "password": "Testpass1", "full_name": "Тестовый Родитель", "request_id": otp["request_id"],
         "code": otp["dev_code"], "pd_consent": "1", "consent_version": LEGAL_VERSION,
         "redirect": target, "auth_variant": "sport",
     }, follow_redirects=False)

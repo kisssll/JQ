@@ -1300,7 +1300,7 @@ async def sport_client_overview(
     result = {
         "phone": phone, "lastVisit": last_visit, "followup": participant.followup,
         "profile": {
-            "name": participant.name, "age": participant.age,
+            "name": participant.name, "kind": participant.kind, "age": participant.age,
             "heightCm": participant.height_cm, "weightKg": participant.weight_kg,
             "representative": (participant.manual_contact_name or account_name) if participant.kind == "child" else None,
         },
@@ -1321,6 +1321,28 @@ async def sport_client_overview(
             "paymentStatus": payment.status if payment else None,
         } for item, payment in memberships]
     return result
+
+
+@router.put("/organizations/{slug}/manage/clients/{participant_id:int}/profile")
+async def update_sport_client_profile(
+    request: Request, slug: str, participant_id: int, data: SportParticipantInput,
+    db: AsyncSession = Depends(get_db),
+):
+    organization, _ = await _sport_clients_access(request, db, slug)
+    participant = await db.scalar(select(SportParticipant).where(
+        SportParticipant.id == participant_id, SportParticipant.organization_id == organization.id,
+        SportParticipant.kind == data.kind,
+    ).with_for_update())
+    if participant is None:
+        raise HTTPException(404, "Участник не найден")
+    if len(data.name.strip()) < 2 or (participant.kind == "child" and data.age is None):
+        raise HTTPException(422, "Проверьте имя и возраст спортсмена")
+    participant.name = data.name.strip()
+    for field in ("age", "height_cm", "weight_kg"):
+        if field in data.model_fields_set:
+            setattr(participant, field, getattr(data, field))
+    await db.commit()
+    return {"ok": True}
 
 
 @router.get("/organizations/{slug}/manage/coach-roster")
@@ -1686,7 +1708,7 @@ async def update_sport_schedule(
 
 
 @router.delete("/organizations/{slug}/bookings/{booking_id}")
-async def delete_trial_booking(request: Request, slug: str, booking_id: int, db: AsyncSession = Depends(get_db)):
+async def delete_sport_booking(request: Request, slug: str, booking_id: int, db: AsyncSession = Depends(get_db)):
     club = await _organization(db, slug, published_only=False)
     if club is None or slug != "sparta":
         raise HTTPException(404, "Заявка не найдена")
@@ -1694,9 +1716,9 @@ async def delete_trial_booking(request: Request, slug: str, booking_id: int, db:
     if not _can_sport(member, "manage_bookings"):
         raise HTTPException(403, "Нет права удалять заявку")
     booking = await db.scalar(select(SportBooking).where(SportBooking.organization_id == club.id,
-                              SportBooking.id == booking_id, SportBooking.kind == "Пробное").with_for_update())
+                              SportBooking.id == booking_id, SportBooking.kind != "individual").with_for_update())
     if not booking:
-        raise HTTPException(404, "Пробная заявка не найдена")
+        raise HTTPException(404, "Заявка не найдена")
     if booking.had_visit or booking.status == "came":
         raise HTTPException(409, "Заявку с фактическим визитом нельзя удалить")
     payment = await db.scalar(select(SportPayment).where(SportPayment.organization_id == club.id,
@@ -5284,7 +5306,18 @@ async def create_sport_booking(
     request_key = str(data.request_key) if data.request_key else None
     if existing := await _sport_booking_replay(db, organization, request_key, phone, individual=False):
         return {"booking_id": existing.id, "status": existing.status}
-    selected_plan = None
+    if data.single_visit and (slug != "sparta" or data.kind != "Обычное" or data.plan_code):
+        raise HTTPException(422, "Проверьте выбранный тип занятия")
+    if slug == "sparta" and data.kind != "Пробное" and not data.single_visit:
+        if await get_current_user_from_cookie(request, db) is None:
+            raise HTTPException(422, "На сайте клуба доступна запись на пробное занятие")
+        _, membership, _ = await _gym_access(request, db, organization.id)
+        if not _can_sport(membership, "manage_bookings"):
+            raise HTTPException(422, "На сайте клуба доступна запись на пробное занятие")
+    selected_plan = {"id": "single-visit", "name": "Разовое посещение", "price": 500} if data.single_visit else None
+    names = (data.name, data.child_name or "") if data.participant == "child" else (data.name,)
+    if slug == "sparta" and any(len(name.split()) < 2 for name in names):
+        raise HTTPException(422, "Укажите фамилию и имя полностью, отчество — при наличии")
     if data.plan_code:
         plan = await db.scalar(select(SportMembershipPlan).where(
             SportMembershipPlan.organization_id == organization.id,
@@ -5392,6 +5425,7 @@ async def create_sport_booking(
         kind=data.kind,
         requested_date=data.booking_date,
         selected_plan=selected_plan,
+        price=500 if data.single_visit else None,
         requested_gym=training.gym if training else data.gym,
         requested_discipline=training.discipline if training else data.discipline,
         status="pending",
