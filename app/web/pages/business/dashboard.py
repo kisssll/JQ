@@ -163,24 +163,19 @@ async def render_dashboard_tab(
         )
         checklist = None
         next_links = ()
-        if readiness is not None:
-            # Удалённому профилю группа 2 не показывается вовсе: «обложка не
-            # выбрана» салону, которого публично нет, — ровно тот шум, от
-            # которого booking_readiness закрывается одной строкой.
-            deleted = any(i.key == "salon_deleted" for i in readiness.issues)
-            if not deleted:
-                checklist = await growth_checklist.collect(
-                    db, salon, solo=solo, master_ids=master_ids,
-                    services_total=services_count, promotions=promotions,
-                    readiness=readiness, has_any_booking=has_any_booking,
+        # Советы по улучшению публичной карточки снова применимы после
+        # восстановления. До него важна причина, которая закрывает запись.
+        if readiness is not None and not readiness.checks_stopped:
+            checklist = await growth_checklist.collect(
+                db, salon, solo=solo, master_ids=master_ids,
+                services_total=services_count, promotions=promotions,
+                readiness=readiness, has_any_booking=has_any_booking,
+            )
+            # Даже предупреждение означает, что ещё открыт пункт готовности.
+            if not readiness.issues and checklist.all_done:
+                next_links = growth_checklist.next_links(
+                    salon, solo=solo, visible_keys=visible_keys,
                 )
-                # Группа 3 — только когда в первых двух дел не осталось
-                # (решение 0010, п. 4). Warnings тоже дело: закрытый путь
-                # записи из двух — не «всё готово».
-                if not readiness.issues and checklist.all_done:
-                    next_links = growth_checklist.next_links(
-                        salon, solo=solo, visible_keys=visible_keys,
-                    )
         return await render_overview_tab(
             db, salon, masters, master_ids, services_count, promotions, **overview_data,
             solo=solo,

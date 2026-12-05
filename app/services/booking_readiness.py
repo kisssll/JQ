@@ -66,6 +66,11 @@ class Readiness:
     issues: Tuple[Issue, ...] = field(default_factory=tuple)
 
     @property
+    def checks_stopped(self) -> bool:
+        """Для удалённого салона или архива остальные условия не оценивались."""
+        return any(issue.key in {"salon_deleted", "salon_archived"} for issue in self.issues)
+
+    @property
     def blocking(self) -> Tuple[Issue, ...]:
         return tuple(i for i in self.issues if i.blocking)
 
