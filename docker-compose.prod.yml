@@ -41,7 +41,7 @@ services:
       ENVIRONMENT: production
       TZ: Asia/Novosibirsk
       COOKIE_SECURE: "true"
-      SPORT_MAINTENANCE_ENABLED: ${SPORT_MAINTENANCE_ENABLED:-false}
+      SPORT_MAINTENANCE_ENABLED: "true"
       REDIS_URL: redis://redis:6379/0
       CORS_ORIGINS: '["https://${DOMAIN:-localhost}"]'
       WEB_CONCURRENCY: "2"
