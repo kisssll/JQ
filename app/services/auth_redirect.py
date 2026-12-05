@@ -42,16 +42,16 @@ def safe_sport_redirect(target: Optional[str]) -> str:
 def sport_guest_booking(target: Optional[str]) -> str:
     """Ссылка на пробную без привязки к участнику из чужого кабинета."""
     target = urlsplit(safe_sport_redirect(target))
-    match = re.fullmatch(r"/sport/([a-z0-9-]+)/(book|schedule|account)/?", target.path)
-    if not match or match[1] != "sparta":
+    match = re.fullmatch(r"/sport/sparta(?:/(book|schedule|account))?/?", target.path)
+    if not match:
         return ""
     query = dict(parse_qsl(target.query))
-    if match[2] == "account" and query.get("from") != "schedule":
-        return ""
+    if match[1] is None or (match[1] == "account" and query.get("from") != "schedule"):
+        query = {}
     fields = ("sessionId", "date", "time", "gym", "coach", "discipline")
     params = {key: query[key] for key in fields if query.get(key)}
     params["kind"] = "Пробное"
-    return f"/sport/{match[1]}/book?{urlencode(params)}"
+    return f"/sport/sparta/book?{urlencode(params)}"
 
 
 def _key(provider: str, state: str) -> str:
