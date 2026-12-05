@@ -1,4 +1,6 @@
 """Переходы проверяются с обычной банкой cookie, раздельной для каждого хоста."""
+import re
+from html import unescape
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -11,6 +13,22 @@ from tests.test_auth_yandex import _mock_yandex
 BEAUTY = "https://staging.rrumi.ru"
 SPORT = "https://sport-staging.rrumi.ru"
 CLUB = "/sport/sparta/schedule?day=2&tag=a%2Bb&tag=b"
+
+
+async def _follow_vk_continue(client, response, target):
+    assert response.status_code == 302
+    assert response.headers["location"].startswith(BEAUTY + "/api/v1/auth/vk/continue?")
+    bridge = await client.get(response.headers["location"])
+    assert bridge.status_code == 200 and bridge.headers["cache-control"] == "no-store"
+    assert 'name="referrer" content="origin"' in bridge.text
+    link = re.search(r'id="vk-continue" href="([^"]+)"', bridge.text)
+    assert link and 'window.location.replace' in bridge.text
+    start = unescape(link[1])
+    assert urlsplit(start).path == "/api/v1/auth/vk/start"
+    assert parse_qs(urlsplit(start).query)["redirect"] == [target]
+    seen = await client.get(BEAUTY + start, headers={"Referer": BEAUTY + "/"})
+    assert seen.status_code == 302
+    return seen
 
 
 @pytest.fixture(autouse=True)
@@ -58,7 +76,8 @@ async def test_provider_uses_registered_callback_and_returns_to_club(client, mon
     else:
         _mock_yandex(monkeypatch, {"default_phone": {"number": "79991113568"}})
     start = await client.get(SPORT + f"/api/v1/auth/{provider}/start", params={"redirect": CLUB})
-    response = await client.get(start.headers["location"])
+    response = (await _follow_vk_continue(client, start, CLUB) if provider == "vk"
+                else await client.get(start.headers["location"]))
     params = parse_qs(urlsplit(response.headers["location"]).query)
     callback = params["redirect_uri"][0]
     assert callback == BEAUTY + f"/api/v1/auth/{provider}/callback"
@@ -85,7 +104,7 @@ async def test_vk_new_or_guest_client_completes_sparta_registration(client, db_s
     _mock_vk(monkeypatch, {"phone": phone, "first_name": "Тест"})
     target = "/sport/sparta/book?sessionId=trial&date=2099-01-03"
     start = await client.get(SPORT + "/api/v1/auth/vk/start", params={"redirect": target})
-    response = await client.get(start.headers["location"])
+    response = await _follow_vk_continue(client, start, target)
     params = parse_qs(urlsplit(response.headers["location"]).query)
     callback = params["redirect_uri"][0]
     assert callback == BEAUTY + "/api/v1/auth/vk/callback"
@@ -115,8 +134,7 @@ async def test_vk_alias_starts_on_configured_host_and_expired_state_preserves_go
 
     monkeypatch.setattr(settings, "VK_OAUTH_ENABLED", True)
     initial = await client.get("https://sport-alias.test/api/v1/auth/vk/start", params={"redirect": CLUB})
-    assert initial.headers["location"].startswith(BEAUTY + "/api/v1/auth/vk/start?")
-    response = await client.get(initial.headers["location"])
+    response = await _follow_vk_continue(client, initial, CLUB)
     params = parse_qs(urlsplit(response.headers["location"]).query)
     state = params["state"][0]
     await get_redis().expire(f"oauth:vk:{state}", 0)
@@ -125,6 +143,16 @@ async def test_vk_alias_starts_on_configured_host_and_expired_state_preserves_go
     assert expired.url.params["redirect"] == CLUB
     assert expired.url.params["error"] == "vk"
     assert not client.cookies.get("access_token")
+
+
+async def test_vk_bridge_is_limited_to_beauty_and_safe_sport_targets(client, monkeypatch):
+    monkeypatch.setattr(settings, "VK_OAUTH_ENABLED", True)
+    path = "/api/v1/auth/vk/continue"
+    assert (await client.get(SPORT + path)).status_code == 404
+    response = await client.get(BEAUTY + path, params={"redirect": "//foreign.example/"})
+    assert response.status_code == 200
+    assert 'href="/api/v1/auth/vk/start?redirect=%2Fsport"' in response.text
+    assert "foreign.example" not in response.text
 
 
 async def test_grant_is_bound_to_browser_and_single_use(client):

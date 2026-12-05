@@ -17,14 +17,16 @@
 """
 import base64
 import hashlib
+from html import escape
 import logging
 import re
 import secrets
 import uuid
+from urllib.parse import urlencode, urlsplit
 
 import httpx
-from fastapi import APIRouter, Request
-from fastapi.responses import RedirectResponse
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi import Depends
@@ -35,6 +37,7 @@ from app.core.security import get_password_hash
 from app.db.session import get_db
 from app.models.models import User, UserRole
 from app.schemas.user import try_normalize_phone
+from app.services.auth_redirect import remember_for_oauth, safe_sport_redirect
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -73,6 +76,31 @@ def _set_auth_cookie(
     _impl(response, user_id, vk_oauth_id=vk_oauth_id)
 
 
+def _vk_web_host() -> str:
+    if settings.BEAUTY_HOST:
+        return settings.BEAUTY_HOST
+    return urlsplit(settings.PUBLIC_BASE_URL).netloc if settings.ENVIRONMENT == "production" else ""
+
+
+@router.get("/vk/continue", include_in_schema=False)
+async def vk_continue(request: Request):
+    """Промежуточный документ авторизованного домена для входа из «Спорта»."""
+    if not settings.VK_OAUTH_ENABLED or not _vk_web_host() or request.url.netloc != _vk_web_host():
+        raise HTTPException(status_code=404)
+    target = safe_sport_redirect(request.query_params.get("redirect"))
+    start_url = "/api/v1/auth/vk/start?" + urlencode({"redirect": target})
+    return HTMLResponse(
+        '<!doctype html><html lang="ru"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<meta name="referrer" content="origin"><title>Вход через VK ID</title></head>'
+        '<body><main><p>Переходим к входу через VK ID…</p>'
+        f'<a id="vk-continue" href="{escape(start_url, quote=True)}">Продолжить через VK ID</a>'
+        '</main><script>window.location.replace(document.getElementById("vk-continue").href);</script>'
+        '</body></html>',
+        headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow"},
+    )
+
+
 @router.get("/vk/start")
 @limiter.limit("10/minute")
 async def vk_start(request: Request):
@@ -80,20 +108,15 @@ async def vk_start(request: Request):
     if not settings.VK_OAUTH_ENABLED:
         return RedirectResponse(url="/login", status_code=302)
 
-    from urllib.parse import urlencode, urlsplit
-    from app.services.auth_redirect import remember_for_oauth, safe_sport_redirect
-
     target = request.query_params.get("redirect") or ""
     if target == "/sport" or target.startswith("/sport/"):
         target = safe_sport_redirect(target)
-        # VK сверяет базовый домен и callback одного приложения.
-        # Переносим запуск целиком, чтобы cookie и обмен кода остались на одном хосте.
-        auth_host = settings.BEAUTY_HOST
-        if not auth_host and settings.ENVIRONMENT == "production":
-            auth_host = urlsplit(settings.PUBLIC_BASE_URL).netloc
+        # Редирект сам по себе не меняет исходный Referer. Сначала
+        # открываем документ на домене, зарегистрированном в VK.
+        auth_host = _vk_web_host()
         if auth_host and request.url.netloc != auth_host:
             query = urlencode({"redirect": target})
-            return RedirectResponse(f"https://{auth_host}/api/v1/auth/vk/start?{query}", status_code=302)
+            return RedirectResponse(f"https://{auth_host}/api/v1/auth/vk/continue?{query}", status_code=302)
 
     state = str(uuid.uuid4())
     verifier, challenge = _pkce_pair()
