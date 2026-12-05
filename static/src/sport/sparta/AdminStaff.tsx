@@ -1,5 +1,8 @@
+import { PhoneInput } from "./PhoneInput";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { sportRequest, SportRequestError } from "./admin-api";
+import AdminDialog from "./AdminDialog";
+import { CoachRoster, type SportClientSelection } from "./AdminClients";
 
 const ROLE_LABELS = { owner: "Совладелец", manager: "Управляющий", admin: "Администратор", trainer: "Тренер" };
 const PERMISSION_LABELS = {
@@ -36,10 +39,11 @@ export type StaffMember = {
   isCreator?: boolean;
 };
 
-export default function AdminStaff({ slug, team, permissions, canAssignPermissions, onSaved, onRemoved, onCoachOrder, children }: {
+export default function AdminStaff({ slug, team, permissions, canAssignPermissions, onSaved, onRemoved, onCoachOrder, onClient, children }: {
   slug: string; team: StaffMember[]; onSaved: (member: StaffMember) => void; onRemoved: (member: StaffMember) => void;
   permissions: SportPermissions; canAssignPermissions: boolean;
   onCoachOrder: (ids: number[]) => void;
+  onClient?: (client: SportClientSelection) => void;
   children?: ReactNode;
 }) {
   const [editor, setEditor] = useState<StaffMember | "new" | null>(null);
@@ -48,6 +52,7 @@ export default function AdminStaff({ slug, team, permissions, canAssignPermissio
   const [moving, setMoving] = useState(false);
   const [error, setError] = useState("");
   const [credentials, setCredentials] = useState<Credentials | null>(null);
+  const [rosterCoach, setRosterCoach] = useState<StaffMember | null>(null);
   const trainers = team.filter((member) => member.role === "trainer");
   const orderedTeam = [...trainers, ...team.filter((member) => member.role !== "trainer")];
   const canEdit = (role: StaffMember["role"]) => permissions[ROLE_PERMISSIONS[role]]
@@ -94,6 +99,9 @@ export default function AdminStaff({ slug, team, permissions, canAssignPermissio
     {editor && <StaffEditor slug={slug} member={editor === "new" ? null : editor} assignableRoles={assignableRoles} onCancel={() => setEditor(null)}
       onSave={(member, credentials) => { onSaved(member); setEditor(null); setCredentials(credentials ?? null); }} />}
     {credentials && <CredentialsDialog slug={slug} credentials={credentials} close={() => setCredentials(null)} />}
+    {rosterCoach && <AdminDialog title={`Спортсмены · ${rosterCoach.name}`} onClose={() => setRosterCoach(null)}>
+      <CoachRoster slug={slug} coachId={rosterCoach.id} onClient={onClient} />
+    </AdminDialog>}
     {accessEditor && <AccessEditor slug={slug} member={accessEditor} onCancel={() => setAccessEditor(null)}
       onSave={(member) => { onSaved(member); setAccessEditor(null); }} />}
     <div className="admin-staff-grid">
@@ -106,8 +114,9 @@ export default function AdminStaff({ slug, team, permissions, canAssignPermissio
         {member.role === "trainer" && <p className="admin-hint">{member.hasAccount ? "Аккаунт подключён" : "Без аккаунта"}</p>}
         {member.experience && <p>{member.experience}</p>}
         {member.tags && <p>{member.tags}</p>}
-        {member.about && <p className="admin-staff-about">{member.about}</p>}
+        {member.about && <details><summary>Биография</summary><p className="admin-staff-about">{member.about}</p></details>}
         <div className="admin-form-actions">
+          {member.role === "trainer" && onClient && <button type="button" className="admin-secondary" onClick={() => setRosterCoach(member)}>Спортсмены</button>}
           {canEdit(member.role) && <button className="admin-secondary" disabled={busy} onClick={() => setEditor(member)}>Изменить</button>}
           {canAssignPermissions && (member.role === "admin" || member.role === "manager") && !member.isCreator &&
             <button className="admin-secondary" disabled={busy} onClick={() => setAccessEditor(member)}>Права доступа</button>}
@@ -258,8 +267,8 @@ function StaffEditor({ slug, member, assignableRoles, onCancel, onSave }: {
       <div className="admin-staff-editor-layout">
       <div className="admin-editor-grid admin-staff-editor-fields">
         <label>Имя<input name="name" defaultValue={member?.name} required minLength={2} maxLength={160} autoFocus placeholder="Фамилия, имя, отчество" /></label>
-        {member ? <label>{member.role === "trainer" && !member.hasAccount ? "Телефон для входа" : "Контактный телефон"}<input name="contact_phone" type="tel" maxLength={24} defaultValue={member.phone} /></label>
-          : <label>Телефон для входа<input name="phone" type="tel" maxLength={24} placeholder="+7 900 000-00-00" required /></label>}
+        {member ? <label>{member.role === "trainer" && !member.hasAccount ? "Телефон для входа" : "Контактный телефон"}<PhoneInput name="contact_phone" defaultValue={member.phone} /></label>
+          : <label>Телефон для входа<PhoneInput name="phone" required /></label>}
         {!member && <label>Роль<select name="role" value={role} onChange={(event) => setRole(event.target.value as StaffMember["role"])}>
           {assignableRoles.map((role) => <option key={role} value={role}>{ROLE_LABELS[role]}</option>)}
         </select></label>}

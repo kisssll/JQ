@@ -65,6 +65,7 @@ def render_register_page(request: Request) -> str:
         or redirect_raw.startswith("/sport/")
     )
     redirect_target = safe_sport_redirect(redirect_raw) if sport_flow else redirect_raw
+    sparta_registration = sport_flow and redirect_target.startswith("/sport/sparta/")
     body_class = "auth-page sport-directory rumi-sport" if sport_flow else "auth-page"
     page_title = "Регистрация в Руми Спорт" if sport_flow else "Регистрация"
     home_href = "/sport" if sport_flow else "/"
@@ -88,6 +89,8 @@ def render_register_page(request: Request) -> str:
         "otp_unavailable": "Сервис подтверждения временно недоступен, попробуйте позже",
         "yandex_no_phone": "Яндекс не поделился вашим номером — зарегистрируйтесь по телефону, это пара минут",
         "vk_no_phone": "VK не поделился вашим номером — зарегистрируйтесь по телефону, это пара минут",
+        "bad_full_name": "Укажите фамилию и имя полностью, отчество — при наличии.",
+        "sparta_vk_signup": "Для создания аккаунта «Спарты» укажите ФИО и подтвердите номер телефона.",
     }
     error_code = q.get("error", "")
     if error_code == "phone_exists":
@@ -180,8 +183,8 @@ def render_register_page(request: Request) -> str:
                 <p id="passwordHint" class="auth-field-hint">От 8 символов, с большой и маленькой буквами и цифрой.</p>
             </div>
             <div class="form-group">
-                <label for="full_name">Имя (по желанию)</label>
-                <input type="text" id="full_name" name="full_name" value="{full_name}" autocomplete="name">
+                <label for="full_name">{"ФИО (отчество при наличии)" if sparta_registration else "Имя (по желанию)"}</label>
+                <input type="text" id="full_name" name="full_name" value="{full_name}" autocomplete="name" maxlength="100" {"required" if sparta_registration else ""}>
             </div>
             {render_consent_block(action="Регистрируясь")}
             <button type="submit" id="submitBtn" class="btn-primary auth-btn">Создать аккаунт</button>

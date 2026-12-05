@@ -3,11 +3,19 @@ import type { Booking, Coach, Discipline, Gym, Training } from "./App";
 import { calendarDate, dateKey, WEEKDAYS } from "./admin-api";
 import { sportRequest } from "./admin-api";
 import AdminDialog from "./AdminDialog";
+import { CoachRoster } from "./AdminClients";
 import ReportLinks from "./ReportLinks";
 
 type CoachNotification = { id: number; text: string; path: string };
 
-type Closure = { id: number; coach_id: number | null; venue_id: number | null; date: string; reason: string };
+export type Closure = { id: number; coach_id: number | null; venue_id: number | null; date: string; reason: string };
+
+export function isTrainingClosed(training: Training, day: string, coaches: Coach[], closures: Closure[]) {
+  const coachIds = training.coachId == null ? coaches.filter((person) => person.name === training.coach).map((person) => person.id) : [training.coachId];
+  return closures.some((closed) => closed.date === day
+    && (closed.coach_id === null || (coachIds.length === 1 && closed.coach_id === coachIds[0]))
+    && (closed.venue_id === null || closed.venue_id === training.venueId));
+}
 
 type ScheduleProps = {
   slug: string;
@@ -181,6 +189,7 @@ export default function AdminSchedule({ slug, current, role, gyms, coaches, disc
   const [gym, setGym] = useState(ALL);
   const [coach, setCoach] = useState(ALL);
   const [scheduleKind, setScheduleKind] = useState<"all" | "regular" | "individual">("all");
+  const [showRoster, setShowRoster] = useState(false);
   const [editing, setEditing] = useState<{ item: Training; isNew: boolean } | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -223,12 +232,7 @@ export default function AdminSchedule({ slug, current, role, gyms, coaches, disc
     }
   }
 
-  const closedByClub = (training: Training, day: string) => {
-    const coachIds = training.coachId == null ? coaches.filter((person) => person.name === training.coach).map((person) => person.id) : [training.coachId];
-    return closures.some((closed) => closed.date === day
-      && (closed.coach_id === null || (coachIds.length === 1 && closed.coach_id === coachIds[0]))
-      && (closed.venue_id === null || closed.venue_id === training.venueId));
-  };
+  const closedByClub = (training: Training, day: string) => isTrainingClosed(training, day, coaches, closures);
   const detailTraining = details?.trainingId ? trainings.find((item) => item.id === details.trainingId) : undefined;
   const detailBooking = details?.bookingId ? bookings.find((item) => item.id === details.bookingId) : undefined;
   const detailBookings = detailTraining ? bookings.filter((item) => item.sessionId === detailTraining.id && item.date === details?.date)
@@ -238,9 +242,13 @@ export default function AdminSchedule({ slug, current, role, gyms, coaches, disc
     : booking.status === "came" ? "Пришёл" : booking.status === "no_show" ? "Не пришёл"
     : booking.status === "new" ? "Ожидает подтверждения" : trackAttendance ? "Ещё не отмечено" : "Подтверждена";
   return <section aria-labelledby="admin-schedule-title">
-    <div className="adm-top"><h1 id="admin-schedule-title" className="adm-h">{role === "trainer" ? "Моё расписание" : "Расписание"}</h1>
-      {role !== "trainer" && <button className="btn btn-black" disabled={saving} onClick={addTraining}>Новая тренировка</button>}
+    <div className="adm-top">
+      <div><h1 id="admin-schedule-title" className="adm-h">{role === "trainer" ? "Моё расписание" : "Расписание"}</h1>
+        <p className="admin-hint">Занятия по залам и тренерам.</p></div>
+      {role === "trainer" ? <button type="button" className="admin-secondary" onClick={() => setShowRoster(true)}>Мои спортсмены</button>
+        : <button className="btn btn-black" disabled={saving} onClick={addTraining}>+ Добавить занятие</button>}
     </div>
+    {showRoster && <AdminDialog title="Мои спортсмены" onClose={() => setShowRoster(false)}><CoachRoster slug={slug} /></AdminDialog>}
     {!editing && !details && error && <p className="sport-admin-alert" role="alert">{error}</p>}
     <ReportLinks slug={slug} path="/manage/schedule/export" filters={new URLSearchParams({
       start: dates[0], end: dates[6], kind: scheduleKind, gym: gym === ALL ? "" : gym, coach_name: coach === ALL ? "" : coach,
@@ -278,15 +286,15 @@ export default function AdminSchedule({ slug, current, role, gyms, coaches, disc
         <button className="admin-secondary" onClick={() => setDate(current)}>Сегодня</button>
       </div>
       <div className="filters">
-        <div className="seg" aria-label="Вид тренировок">{([ ["all", "Все"], ["regular", "Регулярные"], ["individual", "Индивидуальные"] ] as const).map(([value, label]) => <button key={value} type="button" className={scheduleKind === value ? "on" : ""} aria-pressed={scheduleKind === value} onClick={() => setScheduleKind(value)}>{label}</button>)}</div>
-        <select aria-label="Зал" value={gym} onChange={(event) => setGym(event.target.value)}>
+        <label>Зал<select value={gym} onChange={(event) => setGym(event.target.value)}>
           <option value={ALL}>Все залы</option>{gyms.map((item) => <option key={item.id}>{item.address}</option>)}
-        </select>
-        {role !== "trainer" && <select aria-label="Тренер" value={coach} onChange={(event) => setCoach(event.target.value)}>
+        </select></label>
+        {role !== "trainer" && <label>Тренер<select value={coach} onChange={(event) => setCoach(event.target.value)}>
           <option value={ALL}>Все тренеры</option>{activeCoaches.map((name) => <option key={name}>{name}</option>)}
-        </select>}
+        </select></label>}
       </div>
     </div>
+    <div className="seg admin-schedule-filters" role="group" aria-label="Вид тренировок">{([ ["all", "Все"], ["regular", "Регулярные"], ["individual", "Индивидуальные"] ] as const).map(([value, label]) => <button key={value} type="button" className={scheduleKind === value ? "on" : ""} aria-pressed={scheduleKind === value} onClick={() => setScheduleKind(value)}>{label}</button>)}</div>
     <div className="admin-schedule-days" aria-label="Дни недели">
       {dates.map((day, index) => <button className="admin-secondary" key={day} aria-pressed={day === date} onClick={() => setDate(day)}>
         {WEEKDAYS[index]} <span>{calendarDate(day).getDate()}</span>

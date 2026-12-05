@@ -28,10 +28,28 @@ class SportPanelSettings(BaseModel):
     @field_validator("hidden")
     @classmethod
     def keep_core_sections_visible(cls, value: list[MenuSection]) -> list[MenuSection]:
-        required = {"overview", "bookings", "schedule", "settings", "panel"}
-        if required.intersection(value):
+        if {"overview", "bookings", "schedule", "settings", "panel"}.intersection(value):
             raise ValueError("Основные разделы панели нельзя скрыть")
         return value
+
+
+class SportPartner(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    website_url: HttpUrl
+    logo_url: str = Field(min_length=1, max_length=500)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def trim_name(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("logo_url")
+    @classmethod
+    def validate_logo(cls, value: str) -> str:
+        url = _image_url(value)
+        if not url:
+            raise ValueError("Укажите логотип партнёра")
+        return url
 
 
 class SportOrganizationResponse(BaseModel):
@@ -46,6 +64,7 @@ class SportOrganizationResponse(BaseModel):
     cover_url: Optional[str] = None
     allow_time_requests: bool = True
     panel_settings: SportPanelSettings | None = None
+    partners: list[SportPartner] | None = None
     track_attendance: bool = True
     vk_url: Optional[str] = None
     telegram_url: Optional[str] = None
@@ -108,6 +127,7 @@ class SportScheduleUpdate(BaseModel):
 
 
 class SportBookingCreate(BaseModel):
+    single_visit: bool = False
     request_key: UUID | None = None
     participant_id: Optional[int] = Field(default=None, ge=1)
     name: str = Field(min_length=2, max_length=100)
@@ -168,6 +188,7 @@ def _image_url(value: str | None) -> str | None:
 
 class SportProfileUpdate(BaseModel):
     panel_settings: SportPanelSettings | None = None
+    partners: list[SportPartner] | None = Field(default=None, max_length=20)
     allow_time_requests: Optional[bool] = None
     track_attendance: Optional[bool] = None
     name: Optional[str] = Field(default=None, min_length=2, max_length=160)
@@ -350,14 +371,13 @@ class SportPlanCheckoutSettings(BaseModel):
     venues: list[int] = Field(default_factory=list, max_length=200)
     variants: list[int] = Field(default_factory=list, max_length=100)
     base_lessons: int = Field(default=12, ge=1, le=1000)
+    duration_days: int | None = Field(default=None, ge=1, le=3650)
 
     @field_validator("variants")
     @classmethod
-    def validate_variants(cls, value: list[int]) -> list[int]:
-        if any(lessons < 1 or lessons > 1000 for lessons in value):
-            raise ValueError("Число занятий должно быть от 1 до 1000")
-        if len(set(value)) != len(value):
-            raise ValueError("Варианты занятий не должны повторяться")
+    def valid_variants(cls, value: list[int]) -> list[int]:
+        if any(not 1 <= count <= 1000 for count in value) or len(set(value)) != len(value):
+            raise ValueError("Укажите уникальные числа занятий от 1 до 1000")
         return value
 
 

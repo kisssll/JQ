@@ -1140,8 +1140,7 @@ body:has(.sparta-header) .modal-box:has(.sport-booking-form) > .m-title {
 .sport-checkout-promo input:focus-visible,
 .sport-checkout-assignment select:focus-visible,
 .sport-billing-period input:focus-visible { outline: 2px solid #b41414; outline-offset: 3px; }
-.sport-checkout-promo { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
-.sport-checkout-promo label { flex: 1 1 12rem; min-width: 0; }
+.sport-checkout-promo label { min-width: 0; }
 .sport-checkout-promo .btn { min-height: 48px; }
 .sport-gift-form label:has(input[type="checkbox"]) { display: flex; align-items: center; gap: 10px; }
 .sport-gift-form input[type="checkbox"] { width: auto; }
@@ -1206,6 +1205,14 @@ body:has(.sparta-header) .modal-box:has(.sport-booking-form) > .m-title {
 .sparta-cabinet-brand img { width: 38px; height: 38px; object-fit: contain; border-radius: 50%; }
 .sparta-cabinet-brand i { font-style: normal; color: #aaa; padding-inline: 5px; }
 .sparta-cabinet-header .btn { min-height: 40px; padding-inline: 16px; }
+.sparta-cabinet-links { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.sparta-partners { padding: clamp(24px, 5vw, 64px) var(--px); background: #f6f6f4; color: #141414; }
+.sparta-partners h2 { margin: 0 0 20px; font: 800 clamp(24px, 3vw, 36px)/1.1 var(--cond); }
+.sparta-partners ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 220px)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+.sparta-partners a { display: grid; gap: 12px; height: 100%; justify-items: center; padding: 16px; border: 1px solid #d6d5d1; background: #fff; color: inherit; text-align: center; text-decoration: none; overflow-wrap: anywhere; }
+.sparta-partners a:hover, .sparta-partners a:focus-visible { border-color: #141414; text-decoration: underline; }
+.sparta-partners img { display: block; width: 100%; height: 64px; object-fit: contain; }
 
 .sparta-prices .membership-option {
   min-height: 420px;
@@ -1287,6 +1294,7 @@ body:has(.sparta-header) .modal-box:has(.sport-booking-form) > .m-title {
 .sport-cabinet .account-card h2 { font-size: clamp(26px, 3vw, 38px); }
 .sport-cabinet .account-records { max-width: 100%; }
 .sport-cabinet .account-records > div,
+.sport-cabinet:not(.sparta-account.sport-public-checkout) :is(.sport-checkout-person, .sport-checkout-summary),
 .sport-cabinet .sport-membership-list > .sport-membership-record {
   display: grid;
   align-items: start;
@@ -1673,4 +1681,206 @@ body:has(.sparta-header) .modal-box:has(.sport-booking-form) > .m-title {
   .sport-overview-membership + .sport-cabinet-panel { border-top: 1px solid #b9b8b2; }
   .sport-cabinet-week li { grid-template-columns: auto minmax(0, 1fr); }
   .sport-cabinet-week li > .sport-booking-status { grid-column: 2; }
+}
+.sport-checkout-promo > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.sport-checkout-promo > form {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.sparta-account .account-card .sport-athlete-edit {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+.sparta-account .sport-athlete-edit label { flex: 1 1 84px; min-width: 0; width: auto; }
+.sparta-account .sport-athlete-edit label:first-child { flex-basis: 185px; }
+.sparta-account .account-card .sport-athlete-edit input { box-sizing: border-box; width: 100%; min-width: 0; flex: none; }
+.sparta-account .sport-athlete-edit > .btn { flex: 0 0 auto; align-self: flex-end; width: auto; min-height: 50px; }
+.sport-cabinet .account-records > .sparta-checkout-layout,
+.sparta-checkout-options, .sparta-checkout-parameters, .sparta-checkout-meta { display: contents; }
+
+.sparta-checkout-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 18px max(16px, calc((100% - 1120px) / 2));
+  border-bottom: 1px solid #e0e2e7;
+  background: #fff;
+  color: #141a22;
+  font: 700 16px/1.3 Inter, Arial, sans-serif;
+}
+.sparta-checkout-header a { display: inline-flex; align-items: center; gap: 12px; color: inherit; text-decoration: none; }
+.sparta-checkout-header a span { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 7px; color: #fff; background: #b9161c; }
+.sparta-checkout-header > span { color: #505b6b; font-size: 11px; letter-spacing: .08em; }
+.sparta-account.sport-public-checkout { padding-top: 0; background: #f4f5f7; color: #141a22; }
+.sparta-account.sport-public-checkout .account-page { box-sizing: border-box; max-width: 1152px; padding: 28px 16px 48px; background: transparent; }
+.sparta-account.sport-public-checkout .account-card { padding: 0; border: 0; background: transparent; }
+.sparta-checkout-back { display: inline-block; margin-bottom: 18px; color: #b9161c; font-weight: 700; text-decoration: none; }
+.sparta-checkout-back:hover { text-decoration: underline; }
+.sparta-account.sport-public-checkout .sport-cabinet-title h1 {
+  margin: 0; font: 800 clamp(29px, 4vw, 44px)/1.08 Inter, Arial, sans-serif; letter-spacing: -.035em; text-transform: none;
+}
+.sparta-account.sport-public-checkout .sport-cabinet-title p { max-width: 100%; margin: 8px 0 0; color: #505b6b; }
+.sparta-account.sport-public-checkout .account-records > .sparta-checkout-layout:has(.sport-checkout-person) {
+  display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 24px; align-items: start;
+  margin: 0; padding: 0; border: 0; background: transparent;
+}
+.sparta-account.sport-public-checkout :is(.sparta-checkout-options, .sparta-checkout-layout > .sport-checkout-summary) {
+  display: grid; min-width: 0; gap: 12px; padding: 23px; border: 1px solid #e0e2e7; border-radius: 15px; background: #fff;
+}
+.sparta-account.sport-public-checkout .sparta-checkout-layout:not(:has(.sport-checkout-person)) .sparta-checkout-options { display: none; }
+.sparta-account.sport-public-checkout .sport-checkout-person { border: 0; background: transparent; }
+.sparta-account.sport-public-checkout .account-card :is(.sparta-checkout-step, .sport-checkout-summary h2) {
+  margin: 0; font: 750 20px/1.25 Inter, Arial, sans-serif; text-transform: none; letter-spacing: -.015em;
+}
+.sparta-account.sport-public-checkout .account-card .sport-checkout-summary h2 { font-size: 23px; }
+.sparta-checkout-step { display: flex; align-items: center; gap: 10px; }
+.sparta-checkout-step span { display: grid; place-items: center; flex: 0 0 28px; height: 28px; border-radius: 50%; background: #fff0ef; color: #b9161c; font-size: 13px; }
+.sparta-account.sport-public-checkout .account-card .sparta-checkout-training { border-top: 1px solid #e0e2e7; padding-top: 16px; }
+.sparta-account.sport-public-checkout .sport-participant-picker { max-width: none; margin: 12px 0 0; }
+.sparta-account.sport-public-checkout .sport-participant-picker .sport-participant-avatar,
+.sparta-account.sport-public-checkout .sport-participant-picker strong { display: none; }
+.sparta-account.sport-public-checkout :is(.sport-participant-picker select, .sparta-checkout-parameters select) {
+  box-sizing: border-box; width: 100%; min-width: 0; min-height: 48px; padding: 8px 12px;
+  border: 1px solid #c9cfd9; border-radius: 8px; background: #fff; color: #141a22; font: 400 14px/1.3 Inter, Arial, sans-serif;
+}
+.sparta-account.sport-public-checkout :is(.sport-participant-caption, .sparta-checkout-parameters label) { color: #505b6b; font-size: 13px; font-weight: 650; }
+.sparta-account.sport-public-checkout .sparta-checkout-parameters { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 12px; }
+.sparta-account.sport-public-checkout .sparta-checkout-parameters > .sport-billing-period { flex: 1 1 160px; margin: 0; padding: 0; border: 0; }
+.sparta-account.sport-public-checkout .sparta-checkout-parameters > .sport-checkout-assignment { flex-grow: 2; grid-template-columns: minmax(0, 1fr); }
+.sparta-account.sport-public-checkout .sparta-checkout-parameters label { display: grid; gap: 4px; padding: 0; border: 0; }
+.sparta-account.sport-public-checkout :is(.sparta-checkout-parameters p, .sparta-checkout-venue) { max-width: none; margin: 0; padding: 8px 10px; border-radius: 7px; background: #f4f5f7; }
+.sparta-account.sport-public-checkout .sport-checkout-promo { padding-top: 12px; border-top: 1px solid #e0e2e7; color: #b9161c; }
+.sparta-account.sport-public-checkout .sport-checkout-promo form { margin: 12px 0 0; }
+.sparta-account.sport-public-checkout .sparta-checkout-meta { display: grid; gap: 7px; padding: 12px; border-radius: 8px; background: #f4f5f7; }
+.sparta-checkout-meta > span { display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, 3fr); gap: 8px; font-size: 13px; }
+.sparta-checkout-meta b { text-align: right; overflow-wrap: anywhere; }
+.sparta-account.sport-public-checkout .sport-checkout-summary > .admin-secondary { justify-self: start; min-height: 28px; padding: 3px 0; border: 0; color: #b9161c; font-size: 13px; }
+.sparta-account.sport-public-checkout .sport-checkout-summary > .admin-secondary:hover { background: transparent; text-decoration: underline; }
+.sparta-checkout-total { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding-top: 12px; border-top: 1px solid #e0e2e7; }
+.sparta-checkout-total strong { font-size: clamp(26px, 3vw, 34px); letter-spacing: -.03em; overflow-wrap: anywhere; }
+.sparta-account.sport-public-checkout .sport-checkout-primary { width: 100%; min-height: 50px; border-radius: 8px; background: #b9161c; text-transform: none; }
+.sparta-account.sport-public-checkout .sport-checkout-primary:hover { background: #98141a; }
+.sparta-account.sport-public-checkout .sparta-checkout-next { text-align: center; color: #505b6b; }
+@media (max-width: 760px) {
+  .sparta-account.sport-public-checkout .account-records > .sparta-checkout-layout:has(.sport-checkout-person) { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .sparta-account.sport-public-checkout :is(.sparta-checkout-options, .sparta-checkout-layout > .sport-checkout-summary) { padding: 15px; }
+  .sparta-account.sport-public-checkout .sparta-checkout-parameters > .sport-billing-period { flex-basis: 100%; }
+}
+
+/* Athlete cabinet */
+.sparta-athlete-header { background: #15181d; }
+.sparta-athlete-header .sparta-cabinet-brand img { width: 30px; height: 30px; }
+.sparta-athlete-header .sparta-cabinet-links { align-items: center; gap: 12px; }
+.sparta-back-to-club { font-size: 13px; }
+.sparta-dashboard { background: #f4f5f7; color: #15181d; }
+.sparta-dashboard.sparta-account:not(.sport-public-checkout) .account-card {
+  grid-template-columns: 228px minmax(0, 1fr);
+  column-gap: clamp(20px, 2.8vw, 36px);
+  padding-right: clamp(16px, 2.8vw, 36px);
+}
+.sparta-dashboard.sparta-account:not(.sport-public-checkout) .sport-cabinet-title {
+  display: block;
+  padding: 32px 0 22px;
+}
+.sparta-dashboard .sport-cabinet-title > span { color: #b9161c; }
+.sparta-dashboard .sport-cabinet-title h1 {
+  margin: 8px 0;
+  font: 800 clamp(29px, 3.4vw, 44px)/1.08 Inter, Arial, sans-serif;
+  letter-spacing: -.04em;
+  text-transform: none;
+}
+.sparta-dashboard .sport-cabinet-title p { margin: 0; color: #505b6b; }
+.sparta-dashboard .sport-cabinet-sidebar { padding: 16px; background: #fff; border-color: #e0e2e7; }
+.sparta-dashboard.sparta-account:not(.sport-public-checkout) .sport-participant-picker {
+  padding: 12px;
+  background: #f4f5f7;
+  border: 1px solid #e0e2e7;
+  border-radius: 9px;
+}
+.sparta-dashboard.sparta-account:not(.sport-public-checkout) .sport-cabinet-sidebar .filters .btn {
+  min-height: 45px;
+  border: 0;
+  border-radius: 7px;
+  color: #15181d;
+  font-size: 13px;
+  text-transform: none;
+}
+#root .sparta-dashboard .sport-cabinet-sidebar .filters .btn[aria-pressed="true"] { background: #fff0ef; color: #b9161c; }
+.sparta-dashboard .account-records > :is(.sport-cabinet-overview-top, .sport-cabinet-overview-bottom) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 20px;
+  border: 0;
+  background: transparent;
+}
+.sparta-dashboard .account-records > .sport-cabinet-overview-bottom { grid-template-columns: minmax(0, 1fr); }
+.sparta-dashboard .account-records :is(.sport-cabinet-panel, .sport-cabinet-hero, .sport-overview-membership, .sport-profile-card) {
+  box-sizing: border-box;
+  min-height: 0;
+  padding: 22px;
+  border: 1px solid #e0e2e7;
+  border-radius: 14px;
+  background: #fff;
+  color: #15181d;
+}
+.sparta-dashboard .account-records .sport-overview-membership { order: 1; background: #fcf8f8; gap: 12px; }
+.sparta-dashboard .sport-overview-membership header,
+.sparta-dashboard .sport-cabinet-pass-end :is(p, small) { color: #505b6b; }
+.sparta-dashboard .sport-cabinet-kicker,
+.sparta-dashboard .sport-overview-membership header { margin: 0 0 10px; font-size: 12px; letter-spacing: 0; text-transform: none; }
+.sparta-dashboard .account-card .account-records h2 {
+  max-width: none;
+  margin: 0 0 10px;
+  font: 750 clamp(21px, 2.3vw, 28px)/1.2 Inter, Arial, sans-serif;
+  letter-spacing: -.025em;
+  text-transform: none;
+}
+.sparta-dashboard .account-records > :is(.sport-cabinet-panel, .sport-cabinet-hero) { margin-bottom: 18px; }
+.sparta-dashboard .sport-cabinet-hero > p { margin: 0 0 14px; }
+.sparta-dashboard .account-records .btn,
+.sparta-dashboard .sport-cabinet-link,
+.sparta-dashboard .sport-cabinet-pass-end a {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  width: fit-content; min-height: 44px; padding: 8px 14px; border-radius: 7px;
+  font: 700 13px/1.3 Inter, Arial, sans-serif; text-transform: none; text-decoration: none; white-space: normal;
+}
+.sparta-dashboard .sport-cabinet-link,
+.sparta-dashboard .sport-cabinet-pass-end a { border: 1px solid #e0e2e7; color: #15181d; background: #fff; }
+.sparta-dashboard .sport-cabinet-overview-top .sport-cabinet-link,
+.sparta-dashboard .account-records > .sport-cabinet-hero .btn { border-color: #b9161c; color: #fff; background: #b9161c; }
+.sparta-dashboard .sport-cabinet-pass-end a { justify-self: start; }
+.sparta-dashboard .sport-profile-card { margin: 0 0 18px; }
+.sparta-dashboard .sport-profile-actions { border-top: 1px solid #e0e2e7; padding-top: 14px; }
+.sparta-dashboard .sport-membership-record,
+.sparta-dashboard .account-records > details { border-radius: 12px; background: #fff; }
+.sparta-dashboard .account-records > details { border: 1px solid #e0e2e7; padding: 16px; }
+@media (max-width: 960px) {
+  .sparta-dashboard.sparta-account:not(.sport-public-checkout) .account-card { padding: 0 16px 76px; }
+  .sparta-dashboard.sparta-account:not(.sport-public-checkout) .sport-cabinet-title { padding: 18px 0 16px; }
+  .sparta-dashboard .sport-cabinet-title > span { display: none; }
+  .sparta-dashboard .sport-cabinet-sidebar { margin-inline: 0; padding: 14px 0 0; border: 0; background: transparent; }
+  .sparta-dashboard.sparta-account:not(.sport-public-checkout) .sport-participant-picker { background: #fff; }
+  .sparta-dashboard.sparta-account:not(.sport-public-checkout) .sport-cabinet-sidebar .filters {
+    position: fixed; z-index: 8; inset: auto 0 0; display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px; padding: 6px 8px max(6px, env(safe-area-inset-bottom));
+    border-top: 1px solid #e0e2e7; background: #fff;
+  }
+  .sparta-dashboard.sparta-account:not(.sport-public-checkout) .sport-cabinet-sidebar .filters .btn {
+    justify-content: center; padding: 6px 2px; min-height: 48px; font-size: 11px;
+  }
+  .sparta-dashboard .sport-cabinet-count { display: none; }
+  .sparta-dashboard .account-records > .sport-cabinet-overview-top { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .sparta-dashboard .account-records :is(.sport-cabinet-panel, .sport-cabinet-hero, .sport-overview-membership, .sport-profile-card) { padding: 15px; }
+  .sparta-athlete-header nav { gap: 8px; align-items: center; }
+  .sparta-athlete-header .sparta-cabinet-brand { flex-basis: auto; }
 }

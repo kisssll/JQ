@@ -177,6 +177,33 @@ if [ "${ENV_NAME}" = "staging" ]; then
         exit 1
     fi
     echo "[deploy:staging] все прежние записи на месте ($(wc -l < "$snapshot_dir/bookings.before"))"
+elif [ "${ENV_NAME}" = "prod" ]; then
+    echo "[deploy:prod] резервная копия PostgreSQL перед миграциями..."
+    db_config=$("${COMPOSE[@]}" run --rm --no-deps app python -c '
+from app.core.config import settings
+for value in (settings.POSTGRES_HOST, settings.POSTGRES_PORT, settings.POSTGRES_USER,
+              settings.POSTGRES_DB, settings.POSTGRES_PASSWORD, settings.POSTGRES_SSLMODE or "prefer"):
+    print(value)
+')
+    mapfile -t db_fields <<< "$db_config"
+    if [ "${#db_fields[@]}" -ne 6 ] || [ -z "${db_fields[0]}" ] || [ -z "${db_fields[3]}" ]; then
+        echo "[deploy:prod] не удалось определить параметры PostgreSQL" >&2
+        exit 1
+    fi
+    backup_dir="$HOME/.rumi-prod-backups"
+    install -d -m 700 "$backup_dir"
+    backup_file=$(umask 077; mktemp "$backup_dir/prod-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXXXX.partial")
+    trap 'rm -f -- "$backup_file"' EXIT
+    PGPASSWORD="${db_fields[4]}" PGSSLMODE="${db_fields[5]}" \
+        pg_dump --format=custom --file="$backup_file" --host="${db_fields[0]}" \
+        --port="${db_fields[1]}" --username="${db_fields[2]}" --dbname="${db_fields[3]}"
+    unset db_config db_fields
+    pg_restore --file=/dev/null "$backup_file"
+    backup_final="${backup_file%.partial}.dump"
+    mv -- "$backup_file" "$backup_final"
+    trap - EXIT
+    echo "[deploy:prod] резервная копия проверена: ${backup_final##*/}"
+    "${COMPOSE[@]}" run --rm -e PROD_BACKUP_VERIFIED=1 app alembic upgrade head
 else
     "${COMPOSE[@]}" run --rm app alembic upgrade head
 fi

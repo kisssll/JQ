@@ -1,3 +1,4 @@
+import { PhoneInput } from "./PhoneInput";
 import { useEffect, useState } from "react";
 import type { Coach } from "./App";
 import { sportRequest } from "./admin-api";
@@ -5,16 +6,18 @@ import AdminDialog from "./AdminDialog";
 
 export type PanelOptions = { order: string[]; hidden: string[]; trials: "new" | "all" | "unscheduled";
   payments: "all" | "paid" | "pending" | "review" | "outstanding" | "received"; clients: "active" | "trial" };
+export type ClubPartner = { name: string; website_url: string; logo_url: string };
 export type ClubProfile = {
   name: string; city: string; description: string;
   phone: string | null; address?: string | null; email?: string | null;
   logo_url?: string | null; cover_url?: string | null;
   vk_url?: string | null; telegram_url?: string | null; allow_time_requests?: boolean;
   panel_settings?: PanelOptions;
+  partners?: ClubPartner[] | null;
   track_attendance?: boolean;
 };
 
-export type CheckoutSettings = { assignment: boolean; variants?: number[]; base_lessons?: number; coaches?: number[]; venues?: number[] };
+export type CheckoutSettings = { assignment: boolean; variants: number[]; coaches: number[]; venues: number[]; base_lessons?: number; duration_days?: number | null };
 type SiteItem = {
   is_active?: boolean;
   checkout_settings?: CheckoutSettings;
@@ -30,6 +33,7 @@ export type SiteCatalog = Record<SiteSection, SiteItem[]>;
 export const EMPTY_SITE_CATALOG: SiteCatalog = { venues: [], disciplines: [], plans: [], gallery: [] };
 const SITE_SECTION_PATHS: Record<SiteSection, string> = { venues: "gyms", disciplines: "disciplines", plans: "prices", gallery: "gallery" };
 const SECTION_LABELS: Record<SiteSection, string> = { venues: "Залы", disciplines: "Направления", plans: "Цены и абонементы", gallery: "Галерея" };
+const PLAN_KIND_LABELS = { group: "Групповой", trial: "Пробное", individual: "Индивидуальное" } as const;
 
 async function uploadSitePhoto(slug: string, fields: FormData, name: string): Promise<string | null> {
   const file = fields.get(`${name}_file`);
@@ -69,13 +73,75 @@ function saveJson<T>(slug: string, path: string, body: object) {
   });
 }
 
+export function ClubPartners({ slug, partners, onSaved }: {
+  slug: string; partners: ClubPartner[]; onSaved: (profile: ClubProfile) => void;
+}) {
+  const [editing, setEditing] = useState<number | "new">();
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState("");
+  const selected = typeof editing === "number" ? partners[editing] : undefined;
+
+  async function save(nextPartners: () => ClubPartner[] | Promise<ClubPartner[]>) {
+    setSaving(true);
+    setMessage("");
+    try {
+      const result = await saveJson<{ organization: ClubProfile }>(slug, "/manage/profile", { partners: await nextPartners() });
+      onSaved(result.organization);
+      setEditing(undefined);
+      setMessage("Партнёры обновлены.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Не удалось сохранить партнёров.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return <section className="admin-editor">
+    <div className="adm-top">
+      <p className="admin-hint">Партнёры из этого списка появятся на главной странице «Спарты».</p>
+      <button className="btn btn-black" type="button" disabled={saving || partners.length >= 20} onClick={() => { setMessage(""); setEditing("new"); }}>Добавить партнёра</button>
+    </div>
+    {!partners.length && <p>Партнёры пока не добавлены.</p>}
+    {partners.map((partner, index) => <div className="admin-partner-row" key={index}>
+      <img src={partner.logo_url} alt="" />
+      <a href={partner.website_url} target="_blank" rel="noopener noreferrer">{partner.name}</a>
+      <div className="admin-form-actions">
+        <button type="button" className="admin-secondary" disabled={saving} onClick={() => { setMessage(""); setEditing(index); }}>Изменить</button>
+        <button type="button" className="admin-secondary" disabled={saving} onClick={() => {
+          if (window.confirm(`Убрать «${partner.name}» с сайта клуба?`)) void save(() => partners.filter((_, n) => n !== index));
+        }}>Удалить</button>
+      </div>
+    </div>)}
+    {editing === undefined && message && <p role="status">{message}</p>}
+    {editing !== undefined && <AdminDialog title={selected ? "Изменить партнёра" : "Новый партнёр"} busy={saving} onClose={() => setEditing(undefined)}>
+      <form className="admin-editor-grid" onSubmit={(event) => {
+        event.preventDefault();
+        const fields = new FormData(event.currentTarget);
+        void save(async () => {
+          const logo = await uploadSitePhoto(slug, fields, "logo_url") || selected?.logo_url;
+          if (!logo) throw new Error("Загрузите логотип партнёра.");
+          const partner = { name: String(fields.get("name") ?? "").trim(), website_url: String(fields.get("website_url") ?? "").trim(), logo_url: logo };
+          return editing === "new" ? [...partners, partner] : partners.map((item, index) => index === editing ? partner : item);
+        });
+      }}>
+        <label>Название<input name="name" required maxLength={120} defaultValue={selected?.name} /></label>
+        <label>Ссылка на сайт<input type="url" name="website_url" required maxLength={2083} defaultValue={selected?.website_url} placeholder="https://example.ru" /></label>
+        <label>Логотип<input type="file" name="logo_url_file" accept="image/*,.heic,.heif" required={!selected} /></label>
+        {selected && <img className="admin-partner-logo" src={selected.logo_url} alt={selected.name} />}
+        {message && <p className="admin-editor-wide" role="alert">{message}</p>}
+        <button className="btn btn-black" type="submit" disabled={saving}>{saving ? "Сохраняем…" : "Сохранить"}</button>
+      </form>
+    </AdminDialog>}
+  </section>;
+}
+
 export function ClubSettings({ slug, profile, catalog, onSaved, onCatalogSaved }: {
   slug: string; profile: ClubProfile; catalog: SiteCatalog; onSaved: (value: ClubProfile) => void; onCatalogSaved: (value: SiteCatalog) => void;
 }) {
   const [status, setStatus] = useState("");
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState(false);
-  return <section><h1 className="adm-h">Сайт клуба</h1>
+  return <section>
     <p><a href={`/sport/${encodeURIComponent(slug)}`} target="_blank" rel="noreferrer">Открыть главную страницу ↗</a></p>
     <section className="admin-editor">
       <div className="admin-site-item"><h2 className="adm-sub">О клубе</h2><button className="admin-secondary" type="button" onClick={() => { setStatus(""); setEditing(true); }}>Изменить</button></div>
@@ -115,7 +181,7 @@ export function ClubSettings({ slug, profile, catalog, onSaved, onCatalogSaved }
       <fieldset disabled={saving}><div className="admin-editor-grid">
         <label>Название<input name="name" defaultValue={profile.name} required minLength={2} maxLength={160} /></label>
         <label>Адрес<input name="address" defaultValue={profile.address ?? ""} maxLength={300} /></label>
-        <label>Телефон<input name="phone" type="tel" defaultValue={profile.phone ?? ""} maxLength={24} /></label>
+        <label>Телефон<PhoneInput name="phone" defaultValue={profile.phone ?? ""} /></label>
         <label>Электронная почта<input name="email" type="email" defaultValue={profile.email ?? ""} /></label>
         <label className="admin-editor-wide">Описание<textarea name="description" rows={5} maxLength={4000} defaultValue={profile.description} /></label>
         <label>Сообщество ВКонтакте<input name="vk_url" type="url" defaultValue={profile.vk_url ?? ""} placeholder="https://vk.com/..." maxLength={500} /></label>
@@ -189,9 +255,8 @@ export function ClubPaymentSettings({ slug }: { slug: string }) {
     return () => controller.abort();
   }, [slug]);
   return <section>
-    <h1 className="adm-h">Настройки оплаты</h1>
     {status && <p role="status">{status}</p>}
-    {settings && <form className="admin-editor" onChange={() => { setPreview([]); setPreviewError(""); }} onSubmit={async (event) => {
+    {settings && <form className="admin-editor payment-settings-editor" onChange={() => { setPreview([]); setPreviewError(""); }} onSubmit={async (event) => {
       event.preventDefault();
       const fields = new FormData(event.currentTarget);
       setBusy(true);
@@ -302,6 +367,18 @@ export function ClubPaymentSettings({ slug }: { slug: string }) {
   </section>;
 }
 
+function PlanDuration({ item }: { item?: SiteItem }) {
+  const [duration, setDuration] = useState(item?.checkout_settings?.duration_days ? "days" : item?.monthly || !item ? "month" : "legacy");
+  return <>
+    <label>Срок действия<select name="duration" value={duration} onChange={(event) => setDuration(event.target.value)}>
+      <option value="month">До конца календарного месяца</option>
+      <option value="days">Количество дней с даты начала</option>
+      {item && duration === "legacy" && <option value="legacy">Текущий срок тарифа</option>}
+    </select></label>
+    {duration === "days" && <label>Дней действия<input type="number" name="duration_days" min={1} max={3650} defaultValue={item?.checkout_settings?.duration_days ?? 30} required /></label>}
+  </>;
+}
+
 export function SiteCatalogEditor({ slug, catalog, onSaved, sections }: {
   slug: string; catalog: SiteCatalog; onSaved: (value: SiteCatalog) => void; sections: SiteSection[];
 }) {
@@ -315,10 +392,6 @@ export function SiteCatalogEditor({ slug, catalog, onSaved, sections }: {
   const [assignments, setAssignments] = useState<{ coachId: number; coach: string; venueId: number; gym: string }[]>();
   const [assignmentError, setAssignmentError] = useState("");
   const [assignmentRequired, setAssignmentRequired] = useState(false);
-  useEffect(() => {
-    setAssignmentRequired(editor?.section === "plans"
-      && (editor.item?.checkout_settings?.assignment ?? (slug === "sparta" && editor.item?.code !== "unlimited")));
-  }, [editor, slug]);
   useEffect(() => {
     if (editor?.section !== "plans") return;
     const controller = new AbortController();
@@ -347,7 +420,7 @@ export function SiteCatalogEditor({ slug, catalog, onSaved, sections }: {
       ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
     });
     try {
-      onSaved(await sportRequest<SiteCatalog>(slug, "/manage"));
+      onSaved(await sportRequest<SiteCatalog>(slug, "/manage?include_payments=false&include_hidden_plans=true"));
       return "Изменения сохранены.";
     } catch {
       return "Изменения сохранены. Обновите страницу, чтобы увидеть актуальный список.";
@@ -375,15 +448,27 @@ export function SiteCatalogEditor({ slug, catalog, onSaved, sections }: {
     {sections.map((section) => [section, SECTION_LABELS[section]] as const).map(([section, title]) => <div className="admin-editor" key={section}>
       <div className="admin-site-item"><h2 className="adm-sub">{title}</h2><a href={`/sport/${encodeURIComponent(slug)}/${SITE_SECTION_PATHS[section]}`} target="_blank" rel="noreferrer">Открыть страницу ↗</a><button className="admin-secondary" disabled={busy || !!editor || (section === "gallery" && catalog.gallery.length >= 16)} onClick={() => { setMessage(""); setKindOverride(undefined); setEditor({ section }); }}>Добавить</button></div>
       {section === "gallery" && <p className="admin-hint">{catalog.gallery.length} из 16 фото · файл до 5 МБ</p>}
-      <div className="admin-site-photo-strip">{catalog[section].map((item) => <div className="admin-site-item" key={item.id}>
+      {section === "plans" && !catalog.plans.length && <p className="admin-hint">Абонементов пока нет.</p>}
+      <div className={section === "plans" ? "admin-plan-list" : "admin-site-photo-strip"}>{catalog[section].map((item) => <div className="admin-site-item" key={item.id}>
         {(item.image_url || item.photo_url) && <img className="admin-site-thumb" src={item.image_url || item.photo_url || ""} alt="" loading="lazy" />}
-        <span>{item.name || item.caption || item.alt_text || "Фотография"}</span>
+        {section === "plans" ? <>
+          <div className="admin-plan-identity">
+            <strong>{item.name}</strong>
+            <small>{[
+              item.booking_kind && PLAN_KIND_LABELS[item.booking_kind],
+              item.checkout_settings?.duration_days ? `${item.checkout_settings.duration_days} дн.` : item.monthly && "До конца месяца",
+              !!item.checkout_settings?.variants?.length && `Занятий: ${item.checkout_settings.variants.join(", ")}`,
+            ].filter(Boolean).join(" · ")}</small>
+          </div>
+          <strong className="admin-plan-price">{item.price?.toLocaleString("ru-RU")} ₽</strong>
+          <span className="admin-plan-publication" data-published={item.is_active !== false}>{item.is_active === false ? "Скрыт" : "На сайте"}</span>
+        </> : <span>{item.name || item.caption || item.alt_text || "Фотография"}</span>}
         <div className="admin-form-actions">
           <button className="admin-secondary" disabled={busy || !!editor} onClick={() => { setMessage(""); setKindOverride(undefined); setEditor({ section, item }); }}>Изменить</button>
           {section === "venues" && <button className="admin-secondary" type="button" onClick={() => setGalleryVenueId(item.id)}>Фото · {item.photos?.length ?? (item.photo_url ? 1 : 0)} из 10</button>}
-          <button className="admin-text-button" disabled={busy || !!editor} onClick={() => {
+          {(section !== "plans" || item.is_active !== false) && <button className="admin-text-button" disabled={busy || !!editor} onClick={() => {
             if (window.confirm("Убрать эту карточку с сайта?")) void perform(() => mutate(`${section}/${item.id}`, "DELETE"));
-          }}>Убрать с сайта</button>
+          }}>Убрать с сайта</button>}
         </div>
       </div>)}
       </div>
@@ -403,24 +488,29 @@ export function SiteCatalogEditor({ slug, catalog, onSaved, sections }: {
             ? { image_url: await uploadSitePhoto(slug, fields, "image_url"), alt_text: value("alt_text"), caption: value("caption"), sort_order: Number(value("sort_order")) }
             : section === "plans"
               ? (() => {
-                  let checkoutSettings: CheckoutSettings | undefined;
-                  if (planKind === "group" && fields.has("base_lessons")) {
-                    const rawVariants = value("variants").split(/[,\s]+/).filter(Boolean);
-                    const variants = rawVariants.map(Number);
-                    const baseLessons = Number(value("base_lessons"));
-                    if (rawVariants.some((entry, index) => !/^\d+$/.test(entry) || !Number.isInteger(variants[index]) || variants[index] < 1 || variants[index] > 1000)
-                      || new Set(variants).size !== variants.length) {
-                      throw new Error("Укажите варианты занятий числами от 1 до 1000 без повторов.");
-                    }
-                    if (!Number.isInteger(baseLessons) || baseLessons < 1 || baseLessons > 1000) {
-                      throw new Error("Базовое число занятий должно быть от 1 до 1000.");
-                    }
-                    checkoutSettings = {
-                      assignment: fields.has("assignment"), variants, base_lessons: baseLessons,
-                      coaches: fields.getAll("coaches").map(Number), venues: fields.getAll("venues").map(Number),
-                    };
+                  const raw = value("variants").split(/[\s,]+/).filter(Boolean);
+                  const variants = raw.map(Number);
+                  if (raw.some((entry) => !/^\d+$/.test(entry)) || variants.some((count) => count < 1 || count > 1000)
+                    || variants.length > 100 || variants.length !== new Set(variants).size) {
+                    throw new Error("Укажите до 100 вариантов числа занятий от 1 до 1000 без повторов.");
                   }
-                  return { name: value("name"), price: Number(value("price")), unit: value("unit"), items: value("items").split(/\r?\n/).map(line => line.trim()).filter(Boolean), code: item?.code ?? crypto.randomUUID(), featured: item?.featured ?? false, booking_kind: value("booking_kind"), service_ids: fields.getAll("service_ids").map(Number), monthly: fields.get("monthly") === "on", checkout_settings: checkoutSettings ?? null, ...(slug === "sparta" ? { is_active: fields.has("is_active") } : {}) };
+                  const duration = value("duration");
+                  const base = variants.length === 1 ? variants[0] : Number(value("base_lessons")) || 12;
+                  return {
+                    name: value("name"), price: Number(value("price")),
+                    unit: duration === "month" ? "за месяц" : duration === "days" ? `${value("duration_days")} дн.` : item?.unit || (planKind !== "group" ? "за занятие" : ""),
+                    items: value("items").split(/\r?\n/).map(line => line.trim()).filter(Boolean),
+                    code: item?.code ?? crypto.randomUUID(), featured: item?.featured ?? false,
+                    booking_kind: planKind, service_ids: fields.getAll("service_ids").map(Number),
+                    monthly: duration === "month" || (!duration && !!item?.monthly),
+                    is_active: fields.has("is_active"),
+                    checkout_settings: fields.has("duration") ? {
+                      assignment: fields.has("assignment"), variants, base_lessons: base,
+                      duration_days: duration === "days" ? Number(value("duration_days")) : null,
+                      coaches: assignments ? fields.getAll("coaches").map(Number) : item?.checkout_settings?.coaches ?? [],
+                      venues: assignments ? fields.getAll("venues").map(Number) : item?.checkout_settings?.venues ?? [],
+                    } : null,
+                  };
                 })()
               : { name: value("name"), description: value("description"),
                   ...(section === "venues" ? { address: value("address"), hours: value("hours") } : { level: item?.level ?? "", photo_url: await uploadSitePhoto(slug, fields, "photo_url") }) };
@@ -430,33 +520,34 @@ export function SiteCatalogEditor({ slug, catalog, onSaved, sections }: {
       }}>
         <fieldset disabled={busy}>
           <div className="admin-editor-grid">
-            {section !== "gallery" && field("name", "Название", editor.item?.name, true, section === "venues" ? 160 : 120)}
+            {section !== "gallery" && field("name", section === "plans" ? "Название абонемента" : "Название", editor.item?.name, true, section === "venues" ? 160 : 120)}
             {section === "venues" && <>{field("address", "Адрес", editor.item?.address, true, 300)}{field("hours", "Часы работы", editor.item?.hours)}</>}
             {(section === "venues" || section === "disciplines") && <>
               <label>Описание<textarea name="description" rows={3} maxLength={2000} defaultValue={editor.item?.description} /></label>
               {section === "disciplines" && <SitePhotoField name="photo_url" label="Фото карточки" url={editor.item?.photo_url} />}
             </>}
             {section === "plans" && <>
-              {slug === "sparta" && <label><input type="checkbox" name="is_active" defaultChecked={editor.item?.is_active !== false}/>Опубликовать на странице цен</label>}
-              <label>Цена, ₽<input type="number" name="price" min={0} max={2147483647} required defaultValue={editor.item?.price} /></label>
-              {field("unit", "Подпись цены", editor.item?.unit, false, 80)}
-              <label>Сценарий записи<select name="booking_kind" value={planKind} onChange={(event) => setKindOverride(event.target.value)}>
+              <label>Тип абонемента<select name="booking_kind" value={planKind} onChange={(event) => setKindOverride(event.target.value)}>
                 <option value="group">Групповая</option><option value="trial">Пробная</option><option value="individual">Индивидуальная</option>
               </select></label>
-              {planKind === "group" && !/сертификат/i.test(editor.item?.name || "") && <fieldset className="admin-plan-conditions admin-editor-wide">
-                <legend>Условия покупки</legend>
-                <label><input type="checkbox" name="assignment" checked={assignmentRequired} onChange={(event) => setAssignmentRequired(event.target.checked)} />При оформлении выбрать тренера и зал</label>
-                <label>Базовое число занятий<input type="number" name="base_lessons" min={1} max={1000} required defaultValue={editor.item?.checkout_settings?.base_lessons ?? 12} /></label>
-                <p className="admin-hint">Цена указана за базовое число занятий. Варианты для клиента рассчитываются пропорционально ему.</p>
-                <label>Варианты пакета, через запятую (пусто — без выбора количества)<input name="variants" defaultValue={editor.item?.checkout_settings?.variants?.join(", ") ?? (slug === "sparta" && editor.item?.code === "base" ? "3, 6, 8, 12" : "")} placeholder="Например: 4, 8, 12" /></label>
-                {assignmentError && <p role="alert">{assignmentError}</p>}
-                {assignments && <fieldset disabled={!assignmentRequired}><fieldset><legend>Доступные тренеры (пустой выбор — все)</legend>
+              {planKind === "group" && !/сертификат/i.test(editor.item?.name || "") ? <>
+                <PlanDuration item={editor.item} />
+                <label>Количество занятий<input name="variants" defaultValue={editor.item?.checkout_settings?.variants?.join(", ") ?? (slug === "sparta" && editor.item?.code === "base" ? "3, 6, 8, 12" : "")} placeholder="Пусто — безлимит. Например: 4, 8, 12" /></label>
+                <label>За сколько занятий указана цена<input type="number" name="base_lessons" min={1} max={1000} defaultValue={editor.item?.checkout_settings?.base_lessons ?? 12} required /></label>
+              </> : <p className="admin-hint">Одно занятие по записи.</p>}
+              <label>Цена, ₽<input type="number" name="price" min={0} max={2147483647} required defaultValue={editor.item?.price} /></label>
+              <label className="admin-editor-wide">Описание<textarea name="items" rows={3} defaultValue={editor.item?.items?.join("\n")} /></label>
+              <label><input type="checkbox" name="is_active" defaultChecked={editor.item?.is_active !== false}/>Показывать на сайте</label>
+              {planKind === "group" && !/сертификат/i.test(editor.item?.name || "") && <details className="admin-plan-conditions admin-editor-wide">
+                <summary>Тренеры и залы</summary>
+                <label><input type="checkbox" name="assignment" defaultChecked={editor.item?.checkout_settings?.assignment ?? (slug === "sparta" && editor.item?.code !== "unlimited")}/>При покупке выбрать тренера и зал</label>
+                {assignments && <><fieldset><legend>Доступные тренеры (по умолчанию все)</legend>
                   {[...new Map(assignments.map(a => [a.coachId,a])).values()].map(a => <label key={a.coachId}><input type="checkbox" name="coaches" value={a.coachId}
                     defaultChecked={editor.item?.checkout_settings?.coaches?.includes(a.coachId)}/>{a.coach}</label>)}</fieldset>
                   <fieldset><legend>Доступные залы (пустой выбор — все)</legend>
                   {[...new Map(assignments.map(a => [a.venueId,a])).values()].map(a => <label key={a.venueId}><input type="checkbox" name="venues" value={a.venueId}
-                    defaultChecked={editor.item?.checkout_settings?.venues?.includes(a.venueId)}/>{a.gym}</label>)}</fieldset></fieldset>}
-              </fieldset>}
+                    defaultChecked={editor.item?.checkout_settings?.venues.includes(a.venueId)}/>{a.gym}</label>)}</fieldset></>}
+              </details>}
               {planKind === "individual" && <fieldset>
                 <legend>Доступные услуги</legend>
                 {!services && <p>Загружаем услуги…</p>}
@@ -464,8 +555,6 @@ export function SiteCatalogEditor({ slug, catalog, onSaved, sections }: {
                 {services?.map((item) => <label key={item.id}><input type="checkbox" name="service_ids" value={item.id}
                   defaultChecked={editor.item?.service_ids?.includes(item.id)} />{item.name}{item.coach ? ` · ${item.coach}` : ""}</label>)}
               </fieldset>}
-              <label><input type="checkbox" name="monthly" defaultChecked={editor.item?.monthly ?? false} /> Месячный абонемент</label>
-              <label>Условия, по одному на строку<textarea name="items" rows={3} defaultValue={editor.item?.items?.join("\n")} /></label>
             </>}
             {section === "gallery" && <>
               {field("caption", "Подпись фотографии", editor.item?.caption, false, 200)}

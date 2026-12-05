@@ -1,23 +1,30 @@
-// static/src/js/phone-mask.js
-(function() {
-    function formatPhone(value) {
-        var d = (value || '').replace(/\D/g, '');
-        if (!d) return '';
-        if (d[0] === '8') d = '7' + d.slice(1);
-        else if (d[0] !== '7') d = '7' + d;
-        d = d.slice(0, 11);
-        var r = d.slice(1), out = '+7';
-        if (r.length) out += ' (' + r.slice(0, 3);
-        if (r.length >= 3) out += ') ' + r.slice(3, 6);
-        if (r.length >= 6) out += '-' + r.slice(6, 8);
-        if (r.length >= 8) out += '-' + r.slice(8, 10);
-        return out.replace(/[\s()\-]+$/, '');
-    }
+import { formatInput, nationalDigits } from './ru-phone.js';
 
-    document.querySelectorAll('.phone-input').forEach(function(inp) {
-        inp.addEventListener('input', function() {
-            inp.value = formatPhone(inp.value);
-        });
-        if (inp.value) inp.value = formatPhone(inp.value);
-    });
-})();
+function telephone(target) {
+    return target instanceof HTMLInputElement && target.type === 'tel' && !target.readOnly;
+}
+
+function prepare(input) {
+    input.placeholder = '+7 (___) ___-__-__';
+    input.autocomplete ||= 'tel';
+    // Pasted numbers may contain spaces and punctuation.
+    if (input.maxLength > 0 && input.maxLength < 32) input.maxLength = 32;
+    if (input.value === '+7') input.value = '';
+}
+
+function validate(input) {
+    input.setCustomValidity(input.value && nationalDigits(input.value).length !== 10
+        ? 'Введите 10 цифр номера после +7.' : '');
+}
+
+document.querySelectorAll('input[type="tel"]').forEach(input => {
+    if (telephone(input)) prepare(input);
+});
+document.addEventListener('focusin', event => {
+    if (telephone(event.target)) prepare(event.target);
+});
+document.addEventListener('input', event => {
+    if (!telephone(event.target)) return;
+    formatInput(event.target);
+    validate(event.target);
+}, true);
