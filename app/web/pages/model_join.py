@@ -9,6 +9,7 @@ model_looking_for, что и раньше: чекбоксы на сабмите 
 match_category_slugs.
 """
 from app.services.uploads import MAX_UPLOAD_BYTES
+from app.web.cities import city_options_html
 from app.web.components.escaping import e
 
 from app.web.components.header import render_header
@@ -29,6 +30,7 @@ def render_model_join_page(user, error: str | None = None, photos: list[dict] | 
 
     photo = getattr(user, "model_photo_url", None) or ""
     bio = getattr(user, "model_bio", "") or ""
+    city = getattr(user, "city", "") or ""
     looking_for = getattr(user, "model_looking_for", "") or ""
     selected_slugs = set(match_category_slugs(looking_for)) if looking_for else set()
 
@@ -84,6 +86,13 @@ def render_model_join_page(user, error: str | None = None, photos: list[dict] | 
                         <p id="modelJoinPhotoStatus" class="mj-feedback" role="status">{"Фото сохранено" if photo else ""}</p>
                     </div>
                 </div>
+                <div id="model-city" class="mj-city">
+                    <label class="r-field__label" for="modelJoinCity">Город</label>
+                    <select id="modelJoinCity" name="city" class="r-input custom-select city-select">
+                        <option value="" disabled{" selected" if not city else ""}>Выберите город</option>{city_options_html(city)}
+                    </select>
+                    <p class="mj-feedback">Этот же город используется в настройках аккаунта.</p>
+                </div>
                 <div class="mj-step-actions">
                     <button type="button" class="mj-next-btn mj-next" data-next="bio">Далее</button>
                 </div>
@@ -112,7 +121,7 @@ def render_model_join_page(user, error: str | None = None, photos: list[dict] | 
             <p id="modelJoinError" class="mj-feedback mj-error" role="alert"></p>
         </form>
 
-        <div class="card" style="padding:1.5rem;margin-top:1rem">
+        <div id="model-gallery" class="card" style="padding:1.5rem;margin-top:1rem">
             <h3 style="margin-bottom:0.5rem">Галерея (до 6 фото)</h3>
             <p class="text-muted" style="font-size:0.85rem;margin-bottom:1rem">Салоны увидят эти фото в вашей анкете — чем больше ракурсов, тем лучше.</p>
             <div id="modelGalleryGrid" class="model-gallery-grid">{gallery_cards}</div>
@@ -132,7 +141,9 @@ def render_model_join_page(user, error: str | None = None, photos: list[dict] | 
         .mj-feedback {{ margin:0.5rem 0 0; font-size:0.85rem; color:var(--color-muted) }}
         .mj-feedback:empty {{ display:none }}
         .mj-error {{ color:var(--color-danger) }}
-        #modelJoinForm {{ scroll-margin-top:calc(var(--site-header-height, 60px) + 1rem) }}
+        #modelJoinForm, #model-city, #model-gallery {{ scroll-margin-top:calc(var(--site-header-height, 60px) + 1rem) }}
+        .mj-city {{ margin-top:1rem; max-width:24rem }}
+        .mj-city select {{ width:100% }}
         .model-gallery-grid {{ display:flex; flex-wrap:wrap; gap:0.75rem }}
         .model-gallery-item {{ position:relative; width:96px; height:96px }}
         .model-gallery-item img {{ width:100%; height:100%; object-fit:cover; border-radius:var(--radius-16) }}

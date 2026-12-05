@@ -25,6 +25,7 @@ from app.services.model_matching_service import (
 )
 from app.services.notifications import notify_booking_cancelled, notify_booking_created, notify_model_match
 from app.services.uploads import UploadError, delete_stored, save_image
+from app.web.cities import RUSSIAN_CITIES
 
 router = APIRouter()
 
@@ -49,6 +50,7 @@ def _disable_legacy_model_billing(user: User) -> None:
 async def upsert_model_profile(
     bio: str = Form(""),
     looking_for: str = Form(""),
+    city: Optional[str] = Form(None),
     photo: Optional[UploadFile] = File(None),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -65,6 +67,10 @@ async def upsert_model_profile(
         select(User).where(User.id == current_user.id)
         .execution_options(populate_existing=True).with_for_update()
     )
+    if city is not None:
+        city = city.strip()
+        if city and city != current_user.city and city not in RUSSIAN_CITIES:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Выберите город из списка.")
     was_model = current_user.is_model
     old_photo = None
 
@@ -78,6 +84,8 @@ async def upsert_model_profile(
 
     current_user.is_model = True
     current_user.model_bio = bio or None
+    if city is not None:
+        current_user.city = city or None
     current_user.model_looking_for = looking_for or None
     _disable_legacy_model_billing(current_user)
     if not was_model:
