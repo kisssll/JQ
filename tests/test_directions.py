@@ -52,6 +52,8 @@ async def test_session_round_trip_and_logout(client, source, other):
 async def test_provider_uses_registered_callback_and_returns_to_club(client, monkeypatch, provider):
     monkeypatch.setattr(settings, provider.upper() + "_OAUTH_ENABLED", True)
     if provider == "vk":
+        await register_user(client, "+79991113568")
+        client.cookies.clear()
         _mock_vk(monkeypatch, {"phone": "79991113568", "first_name": "Тест"})
     else:
         _mock_yandex(monkeypatch, {"default_phone": {"number": "79991113568"}})
@@ -64,6 +66,65 @@ async def test_provider_uses_registered_callback_and_returns_to_club(client, mon
                                 follow_redirects=True)
     assert str(response.url) == SPORT + CLUB
     assert (await client.get(SPORT + "/api/v1/users/me")).json()["phone"] == "+79991113568"
+
+
+@pytest.mark.parametrize("guest", [False, True])
+async def test_vk_new_or_guest_client_completes_sparta_registration(client, db_session, monkeypatch, guest):
+    from app.models.models import User
+    from app.web.pages.legal import LEGAL_VERSION
+
+    phone = "+79991113568"
+    if guest:
+        async with db_session() as db:
+            user = User(phone=phone, hashed_password="unused", is_guest=True)
+            db.add(user)
+            await db.flush()
+            guest_id = user.id
+            await db.commit()
+    monkeypatch.setattr(settings, "VK_OAUTH_ENABLED", True)
+    _mock_vk(monkeypatch, {"phone": phone, "first_name": "Тест"})
+    target = "/sport/sparta/book?sessionId=trial&date=2099-01-03"
+    start = await client.get(SPORT + "/api/v1/auth/vk/start", params={"redirect": target})
+    response = await client.get(start.headers["location"])
+    params = parse_qs(urlsplit(response.headers["location"]).query)
+    callback = params["redirect_uri"][0]
+    assert callback == BEAUTY + "/api/v1/auth/vk/callback"
+    registered = await client.get(callback, params={"state": params["state"][0], "code": "test", "device_id": "test"},
+                                  follow_redirects=True)
+    assert registered.url.path == "/sport/register"
+    assert registered.url.params["redirect"] == target
+    assert registered.url.params["error"] == "sparta_vk_signup"
+    assert not client.cookies.get("access_token")
+
+    otp = (await client.post(SPORT + "/api/v1/auth/register/send-code", json={"phone":phone})).json()
+    response = await client.post(SPORT + "/api/v1/auth/register-web", headers={"Origin": SPORT}, data={
+        "phone": phone, "password": "Testpass1", "last_name": "Тестов", "first_name": "Тест",
+        "structured_name": "true", "no_patronymic": "true",
+        "pd_consent": "1", "consent_version": LEGAL_VERSION, "request_id": otp["request_id"],
+        "code": otp["dev_code"], "redirect": target, "auth_variant": "sport",
+    })
+    assert response.headers["location"] == target
+    me = (await client.get(SPORT + "/api/v1/users/me")).json()
+    assert me["phone"] == phone
+    if guest:
+        assert me["id"] == guest_id
+
+
+async def test_vk_alias_starts_on_configured_host_and_expired_state_preserves_goal(client, monkeypatch):
+    from app.core.limiter import get_redis
+
+    monkeypatch.setattr(settings, "VK_OAUTH_ENABLED", True)
+    initial = await client.get("https://sport-alias.test/api/v1/auth/vk/start", params={"redirect": CLUB})
+    assert initial.headers["location"].startswith(BEAUTY + "/api/v1/auth/vk/start?")
+    response = await client.get(initial.headers["location"])
+    params = parse_qs(urlsplit(response.headers["location"]).query)
+    state = params["state"][0]
+    await get_redis().expire(f"oauth:vk:{state}", 0)
+    expired = await client.get(params["redirect_uri"][0], params={"state": state}, follow_redirects=True)
+    assert str(expired.url).startswith(SPORT + "/sport/login?")
+    assert expired.url.params["redirect"] == CLUB
+    assert expired.url.params["error"] == "vk"
+    assert not client.cookies.get("access_token")
 
 
 async def test_grant_is_bound_to_browser_and_single_use(client):

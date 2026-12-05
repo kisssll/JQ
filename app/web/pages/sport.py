@@ -140,10 +140,10 @@ def render_sport_gym_template(
         description or f"{name} — спортивный клуб в {city} на Руми Спорт.",
         venues=venues,
     )
-    if logo_url:
+    if slug == "sparta":
+        favicon = '<link rel="icon" type="image/webp" href="/static/sport/sparta/photos/home/logo.webp">'
+    elif logo_url:
         favicon = f'<link rel="icon" href="{html.escape(logo_url, quote=True)}">'
-    elif slug == "sparta":
-        favicon = '<link rel="icon" href="/static/sport/sparta/sparta-logo.png">'
     else:
         favicon = '<link rel="icon" href="/static/icons/favicon.ico">'
 

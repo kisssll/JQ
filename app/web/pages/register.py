@@ -5,7 +5,7 @@ from fastapi import Request
 from app.core.config import settings
 from app.web.components.styles import get_base_styles
 from app.web.components.consent import render_consent_block
-from app.services.auth_redirect import safe_sport_redirect
+from app.services.auth_redirect import safe_sport_redirect, sport_guest_booking
 
 
 def _alert(msg: str) -> str:
@@ -28,7 +28,7 @@ def _sms_code_block() -> str:
             </div>"""
 
 
-def _messenger_verify_block(tg: bool, max_: bool, *, prefer_telegram: bool = False) -> str:
+def _messenger_verify_block(tg: bool, max_: bool) -> str:
     """Кнопки подтверждения через ботов (блок 18): Telegram и/или MAX.
     Бот просит «Поделиться контактом», страница поллит статус
     (verify-messenger.js — один скрипт на оба канала)."""
@@ -38,10 +38,9 @@ def _messenger_verify_block(tg: bool, max_: bool, *, prefer_telegram: bool = Fal
                 <button type="button" class="btn-primary msgr-verify-btn" style="flex:1"
                     data-channel="Telegram" data-start-url="/api/v1/auth/register/tg-start">Подтвердить в Telegram</button>"""
     if max_:
-        max_button = """
+        buttons += """
                 <button type="button" class="btn-primary msgr-verify-btn" style="flex:1"
                     data-channel="MAX" data-start-url="/api/v1/auth/register/max-start">Подтвердить в MAX</button>"""
-        buttons += f"<details><summary>Другой способ</summary>{max_button}</details>" if prefer_telegram and tg else max_button
     return f"""
             <div class="form-group" id="msgrVerifyGroup">
                 <div style="display:flex;gap:0.5rem;flex-wrap:wrap">{buttons}
@@ -171,7 +170,7 @@ def render_register_page(request: Request) -> str:
             'Сначала подтвердите номер телефона.</p>'
         )
         if tg_available or max_available:
-            verify_blocks = _messenger_verify_block(tg_available, max_available, prefer_telegram=sparta_registration) + verify_blocks
+            verify_blocks = _messenger_verify_block(tg_available, max_available) + verify_blocks
         if sms_available:
             verify_blocks = _sms_code_block() + verify_blocks
 
@@ -179,6 +178,11 @@ def render_register_page(request: Request) -> str:
     # и сами проверяют наличие своих элементов. Отдельные <script src=...> здесь
     # НЕ добавлять: второй тег = двойные обработчики = двойные запросы.
     scripts = ""
+    guest = sport_guest_booking(redirect_target) if sport_flow else ""
+    guest_link = (
+        f'<a class="auth-btn-outline" href="{html.escape(guest, quote=True)}">Записаться на пробное без аккаунта</a>'
+        if guest else ""
+    )
 
     return f"""<!DOCTYPE html>
 <html lang="ru">
@@ -194,6 +198,7 @@ def render_register_page(request: Request) -> str:
         {'<p class="auth-context">Руми Спорт</p>' if sport_flow else ''}
         <h1 class="auth-title">Регистрация</h1>
         {banner}
+        {'<p class="auth-registration-help">MAX подтвердит ваш номер. Затем завершите создание аккаунта здесь.</p>' if sport_flow and max_available else ''}
         <form action="/api/v1/auth/register-web" method="post" data-submit-lock>
             {redirect_field}
             {'<input type="hidden" name="auth_variant" value="sport">' if sport_flow else ''}
@@ -210,6 +215,7 @@ def render_register_page(request: Request) -> str:
             {render_consent_block(action="Регистрируясь")}
             <button type="submit" id="submitBtn" class="btn-primary auth-btn">Создать аккаунт</button>
         </form>
+        {guest_link}
         <div class="auth-links">
             Уже есть аккаунт? <a href="{login_href}">Войти</a> · <a href="{home_href}">На главную</a>
         </div>

@@ -228,3 +228,32 @@
     margin-top: 0.5rem;
     font-size: 0.875rem;
 }
+
+.auth-sport-max {
+    margin-bottom: 0.625rem;
+}
+
+.auth-sport-max + .auth-btn-outline {
+    min-height: 2.75rem;
+    margin-bottom: 0.75rem;
+    padding-inline: 0.5rem;
+    text-align: center;
+}
+
+@media (max-width: 380px) {
+    .auth-page.sport-directory .auth-card:has(.auth-sport-max) {
+        padding: 2rem 1.5rem;
+    }
+}
+
+.auth-sport-max p,
+.auth-registration-help {
+    margin: 0.5rem 0 0;
+    color: var(--color-muted);
+    font-size: 0.875rem;
+}
+
+.auth-alternatives {
+    display: grid;
+    gap: 0.5rem;
+}
