@@ -183,6 +183,8 @@ async def test_sparta_booking_saves_the_accepted_agreement_version(client, db_se
 
     agreement = agreements["adult"]
     payload["statement_version"] = agreement["version"]
+    for fields in ({"kind": "Обычное"}, {"kind": "Обычное", "single_visit": True}):
+        assert (await client.post(f"{base}/bookings", json={**payload, **fields})).status_code == 422
     response = await client.post(f"{base}/bookings", json=payload)
     assert response.status_code == 201, response.text
     async with db_session() as db:

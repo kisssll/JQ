@@ -34,7 +34,6 @@ export type Booking = {
   cancelledBy?: "club" | "client" | null;
   cancellationReason?: string | null;
   kind?: "Пробное" | "Обычное" | "individual";
-  singleVisit?: boolean;
   participant?: "self" | "child";
   participantId?: number | null;
   childName?: string;
@@ -557,7 +556,7 @@ export default function App() {
   const bookingParticipant = account?.participants.find((item) => String(item.id) === bookingQuery.get("participant"));
   const publicBooking: Partial<Booking> = {
     kind: IS_SPARTA || bookingQuery.get("kind") === "Пробное" || planKind(linkedPlan ?? { id: "", booking_kind: "group" } as Plan) === "trial" ? "Пробное" : "Обычное",
-    plan: linkedPlan,
+    plan: IS_SPARTA && linkedPlan && planKind(linkedPlan) !== "trial" ? undefined : linkedPlan,
     sessionId: bookingQuery.get("sessionId") || undefined,
     date: bookingQuery.get("date") || undefined,
     time: bookingQuery.get("time") || undefined,
@@ -705,7 +704,7 @@ export default function App() {
             {publicOrganization.name}
           </div>
           <button className="btn btn-red" onClick={() => book()}>
-            Запись на тренировку <Arrow />
+            {IS_SPARTA ? "Запись на пробную тренировку" : "Запись на тренировку"} <Arrow />
           </button>
         </div>
         <div className="ftr-cols">
@@ -746,7 +745,6 @@ export default function App() {
         <BookingModal
           key={location.pathname + location.search + (page === "/book" ? `${account?.profile?.phone ?? ""}:${bookingParticipant?.id ?? ""}` : "")}
           initial={bookingFor ?? publicBooking}
-          purchasePlans={IS_SPARTA ? plans.filter((plan) => planKind(plan) === "group" && !/сертификат/i.test(plan.name)) : []}
           inline={page === "/book"}
           allowTimeRequests={organization.allow_time_requests !== false}
           agreements={agreements}
@@ -766,7 +764,6 @@ export default function App() {
                 email: b.email || null,
                 experience: b.experience || null,
                 kind: b.kind,
-                single_visit: b.singleVisit,
                 plan_code: b.plan?.id,
                 participant: b.participant,
                 participant_id: b.participantId || undefined,
@@ -986,10 +983,10 @@ function Home({ go, book, trial, onTrial, onIndividual, organization, gyms, gall
 
       <section className="club-booking">
         <div>
-          <h2>{IS_SPARTA ? "Запись на тренировку" : "Первая тренировка"}</h2>
+          <h2>{IS_SPARTA ? "Пробная тренировка" : "Первая тренировка"}</h2>
         </div>
         <div className="club-booking-actions">
-          <button className="btn btn-red" onClick={() => go("/schedule")}>Записаться на тренировку <Arrow /></button>
+          <button className="btn btn-red" onClick={() => go("/schedule")}>{IS_SPARTA ? "Посмотреть расписание" : "Записаться на тренировку"} <Arrow /></button>
           <button className="btn btn-black" onClick={onIndividual}>Записаться индивидуально</button>
           {trial && <button className="btn btn-black" onClick={() => onTrial(trial)}>
             Записаться на пробную тренировку · {trial.price === 0 ? "бесплатно" : rub(trial.price)}
@@ -2479,7 +2476,6 @@ function BookingModal({
   centered = false,
   inline = false,
   staff = false,
-  purchasePlans = [],
 }: {
   initial: Partial<Booking>;
   allowTimeRequests?: boolean;
@@ -2492,7 +2488,6 @@ function BookingModal({
   centered?: boolean;
   inline?: boolean;
   staff?: boolean;
-  purchasePlans?: Plan[];
 }) {
   const now = new Date(`${today()}T12:00:00`);
   const lastDate = new Date(now);
@@ -2580,8 +2575,7 @@ function BookingModal({
               setError("Проверьте фамилию, имя и отчество. ФИО должно быть не длиннее 100 символов.");
               return;
             }
-            const singleVisit = IS_SPARTA && !staff && f.kind === "Обычное";
-            const id = await onSubmit({ ...f, requestKey, singleVisit, participantId: f.participant === initial.participant ? initial.participantId : undefined, plan: singleVisit ? undefined : initial.plan, name, childName, phone: f.phone.trim(), email: f.email.trim(), pdConsent, statementConsent, statementVersion: agreement?.version });
+            const id = await onSubmit({ ...f, requestKey, participantId: f.participant === initial.participant ? initial.participantId : undefined, plan: initial.plan, name, childName, phone: f.phone.trim(), email: f.email.trim(), pdConsent, statementConsent, statementVersion: agreement?.version });
             setF((previous) => ({ ...previous, name, childName }));
             setDone(id);
           } catch (submitError) {
@@ -2592,23 +2586,7 @@ function BookingModal({
           }
         }}
       >
-        {IS_SPARTA && !staff ? <label>Тип занятия
-          <select value={f.kind} onChange={(event) => {
-            const value = event.target.value;
-            if (value.startsWith("plan:")) {
-              const params = new URLSearchParams({ tariff: value.slice(5) });
-              if (initial.participantId) params.set("participant", String(initial.participantId));
-              location.assign(`${APP_BASE_PATH}/buy?${params}`);
-              return;
-            }
-            setF((previous) => ({ ...previous, kind: value === "Обычное" ? "Обычное" : "Пробное", sessionId: "", time: "", coach: "" }));
-          }}>
-            <option value="Пробное">Пробное занятие · бесплатно</option>
-            <option value="Обычное">Разовое посещение · 500 ₽</option>
-            {!!purchasePlans.length && <optgroup label="Абонементы">{purchasePlans.map((plan) =>
-              <option key={plan.id} value={`plan:${plan.id}`}>{plan.name} · {priceRub(plan.price)}</option>)}</optgroup>}
-          </select>
-        </label> : <label>
+        {IS_SPARTA && !staff ? <p>Пробное занятие · бесплатно</p> : <label>
           Тип занятия
           <select value={f.kind} onChange={set("kind")} disabled={!!initial.kind || !!initial.plan}>
             <option>Пробное</option><option>Обычное</option>

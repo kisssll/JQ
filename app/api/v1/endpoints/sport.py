@@ -5336,15 +5336,15 @@ async def create_sport_booking(
     request_key = str(data.request_key) if data.request_key else None
     if existing := await _sport_booking_replay(db, organization, request_key, phone, individual=False):
         return {"booking_id": existing.id, "status": existing.status}
-    if data.single_visit and (slug != "sparta" or data.kind != "Обычное" or data.plan_code):
-        raise HTTPException(422, "Проверьте выбранный тип занятия")
-    if slug == "sparta" and data.kind != "Пробное" and not data.single_visit:
+    if data.single_visit:
+        raise HTTPException(422, "Разовое посещение оформляется в разделе оплаты")
+    if slug == "sparta" and data.kind != "Пробное":
         if await get_current_user_from_cookie(request, db) is None:
             raise HTTPException(422, "На сайте клуба доступна запись на пробное занятие")
         _, membership, _ = await _gym_access(request, db, organization.id)
         if not _can_sport(membership, "manage_bookings"):
             raise HTTPException(422, "На сайте клуба доступна запись на пробное занятие")
-    selected_plan = {"id": "single-visit", "name": "Разовое посещение", "price": 500} if data.single_visit else None
+    selected_plan = None
     names = (data.name, data.child_name or "") if data.participant == "child" else (data.name,)
     if slug == "sparta" and any(len(name.split()) < 2 for name in names):
         raise HTTPException(422, "Укажите фамилию и имя полностью, отчество — при наличии")
