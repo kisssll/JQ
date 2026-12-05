@@ -173,6 +173,23 @@
     padding: var(--space-32) 0 var(--space-48);
 }
 
+.home-catalog .salons-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+    align-items: stretch;
+}
+
+.home-catalog .r-salon__image {
+    order: -1;
+}
+
+.home-catalog .r-salon > :has(+ .r-salon__all) {
+    margin-bottom: var(--space-16);
+}
+
+.home-catalog .r-salon .r-salon__all {
+    margin-top: auto;
+}
+
 /* ---------- Как записаться ----------
    Белая панель с заголовком слева и четырьмя шагами справа (макет). Номер —
    крупный курсив: последовательность и есть смысл блока, поэтому нумерация

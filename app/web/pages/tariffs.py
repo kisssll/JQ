@@ -11,13 +11,13 @@
 («Политика использования cookie»), которого не существует: cookie описаны
 внутри Политики.
 """
+from app.web.components import ui
 from app.web.components.escaping import e
 from app.web.components.header import render_header
 from app.web.components.footer import render_footer
 from app.web.components.styles import get_base_styles
 from app.web.components.icons import (
     ICON_ARROW_RIGHT,
-    ICON_CHEVRON_DOWN,
     ICON_CIRCLE_CHECK,
     ICON_FILE_TEXT,
 )
@@ -106,19 +106,12 @@ def _documents_html() -> str:
             <span class="doc-card-arrow">{ICON_ARROW_RIGHT}</span>
         </a>""" for d in DOCUMENTS.values())
     return f"""
-        <p class="tariffs-group-hint">Шесть документов сервиса: у каждого указана действующая редакция.</p>
+        <p class="tariffs-group-hint">Документы сервиса с указанием действующей редакции.</p>
         <div class="doc-list">{cards}</div>"""
 
 
 def _accordion_html(items: list[tuple[str, str]]) -> str:
-    return "".join(f"""
-        <div class="accordion-item">
-            <button class="accordion-header">
-                <span class="accordion-label">{title}</span>
-                <span class="accordion-chevron">{ICON_CHEVRON_DOWN}</span>
-            </button>
-            <div class="accordion-body"><p>{text}</p></div>
-        </div>""" for title, text in items)
+    return "".join(ui.disclosure(title, f"<p>{text}</p>") for title, text in items)
 
 
 #: Вкладки страницы: ключ в адресе (?tab=) и подпись. Без JS вкладка выбирается
@@ -161,7 +154,7 @@ def render_tariffs_page(user=None, tab: str = "plans") -> str:
     guides_body = f"""
                     {BOOKING_FLOW}
                     {SALON_FLOW}
-                    <div class="settings-accordion">{_accordion_html(_SITE_INSTRUCTIONS)}</div>"""
+                    <div class="tariffs-guides">{_accordion_html(_SITE_INSTRUCTIONS)}</div>"""
 
     return f"""<!DOCTYPE html>
 <html lang="ru">

@@ -185,11 +185,10 @@ def render_business_landing_page(user=None) -> str:
                             {ICON_CIRCLE_CHECK}
                             <p>Программа «Модели» заполняет слоты клиентами. Мастера набирают практику и портфолио, а салон получает оборот вместо простоя.</p>
                         </div>
-                        <a href="#pricing" class="bl-pain-link">
+                        <p class="bl-pain-result">
                             {ICON_TRENDING_UP}
                             <span>Загрузка новых мастеров без затрат на рекламу</span>
-                            {ICON_ARROW_RIGHT}
-                        </a>
+                        </p>
                     </div>
 
                     <!-- Карточка 2
@@ -202,11 +201,10 @@ def render_business_landing_page(user=None) -> str:
                             {ICON_CIRCLE_CHECK}
                             <p>Онлайн-предоплата через Т‑Банк закрепляет бронь. Клиент, который оплатил вперёд, почти всегда доходит, а свободные слоты не простаивают впустую.</p>
                         </div>
-                        <a href="#pricing" class="bl-pain-link">
+                        <p class="bl-pain-result">
                             {ICON_TRENDING_UP}
                             <span>Снижение неявок (no-show) до 50%</span>
-                            {ICON_ARROW_RIGHT}
-                        </a>
+                        </p>
                     </div>
                     -->
 
@@ -220,11 +218,10 @@ def render_business_landing_page(user=None) -> str:
                             {ICON_CIRCLE_CHECK}
                             <p>Салон попадает в маркетплейс руми — витрину, куда люди приходят искать, где постричься. Это поток новых клиентов, а не просто хранилище для текущих.</p>
                         </div>
-                        <a href="#pricing" class="bl-pain-link">
+                        <p class="bl-pain-result">
                             {ICON_TRENDING_UP}
                             <span>Новые клиенты из поиска без бюджета на привлечение</span>
-                            {ICON_ARROW_RIGHT}
-                        </a>
+                        </p>
                     </div>
 
                     <!-- Карточка 4 -->
@@ -237,11 +234,10 @@ def render_business_landing_page(user=None) -> str:
                             {ICON_CIRCLE_CHECK}
                             <p>Онлайн-запись за 4 клика — без звонков и форм. Клиент выбирает услугу, мастера и время сам, в любое время суток, а расписание обновляется в реальном времени.</p>
                         </div>
-                        <a href="#pricing" class="bl-pain-link">
+                        <p class="bl-pain-result">
                             {ICON_TRENDING_UP}
                             <span>До 40% записей приходят вне рабочих часов администратора</span>
-                            {ICON_ARROW_RIGHT}
-                        </a>
+                        </p>
                     </div>
 
                     <!-- Карточка 5 
@@ -254,11 +250,10 @@ def render_business_landing_page(user=None) -> str:
                             {ICON_CIRCLE_CHECK}
                             <p>Эквайринг, торговый терминал и онлайн-касса Т‑Банка подключаются из коробки. Фискальные чеки формируются автоматически — без отдельных договоров и интеграторов.</p>
                         </div>
-                        <a href="#pricing" class="bl-pain-link">
+                        <p class="bl-pain-result">
                             {ICON_TRENDING_UP}
                             <span>Подключение за 1 день, 0 ₽ за старт</span>
-                            {ICON_ARROW_RIGHT}
-                        </a>
+                        </p>
                     </div>
                     -->
 
@@ -272,11 +267,10 @@ def render_business_landing_page(user=None) -> str:
                             {ICON_CIRCLE_CHECK}
                             <p>Понятные дашборды: выручка, загрузка по мастерам, средний чек, возвраты клиентов. Видно, какие услуги и сотрудники работают, а какие тянут вниз.</p>
                         </div>
-                        <a href="#pricing" class="bl-pain-link">
+                        <p class="bl-pain-result">
                             {ICON_TRENDING_UP}
                             <span>Решения по цифрам, а не по ощущениям</span>
-                            {ICON_ARROW_RIGHT}
-                        </a>
+                        </p>
                     </div>
                 </div>
             </div>

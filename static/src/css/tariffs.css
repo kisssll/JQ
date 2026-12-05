@@ -1,12 +1,8 @@
 /* static/src/css/tariffs.css
    Страница «Тарифы и информация» (/tariffs).
 
-   Раньше страница держалась на чужих файлах: .tab-btn из bookings.css,
-   .plan-card из model-landing.css, .settings-accordion из settings.css
-   (последний удалён — он оказался дословной копией части profile.css, откуда
-   аккордеон и берётся теперь). Здесь собственные стили карточек тарифов и
-   документов; всё под .tariffs-page, чтобы не задеть лендинг моделей,
-   который тоже рисует .plan-card. */
+   Стили тарифов ограничены .tariffs-page: лендинг моделей тоже использует
+   .plan-card. Раскрытие инструкций оформляет общий компонент .r-disc. */
 
 /* ===== Первый экран =====
    Её h-page: крупная антиква, выделенное слово курсивом. Фон — просто страница,
@@ -334,6 +330,13 @@
 
 .tariffs-page .plan-card:hover .plan-btn svg {
     transform: translateX(2px);
+}
+
+.tariffs-guides {
+    padding-inline: var(--space-16);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-16);
+    background: var(--color-surface);
 }
 
 /* ===== Вкладка «Документы» ===== */

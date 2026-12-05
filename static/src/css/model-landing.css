@@ -176,6 +176,7 @@
 /* ---------- Тарифы ---------- */
 .model-plans {
     background: var(--color-surface);
+    text-align: center;
 }
 
 .plans-grid {
