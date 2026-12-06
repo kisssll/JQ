@@ -12,6 +12,7 @@ from app.models.external_catalog import ExternalBotDesk, ExternalCard, ExternalR
 from app.services import external_catalog as catalog
 from app.services import external_catalog_photos as photos
 from app.services import external_catalog_telegram as tg
+from app.services.external_catalog_bot_media import master_avatar
 from app.web.service_categories import slug_to_label
 
 PUBLICATION_REASONS = {
@@ -91,11 +92,10 @@ def summary(card, notice=""):
     title = f"Черновик №{card.id}" + (f" · {card.name}" if card.kind == "organization" else "")
     header = "\n".join((title, card.city, slug_to_label(card.category)))
     tail = catalog.STATUS_LABELS[card.status] + (f"\n\n{notice}" if notice else "")
-    if card.kind == "organization":
-        allowance = 1024 - len(f"{header}\n\n{tail}".encode("utf-16-le")) // 2
-        encoded = description.encode("utf-16-le")
-        if len(encoded) > allowance * 2:
-            description = encoded[:max(0, allowance - 1) * 2].decode("utf-16-le", errors="ignore") + "…"
+    allowance = 1024 - len(f"{header}\n\n{tail}".encode("utf-16-le")) // 2
+    encoded = description.encode("utf-16-le")
+    if len(encoded) > allowance * 2:
+        description = encoded[:max(0, allowance - 1) * 2].decode("utf-16-le", errors="ignore") + "…"
     return "\n".join(filter(None, (header, description, tail)))
 
 
@@ -105,6 +105,13 @@ def back(card):
 
 def cancel(pending):
     return callback("Отменить", f"cancel:{pending.nonce}")
+
+
+async def card_image(db, card):
+    photo = await photos.selected_photo(db, card)
+    if photo is None and card.kind == "person" and card.status != "removed":
+        return master_avatar()
+    return photo
 
 
 async def card_reply(db, user, card, *, notice=""):
@@ -125,7 +132,7 @@ async def card_reply(db, user, card, *, notice=""):
         buttons.extend(callback(f"{TICKET_LABELS[t.kind]} №{t.id}", f"ticket:{card.id}:{card.version}:{t.id}")
                        for t in tickets)
     buttons.append(callback("Продолжить", f"next:{card.id}"))
-    return Reply(summary(card, notice), keyboard(*buttons), photo=await photos.selected_photo(db, card))
+    return Reply(summary(card, notice), keyboard(*buttons), photo=await card_image(db, card))
 
 
 async def show_input(db, user, card, kind, message_id, ticket_id=None):
@@ -133,7 +140,7 @@ async def show_input(db, user, card, kind, message_id, ticket_id=None):
     if kind == "name":
         return Reply(summary(card, "Публичное имя или название в защищённом поле."),
                      keyboard(mini_button("Открыть поле", card, user, "name", pending.nonce), cancel(pending)),
-                     photo=await photos.selected_photo(db, card))
+                     photo=await card_image(db, card))
     return Reply(summary(card, PROMPTS[kind] + "\nОтветьте на это сообщение. Время на ввод — 5 минут."),
                  keyboard(cancel(pending)), actor_id=user.id, prompt_nonce=pending.nonce)
 
@@ -237,7 +244,7 @@ async def handle_callback(db, user, query, pending):
                 raise HTTPException(409, "Правка недоступна")
             if command == "edit":
                 buttons = [callback(label, f"field:{card.id}:{version}:{key}") for key, label in tg.FIELDS.items()]
-                image = await photos.selected_photo(db, card)
+                image = await card_image(db, card)
                 if card.kind == "organization":
                     buttons.append(callback("Заменить фото" if image else "Добавить фото",
                                             f"field:{card.id}:{version}:photo"))

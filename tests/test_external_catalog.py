@@ -652,6 +652,7 @@ async def test_moderator_photo_replacement_is_used_and_can_be_removed(client, db
     assert (await client.get(f"/external/{cid}/photo")).content == replacement
     await process_update(bot, update(8, 101, f"unphoto:{cid}:3"), db_session)
     assert "Фото снято" in bot.edited[-1][1]
+    assert bot.edited[-1][2].get("photo") is None
     assert (await client.get(f"/external/{cid}/photo")).status_code == 404
     assert "external-catalog-card__photo" not in (await client.get(f"/external/{cid}")).text
     for kind in ("claim", "removal"):
@@ -664,13 +665,24 @@ async def test_moderator_photo_replacement_is_used_and_can_be_removed(client, db
         assert await db.scalar(select(func.count()).select_from(ExternalEvent).where(ExternalEvent.action == "photo_replace")) == 1
 
 
-async def test_master_bot_preserves_description_and_hides_name(client, db_session, pilot):
+async def test_master_bot_shows_anonymous_avatar_and_preserves_description(client, db_session, pilot):
     [item] = await imported(client, candidate(name="Вера Вымыслова",
                                               description="Вера Вымыслова делает женские стрижки."))
     bot = TelegramAPI()
     await process_update(bot, update(1, 101, "start"), db_session)
-    text = bot.edited[-1][1]
+    cid = item["id"]
+    _, text, options = bot.edited[-1]
+    avatar = options["photo"]
+    with Image.open(io.BytesIO(avatar)) as image:
+        assert image.format == "JPEG"
+        image.verify()
     assert "делает женские стрижки" in text
     assert "Вера" not in text and "Вымыслова" not in text and "05.01.2026" not in text
-    preview = await client.get(f"{MOD}/{item['id']}/preview", headers=auth(pilot[0].id))
+    await process_update(bot, update(2, 101, f"edit:{cid}:1"), db_session)
+    assert bot.edited[-1][2]["photo"] == avatar
+    assert not any(action and (action.endswith(":photo") or action.startswith("unphoto:"))
+                   for action in callback_values(bot.edited[-1][2]["reply_markup"]))
+    preview = await client.get(f"{MOD}/{cid}/preview", headers=auth(pilot[0].id))
     assert "Вера Вымыслова" in preview.text and "external-catalog-card__photo" not in preview.text
+    async with db_session() as db:
+        assert await db.get(ExternalCardPhoto, cid) is None

@@ -2,6 +2,8 @@
 
 import asyncio
 import io
+from functools import cache
+from pathlib import Path
 
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.types import BufferedInputFile, InputMediaPhoto, LinkPreviewOptions
@@ -11,6 +13,12 @@ from app.services.external_catalog_photos import normalize_photo
 from app.services.uploads import MAX_UPLOAD_BYTES, UploadError
 
 NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
+MASTER_AVATAR_PATH = Path(__file__).resolve().parents[2] / "static/images/external-master-avatar.jpg"
+
+
+@cache
+def master_avatar() -> bytes:
+    return MASTER_AVATAR_PATH.read_bytes()
 
 
 class PhotoBuffer(io.BytesIO):
@@ -34,7 +42,7 @@ async def receive_photo(bot, attachment):
 
 
 def image_file(data):
-    return BufferedInputFile(data, filename="salon.jpg")
+    return BufferedInputFile(data, filename="card.jpg")
 
 
 async def edit_card_message(bot, reply, chat_id, message_id):
