@@ -863,3 +863,134 @@ async def test_changing_draft_source_invalidates_old_gallery_and_stale_review(cl
     assert vk_gallery_mock.count("/method/wall.getById") == 2
     async with db_session() as db:
         assert not (await db.scalars(select(ExternalEvent).where(ExternalEvent.action == "gallery_approve"))).all()
+
+
+@pytest.fixture
+def training_window(monkeypatch):
+    from app.services import external_catalog_training as training
+
+    now = datetime.now(timezone.utc)
+    monkeypatch.setattr(tg, "utcnow", lambda: now)
+    monkeypatch.setattr(settings, "EXTERNAL_CATALOG_BOT_TOKEN", "777:test")
+    monkeypatch.setattr(settings, "EXTERNAL_CATALOG_TRAINING_STAGE", True)
+    monkeypatch.setattr(settings, "EXTERNAL_CATALOG_TRAINING_UNTIL", (now + timedelta(hours=72)).isoformat())
+    return training
+
+
+async def test_training_full_cycle_stays_private(client, db_session, pilot, training_window):
+    bot = TelegramAPI()
+    training = training_window
+    first, second = 103, 104
+    sequence = 0
+
+    async def press(sender, value, **extra):
+        nonlocal sequence
+        sequence += 1
+        await process_update(bot, update(sequence, sender, value, **extra), db_session)
+
+    async def button(label, sender=first):
+        markup = bot.edited[-1][2]["reply_markup"]
+        value = next(b.callback_data for row in markup.inline_keyboard for b in row if b.text == label)
+        await press(sender, value)
+        return value
+
+    async def screen(label, sender=first):
+        grant = mini_grant(bot.edited[-1][2]["reply_markup"], label)
+        return grant, await mini_call(client, grant, sender)
+
+    await press(first, "/start", command=True)
+    assert "откройте вымышленный источник" in bot.sent[-1][1]
+    assert callback_values(bot.sent[-1][2]["reply_markup"]) == {"learn:start"}
+    await press(first, "learn:start")
+    session = await training.get(first)
+    assert session and not session.gallery and session.status == "draft"
+    preview, response = await screen("Предпросмотр учебного профиля")
+    assert response.status_code == 200 and "О салоне" in response.json()["profile"]
+    assert response.headers["cache-control"] == "no-store"
+    assert (await mini_call(client, preview, first, token="888:fake")).status_code == 403
+    assert (await mini_call(client, preview, first, value="Не сохранять")).status_code == 403
+    source, response = await screen("Открыть учебный источник")
+    assert response.status_code == 200 and "links" not in response.json()
+
+    await press(second, "learn:start")
+    assert (await training.get(second)).nonce != session.nonce
+    assert (await mini_call(client, source, second)).status_code == 403
+    await press(first, "learn:start")
+    assert (await training.get(first)).nonce == session.nonce
+    edit = await button("Изменить город")
+    await press(second, edit)
+    assert bot.answered[-1]["text"] == training.STALE
+    await button("Новосибирск")
+    assert (await training.get(first)).city == "Новосибирск"
+    assert (await training.get(second)).city == "Томск"
+    assert (await mini_call(client, preview, first)).status_code == 409
+    await press(first, edit)
+    assert bot.answered[-1]["text"] == training.STALE
+
+    await button("Галерея объявления")
+    _, response = await screen("Открыть учебную галерею")
+    assert "Кадр №1" in response.json()["profile"]
+    photo = await button("Допустить учебное фото")
+    await press(first, photo)
+    assert (await training.get(first)).gallery
+    await button("К карточке")
+    await button("Опубликовать в учебном режиме")
+    await button("Учебное согласие владельца")
+    result, response = await screen("Открыть результат")
+    assert response.status_code == 200 and response.json()["title"] == "Учебная публикация"
+    assert all(text in response.json()["profile"] for text in ("Новосибирск", "О салоне", "Фото работ"))
+    assert (await mini_call(client, result, second)).status_code == 403
+    assert (await client.get("/external/tg", params={"grant": result})).text.count(training.NAME) == 0
+    assert training.NAME not in (await client.get("/salons")).text
+    assert training.NAME not in (await client.get("/sitemap.xml")).text
+    await button("Снять учебную карточку")
+    assert (await mini_call(client, result, first)).status_code == 409
+    await button("Начать заново")
+    replacement = await training.get(first)
+    assert (replacement.status, replacement.city, replacement.gallery) == ("draft", "Томск", False)
+    assert replacement.nonce != session.nonce
+    async with db_session() as db:
+        assert await db.scalar(select(func.count()).select_from(ExternalCard)) == 0
+        assert await db.scalar(select(func.count()).select_from(ExternalEvent)) == 0
+        assert await db.scalar(select(func.count()).select_from(ExternalBotInput)) == 0
+
+
+async def test_training_window_and_real_queue_separate(client, db_session, pilot, training_window, monkeypatch):
+    [row] = await imported(client)
+    bot = TelegramAPI()
+    training = training_window
+    await process_update(bot, update(1, 103, "/start", command=True, chat_id=-53, chat_type="group"), db_session)
+    await process_update(bot, update(2, 103, "learn:start", chat_id=-53, chat_type="group"), db_session)
+    await process_update(bot, update(3, 104, "learn:start", chat_id=103), db_session)
+    assert all(reply["show_alert"] for reply in bot.answered)
+    assert not bot.edited and not bot.sent and not await training.get(103)
+    await process_update(bot, update(4, 101, "/start", command=True), db_session)
+    assert callback_values(bot.sent[-1][2]["reply_markup"]) == {"start", "continue", "learn:start"}
+    assert "возвращает к текущей" in bot.sent[-1][1] and "вымышленный источник" in bot.sent[-1][1]
+    await process_update(bot, update(5, 101, "start"), db_session)
+    assert f"do:{row['id']}:1:publish" in callback_values(bot.edited[-1][2]["reply_markup"])
+    real_grant = mini_grant(bot.edited[-1][2]["reply_markup"], "Открыть оригинал в VK")
+    await process_update(bot, update(6, 103, f"do:{row['id']}:1:publish"), db_session)
+    assert bot.answered[-1]["text"] == "Доступ закрыт"
+    assert (await mini_call(client, real_grant, 103)).status_code == 403
+    await process_update(bot, update(7, 103, "learn:start"), db_session)
+    grant = mini_grant(bot.edited[-1][2]["reply_markup"], "Предпросмотр учебного профиля")
+    async with db_session() as db:
+        assert (await db.get(ExternalCard, row["id"])).status == "draft"
+
+    monkeypatch.setattr(settings, "EXTERNAL_CATALOG_TRAINING_STAGE", False)
+    assert (await mini_call(client, grant, 103)).status_code == 403
+    monkeypatch.setattr(settings, "EXTERNAL_CATALOG_TRAINING_STAGE", True)
+    monkeypatch.setattr(settings, "EXTERNAL_CATALOG_TRAINING_UNTIL", "")
+    assert (await mini_call(client, grant, 103)).status_code == 403
+    monkeypatch.setattr(settings, "EXTERNAL_CATALOG_TRAINING_UNTIL", (tg.utcnow() - timedelta(seconds=1)).isoformat())
+    await process_update(bot, update(8, 103, "learn:start"), db_session)
+    assert bot.answered[-1]["text"] == training.CLOSED
+    assert (await mini_call(client, grant, 103)).status_code == 403
+    await process_update(bot, update(9, 101, "/start", command=True), db_session)
+    assert callback_values(bot.sent[-1][2]["reply_markup"]) == {"start", "continue"}
+    assert "возвращает к текущей" in bot.sent[-1][1] and "вымышленный источник" not in bot.sent[-1][1]
+    await process_update(bot, update(10, 103, "/start", command=True), db_session)
+    assert training.CLOSED in bot.sent[-1][1] and "вымышленный источник" in bot.sent[-1][1]
+    assert not callback_values(bot.sent[-1][2]["reply_markup"])
+    assert (await mini_call(client, real_grant, 101)).status_code == 200

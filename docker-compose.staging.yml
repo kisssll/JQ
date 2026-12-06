@@ -52,6 +52,7 @@ services:
       # (secure-cookie, HSTS, guard'ы). Отличия — только в .env.staging.
       ENVIRONMENT: production
       EXTERNAL_CATALOG_ENABLED: ${EXTERNAL_CATALOG_ENABLED:-true}
+      EXTERNAL_CATALOG_TRAINING_STAGE: "true"
       EXTERNAL_CATALOG_VK_TOKEN: ${EXTERNAL_CATALOG_VK_TOKEN:-${VK_BOT_TOKEN:-}}
       TZ: Asia/Novosibirsk
       COOKIE_SECURE: "true"
@@ -114,6 +115,7 @@ services:
       ENVIRONMENT: production
       BEAUTY_HOST: ${STAGING_DOMAIN:-staging.201-24-60-247.sslip.io}
       EXTERNAL_CATALOG_ENABLED: ${EXTERNAL_CATALOG_ENABLED:-true}
+      EXTERNAL_CATALOG_TRAINING_STAGE: "true"
       EXTERNAL_CATALOG_VK_TOKEN: ${EXTERNAL_CATALOG_VK_TOKEN:-${VK_BOT_TOKEN:-}}
       TZ: Asia/Novosibirsk
       POSTGRES_HOST: db
@@ -122,6 +124,8 @@ services:
     logging: *default-logging
     depends_on:
       db:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     healthcheck:
       disable: true

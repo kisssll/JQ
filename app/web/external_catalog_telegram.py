@@ -8,6 +8,7 @@ from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.exceptions import TelegramAPIError
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
+from redis.exceptions import RedisError
 
 from app.core.config import settings
 from app.core.limiter import limiter
@@ -15,8 +16,11 @@ from app.db.session import get_db
 from app.services import external_catalog as catalog
 from app.services import external_catalog_gallery as gallery
 from app.services import external_catalog_telegram as tg
+from app.services import external_catalog_training as training
 from app.services.external_catalog_bot_actions import card_reply, open_ticket
 from app.services.external_catalog_bot_media import edit_card_message
+from app.web.components.salon_profile import profile_about, profile_gallery, profile_identity
+from app.web.service_categories import slug_to_label
 
 router = APIRouter()
 PRIVATE = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer"}
@@ -35,6 +39,28 @@ input, button { box-sizing: border-box; max-width: 100%; padding: .6rem; font: i
 input { width: 100%; }
 a { display: block; margin-block: .75rem; color: var(--tg-theme-link-color, LinkText); }
 #details { white-space: pre-wrap; }
+#profile .salon-head__top { display: flex; align-items: center; gap: .85rem; }
+#profile .r-mark { display: grid; place-items: center; min-width: 3rem; height: 3rem;
+                  border: 1px solid currentColor; border-radius: 50%; }
+#profile .salon-head__id { min-width: 0; }
+#profile .salon-head__id h1 { font-size: 1.65rem; margin: 0; }
+#profile .salon-head__id p { margin: .25rem 0 0; }
+#profile .salon-block, #profile aside { margin-top: 1.25rem; }
+#profile .salon-block h2 { font-size: 1.2rem; }
+#profile aside { border-top: 1px solid currentColor; padding-top: .75rem; }
+.training-frame { margin: 0; }
+.training-frame__image {
+    aspect-ratio: 4 / 3; max-width: 20rem; border-radius: 8%;
+    border: 1px solid currentColor;
+    --frame-ink: var(--tg-theme-accent-text-color, LinkText);
+    background:
+        repeating-radial-gradient(ellipse at 75% 3%, transparent 0 12px, var(--frame-ink) 13px 15px,
+                                  transparent 16px 21px),
+        linear-gradient(140deg, var(--tg-theme-bg-color, Canvas),
+                        var(--tg-theme-secondary-bg-color, ButtonFace));
+}
+.training-frame figcaption { margin-top: .4rem; }
+
 [hidden] { display: none; }
 </style></head>
 <body><main>
@@ -42,6 +68,7 @@ a { display: block; margin-block: .75rem; color: var(--tg-theme-link-color, Link
 <p id="status" role="status">Проверяем доступ…</p>
 <p id="details" hidden></p>
 <div id="links"></div>
+<section id="profile" hidden></section>
 <form id="name-form" hidden>
 <label for="name">Публичное имя или название</label>
 <input id="name" required minlength="2" maxlength="120" autocomplete="off">
@@ -55,6 +82,7 @@ const status = document.getElementById('status');
 const heading = document.getElementById('title');
 const details = document.getElementById('details');
 const links = document.getElementById('links');
+const profile = document.getElementById('profile');
 const form = document.getElementById('name-form');
 const nameInput = document.getElementById('name');
 const save = document.getElementById('save');
@@ -89,6 +117,10 @@ async function start() {
         if (data.details) {
             details.textContent = data.details;
             details.hidden = false;
+        }
+        if (data.profile) {
+            profile.innerHTML = data.profile;
+            profile.hidden = false;
         }
         if (data.name !== undefined) {
             nameInput.value = data.name;
@@ -184,12 +216,58 @@ async def refresh_name_message(db, user, card, sender, message_id):
         return False
 
 
+TRAINING_FRAME = """<figure class="training-frame">
+<div class="training-frame__image" role="img" aria-label="Учебная иллюстрация укладки"></div>
+<figcaption>Кадр №1 · вымышленная иллюстрация</figcaption>
+</figure>"""
+
+
+def render_training(session, screen):
+    if screen == "source":
+        return {"title": "Учебный источник", "details": (
+            "Вымышленное объявление студии «Бумажные локоны».\n\n"
+            "Оказываем услуги стрижки и укладки. К объявлению приложена учебная иллюстрация. "
+            "Для упражнения представьте, что согласие на размещение подтверждено. "
+            "У объявления нет внешней ссылки."
+        )}
+    if screen == "gallery":
+        state = "Фото допущено." if session.gallery else "Фото ждёт допуска."
+        return {"title": "Учебная галерея", "details": state, "profile": TRAINING_FRAME}
+
+    published = screen == "result"
+    identity = profile_identity(
+        training.NAME, "", f"Салон · {session.city}", byline=slug_to_label("strizhki"),
+    )
+    about = profile_about("О салоне", training.DESCRIPTION)
+    gallery_title = "Фото работ" if session.gallery else "Фото объявления на проверке"
+    shots = profile_gallery(gallery_title, TRAINING_FRAME) if session.gallery or not published else ""
+    return {"title": "Учебная публикация" if published else "Учебный предпросмотр",
+            "details": "Вымышленная карточка. Доступна только вам.",
+            "profile": f"""
+                <article class="salon-main">
+                    <header class="salon-head">{identity}<p>Профиль не подтверждён</p></header>
+                    {about}
+                    {shots}
+                </article>
+                <aside class="salon-aside">
+                    <button type="button" disabled>Открыть источник</button>
+                </aside>"""}
+
+
 @router.post(tg.MINI_PATH + "/data")
 @limiter.limit("30/minute")
 async def mini_data(request: Request, db=Depends(get_db)):
     catalog.gate()
     data = await mini_body(request)
     sender = tg.telegram_sender(data["init_data"])
+    if data["grant"].startswith("learn."):
+        if "value" in data:
+            raise HTTPException(403, "Этот экран открыт для просмотра")
+        try:
+            session, screen = await training.verify_mini(data["grant"], sender)
+        except RedisError:
+            raise HTTPException(503, "Учебный режим временно недоступен") from None
+        return JSONResponse(render_training(session, screen), headers=PRIVATE)
     user = await catalog.telegram_moderator(db, sender, sender)
     catalog.require_moderator(user)
     purpose, card_id, version, argument = tg.verify_launch(data["grant"], user.id)

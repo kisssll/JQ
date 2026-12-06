@@ -5,14 +5,17 @@ import re
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 from fastapi import HTTPException
+from redis.exceptions import RedisError
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
+from app.core.config import settings
 from app.models.external_catalog import ExternalBotDesk, ExternalCard, ExternalRequest
 from app.services import external_catalog as catalog
 from app.services import external_catalog_gallery as gallery
 from app.services import external_catalog_photos as photos
 from app.services import external_catalog_telegram as tg
+from app.services import external_catalog_training as training
 from app.web.service_categories import slug_to_label
 
 PUBLICATION_REASONS = {
@@ -46,7 +49,10 @@ def keyboard(*buttons):
 
 
 def start_markup():
-    return keyboard(callback("Начать", "start"), callback("Продолжить", "continue"))
+    buttons = [callback("Начать", "start"), callback("Продолжить", "continue")]
+    if training.seconds_left():
+        buttons.append(callback("Учебный режим", "learn:start"))
+    return keyboard(*buttons)
 
 
 @dataclass
@@ -359,13 +365,124 @@ async def gallery_reply(db, user, card, *, notice=""):
     return Reply(summary(card, message), keyboard(*buttons, back(card)), photo=await photos.profile_photo(db, card))
 
 
+MODERATION_GUIDE = (
+    "«Начать» открывает общий список с первой карточки, «Продолжить» возвращает к текущей. "
+    "Проверьте источник и предпросмотр, внесите нужные правки и выберите основание перед публикацией. "
+    "Галерея и обращения доступны из карточки."
+)
+TRAINING_GUIDE = (
+    "В «Учебном режиме» откройте вымышленный источник и предпросмотр карточки. "
+    "Измените город, проверьте учебное фото в галерее и при желании допустите его. "
+    "Выберите основание, опубликуйте карточку и откройте результат. "
+    "Затем снимите карточку. Карточку и результат видите только вы, "
+    "учебная публикация в каталог не попадёт."
+)
+
+
+def training_button(label, sender, session, screen):
+    return InlineKeyboardButton(text=label, web_app=WebAppInfo(url=training.mini_url(sender, session, screen)))
+
+
+def training_card(sender, session, action=None):
+    back_button = callback("К карточке", session.action("card"))
+    headline = f"Учебная карточка · {session.city}\n{training.NAME}\n\n"
+    if session.status == "removed":
+        return Reply(headline + "Карточка снята.", keyboard(callback("Начать заново", session.action("again"))))
+    if session.status == "published":
+        return Reply(headline + f"Опубликовано в учебном режиме.\nОснование: {session.basis}", keyboard(
+            training_button("Открыть результат", sender, session, "result"),
+            callback("Снять учебную карточку", session.action("remove")),
+        ))
+    if action == "edit":
+        return Reply(headline + "Выберите город для вымышленной студии.", keyboard(
+            *(callback(city, session.action(key)) for key, city in training.CITIES.items()), back_button,
+        ))
+    if action == "gallery":
+        label = "Снять учебное фото" if session.gallery else "Допустить учебное фото"
+        status = "Фото допущено." if session.gallery else "Фото ждёт проверки."
+        return Reply(headline + status, keyboard(
+            training_button("Открыть учебную галерею", sender, session, "gallery"),
+            callback(label, session.action("photo")), back_button,
+        ))
+    if action == "publish":
+        return Reply(headline + "Выберите основание для учебной публикации.", keyboard(
+            *(callback(label, session.action(key)) for key, label in training.REASONS.items()), back_button,
+        ))
+    return Reply(headline + "Черновик", keyboard(
+        training_button("Открыть учебный источник", sender, session, "source"),
+        training_button("Предпросмотр учебного профиля", sender, session, "preview"),
+        callback("Изменить город", session.action("edit")),
+        callback("Галерея объявления", session.action("gallery")),
+        callback("Опубликовать в учебном режиме", session.action("publish")),
+    ))
+
+
+async def training_callback(sender, data):
+    if not training.seconds_left():
+        return Reply(training.CLOSED, keyboard(), unauthorized=True)
+    session = await training.get(sender)
+    if data == "learn:start":
+        if session is None:
+            session = training.Session.new()
+            await training.save(sender, session)
+        return training_card(sender, session)
+    parts = data.split(":")
+    if len(parts) != 4 or session is None or parts[2:] != [session.nonce, str(session.revision)]:
+        return Reply(training.STALE, keyboard(), unauthorized=True)
+    action = parts[1]
+    if session.status == "draft":
+        if action in {"card", "edit", "gallery", "publish"}:
+            return training_card(sender, session, action)
+        if action in training.CITIES:
+            session.city = training.CITIES[action]
+        elif action == "photo":
+            session.gallery = not session.gallery
+        elif action in training.REASONS:
+            session.status = "published"
+            session.basis = training.REASONS[action]
+        else:
+            return Reply(training.STALE, keyboard(), unauthorized=True)
+    elif session.status == "published" and action == "remove":
+        session.status = "removed"
+    elif session.status == "removed" and action == "again":
+        session = training.Session.new()
+    else:
+        return Reply(training.STALE, keyboard(), unauthorized=True)
+    session.revision += 1
+    await training.save(sender, session)
+    return training_card(sender, session, "gallery" if action == "photo" else None)
+
+
 async def prepare_reply(db, update, load_photo=None):
     query = update.callback_query
     message = query.message if query else update.message
     sender = query.from_user if query else getattr(message, "from_user", None)
-    if not message or not sender or message.chat.type != "private":
+    if not message or not sender:
+        return None
+    learning = query and (query.data or "").startswith("learn:")
+    private = message.chat.type == "private"
+    own_chat = private and message.chat.id == sender.id and not sender.is_bot
+    if learning:
+        if not own_chat:
+            return Reply("Откройте личный чат с ботом.", keyboard(), unauthorized=True)
+        try:
+            return await training_callback(sender.id, query.data)
+        except (HTTPException, RedisError):
+            return Reply("Учебный режим временно недоступен.", keyboard(), unauthorized=True)
+    if not private:
         return None
     user = await catalog.telegram_moderator(db, sender.id, message.chat.id)
+    command = (message.text or "").strip().partition(" ")[0].split("@")[0] if not query else ""
+    if own_chat and command == "/start":
+        if user:
+            guide = f"{await digest(db)}\n\n{MODERATION_GUIDE}"
+            if training.seconds_left():
+                guide += f"\n\n{TRAINING_GUIDE}"
+            return Reply(guide, start_markup())
+        if settings.EXTERNAL_CATALOG_ENABLED and settings.EXTERNAL_CATALOG_TRAINING_STAGE:
+            if training.seconds_left():
+                return Reply(TRAINING_GUIDE, keyboard(callback("Учебный режим", "learn:start")))
+            return Reply(f"{training.CLOSED}\n\n{TRAINING_GUIDE}", keyboard())
     if not user:
         return Reply("Доступ закрыт", keyboard(), unauthorized=True) if query else None
     pending = await tg.get_input(db, user.id, lock=True)

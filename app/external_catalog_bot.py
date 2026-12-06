@@ -15,6 +15,7 @@ from app.core.config import settings
 from app.db.session import AsyncSessionLocal, engine
 from app.models.external_catalog import ExternalBotCursor, ExternalBotDelivery
 from app.services import external_catalog as catalog
+from app.services import external_catalog_training as training
 from app.services.external_catalog_telegram import get_input
 from app.services.external_catalog_bot_actions import digest, prepare_reply, start_markup
 from app.services.external_catalog_bot_media import clear_keyboard, edit_card_message, receive_photo, send_card_message
@@ -131,7 +132,8 @@ async def polling(bot):
 
 async def main():
     token = settings.EXTERNAL_CATALOG_BOT_TOKEN
-    if not settings.EXTERNAL_CATALOG_ENABLED or not token or not settings.EXTERNAL_CATALOG_MODERATORS:
+    can_poll = settings.EXTERNAL_CATALOG_MODERATORS or training.seconds_left()
+    if not settings.EXTERNAL_CATALOG_ENABLED or not token or not can_poll:
         log.info("Поллер внешнего каталога выключен")
         await asyncio.Event().wait()
         return
