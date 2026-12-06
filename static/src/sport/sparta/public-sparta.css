@@ -474,7 +474,7 @@ body:has(.sparta-header) {
 
 .sparta-page-heading {
   padding: var(--sparta-heading-padding) clamp(16px, 1.45vw, 34px);
-  background: #000 url("./title-stroke.svg") left center / auto 100% no-repeat;
+  background: #000;
   color: #fff;
 }
 
