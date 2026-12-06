@@ -6,11 +6,11 @@ from typing import Annotated, Literal
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import exists, or_, select
+from sqlalchemy import exists, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from app.core.config import settings
-from app.models.external_catalog import ExternalCard, ExternalEvent, ExternalRequest
+from app.models.external_catalog import ExternalCard, ExternalEvent, ExternalGalleryPhoto, ExternalRequest
 from app.models.models import Salon, SalonMember, SalonRole, User
 from app.web.cities import normalize_city
 
@@ -152,6 +152,8 @@ async def import_candidates(db, candidates):
         if card.synthetic != candidate.synthetic:
             raise HTTPException(409, "Источник уже есть в другом режиме пилота")
         if card.status in {"draft", "skipped"} and any(getattr(card, k) != v for k, v in values.items()):
+            if card.source_url != candidate.source_url:
+                await revoke_gallery(db, card)
             for key, value in values.items():
                 setattr(card, key, value)
             card.status = "draft"
@@ -205,6 +207,8 @@ async def moderate(db, user, card_id, version, action, *, basis="", channel="web
     if action not in await available_actions(db, card):
         raise HTTPException(409, f"Действие недоступно. Статус: {STATUS_LABELS[card.status]}")
     basis = require_basis(basis)
+    if action == "hide":
+        await revoke_gallery(db, card)
     card.status = TRANSITIONS[action][1]
     changed(db, card, action, user.id, basis, channel)
     if commit:
@@ -214,7 +218,15 @@ async def moderate(db, user, card_id, version, action, *, basis="", channel="web
     return card
 
 
+async def revoke_gallery(db, card):
+    # Записи о снятии сохраняются, чтобы повторный импорт не вернул те же кадры.
+    await db.execute(update(ExternalGalleryPhoto).where(
+        ExternalGalleryPhoto.card_id == card.id, ExternalGalleryPhoto.state != "removed",
+    ).values(state="removed", jpeg=None))
+
+
 async def remove_card(db, card, actor_id, basis, *, action="remove", channel="web"):
+    await revoke_gallery(db, card)
     card.status = "removed"
     card.salon_id = None
     changed(db, card, action, actor_id, basis, channel)

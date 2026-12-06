@@ -15,8 +15,9 @@ from app.core.config import settings
 from app.core.limiter import limiter
 from app.db.session import get_db
 from app.models.external_catalog import ExternalCard, ExternalEvent, ExternalRequest
-from app.models.models import Master, User
+from app.models.models import Master, Salon, User
 from app.services import external_catalog as catalog
+from app.services import external_catalog_gallery as gallery
 from app.services import external_catalog_photos as photos
 from app.services.booking_readiness import collect
 from app.services.live_accounts import live_master
@@ -25,7 +26,8 @@ from app.web.auth import get_current_user_from_cookie
 from app.web.components import ui
 from app.web.components.header import render_header
 from app.web.components.styles import get_base_styles
-from app.web.pages.salons import SalonQuery, _load_page, render_external_card
+from app.web.pages.external_profile import render_external_profile
+from app.web.pages.salons import SalonQuery, _load_page
 from app.web.service_categories import SERVICE_CATEGORY_GROUPS, slug_to_label
 
 router = APIRouter()
@@ -101,15 +103,11 @@ async def import_batch(request: Request, db=Depends(get_db)):
 @router.get("/external/{card_id:int}")
 async def public_profile(card_id: int, request: Request, db=Depends(get_db)):
     user = await signed_in(request, db)
+    card = await catalog.get_card(db, card_id)
     rows, _ = await _load_page(db, SalonQuery(include_external=True, external_id=card_id))
-    if not rows:
+    if card.status != "published" or not rows:
         raise HTTPException(404)
-    body = render_external_card(rows[0])
-    if user:
-        card = await catalog.get_card(db, card_id)
-        if card.owner_id == user.id:
-            body += button("Редактировать профиль", href=f"{card_url(card_id)}/edit", kind="secondary")
-    return page("Профиль в каталоге", body, user, analytics=not rows[0]["synthetic"])
+    return await profile_response(db, card, user, rows[0], preview=False)
 
 
 @router.get("/external/{card_id:int}/source")
@@ -348,8 +346,7 @@ async def queue_jump(request: Request, db=Depends(get_db)):
         return redirect(mod_url(number(fields.get("id"))))
 
 
-async def photo_response(db, card):
-    image = await photos.selected_photo(db, card)
+def photo_response(image):
     if not image:
         raise HTTPException(404)
     return Response(image, media_type="image/jpeg", headers=PRIVATE)
@@ -360,13 +357,35 @@ async def public_photo(card_id: int, db=Depends(get_db)):
     card = await catalog.get_card(db, card_id)
     if card.status != "published":
         raise HTTPException(404)
-    return await photo_response(db, card)
+    if card.salon_id and await db.scalar(select(Salon.archived_at).where(Salon.id == card.salon_id)):
+        raise HTTPException(404)
+    return photo_response(await photos.profile_photo(db, card))
 
 
 @router.get(QUEUE + "/{card_id:int}/photo")
 async def moderator_photo(card_id: int, request: Request, db=Depends(get_db)):
     catalog.require_moderator(await signed_in(request, db))
-    return await photo_response(db, await catalog.get_card(db, card_id))
+    return photo_response(await photos.profile_photo(db, await catalog.get_card(db, card_id)))
+
+
+@router.get("/external/{card_id:int}/gallery/{photo_id:int}")
+async def public_gallery_photo(card_id: int, photo_id: int, db=Depends(get_db)):
+    return photo_response(await gallery.gallery_image(db, card_id, photo_id))
+
+
+@router.get(QUEUE + "/{card_id:int}/gallery/{photo_id:int}")
+async def moderator_gallery_photo(card_id: int, photo_id: int, request: Request, db=Depends(get_db)):
+    catalog.require_moderator(await signed_in(request, db))
+    return photo_response(await gallery.gallery_image(db, card_id, photo_id, moderator=True))
+
+
+async def profile_response(db, card, user, row, *, preview):
+    has_cover = bool(card.kind == "person" or (row["has_photo"] if row else await photos.selected_photo(db, card)))
+    entries = await gallery.gallery_entries(db, card)
+    return HTMLResponse(render_external_profile(
+        card, user, entries, has_cover=has_cover and card.status != "removed",
+        linked_salon_id=row["linked_salon_id"] if row else None, preview=preview,
+    ), headers=PRIVATE)
 
 
 @router.get(QUEUE + "/{card_id:int}/preview")
@@ -377,13 +396,10 @@ async def preview_page(card_id: int, request: Request, db=Depends(get_db)):
     card = await catalog.get_card(db, card_id)
     if await photos.ensure_vk_photo(db, card):
         await db.commit()
+    if await gallery.ensure_vk_gallery(db, card):
+        await db.commit()
     rows, _ = await _load_page(db, SalonQuery(include_external=True, external_id=card_id))
-    row = rows[0] if rows else {
-        "id": card.id, "name": card.name, "city": card.city, "category": card.category,
-        "description": card.description, "can_book": False, "confirmed": card.owner_id is not None,
-        "synthetic": card.synthetic, "has_photo": bool(await photos.selected_photo(db, card)),
-    }
-    return page("Предпросмотр карточки", render_external_card(row, readonly=True), user)
+    return await profile_response(db, card, user, rows[0] if rows else None, preview=True)
 
 
 @router.get(QUEUE + "/{card_id:int}")
@@ -410,6 +426,8 @@ EVENT_LABELS = {
     "claim_approved": "Владелец подтверждён", "claim_rejected": "Заявка отклонена",
     "removal_approved": "Снятие одобрено", "removal_rejected": "Снятие отклонено",
     "link_booking": "Связь с записью", "unlink_booking": "Связь с записью снята",
+    "gallery_import": "Фото объявления загружены", "gallery_approve": "Фото допущено",
+    "gallery_remove": "Фото галереи снято",
     "photo_auto": "Фото из VK", "photo_replace": "Фото заменено", "photo_remove": "Фото снято",
     "owner_edit": "Правка владельца", "edit": "Правка модератора", "comment": "Комментарий",
 }

@@ -117,3 +117,20 @@ class ExternalCardPhoto(Base):
     card_id: Mapped[int] = mapped_column(ForeignKey("external_cards.id", ondelete="CASCADE"), primary_key=True)
     origin: Mapped[str] = mapped_column(String(8))
     jpeg: Mapped[bytes | None] = mapped_column(LargeBinary)
+
+
+class ExternalGalleryPhoto(Base):
+    __tablename__ = "external_gallery_photos"
+    __table_args__ = (
+        UniqueConstraint("card_id", "source_url", "position", name="uq_external_gallery_position"),
+        CheckConstraint("position BETWEEN 1 AND 8", name="ck_external_gallery_position"),
+        CheckConstraint("state IN ('candidate','approved','removed') AND (jpeg IS NULL) = (state = 'removed')",
+                        name="ck_external_gallery_state"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    card_id: Mapped[int] = mapped_column(ForeignKey("external_cards.id", ondelete="CASCADE"))
+    source_url: Mapped[str] = mapped_column(String(160))
+    position: Mapped[int]
+    state: Mapped[str] = mapped_column(String(9))
+    jpeg: Mapped[bytes | None] = mapped_column(LargeBinary)

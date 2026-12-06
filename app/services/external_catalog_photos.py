@@ -2,6 +2,8 @@
 
 import asyncio
 import io
+from functools import cache
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
@@ -16,7 +18,13 @@ from app.services import external_catalog as catalog
 from app.services.uploads import MAX_UPLOAD_BYTES, UploadError, process_image
 
 VK_GROUPS = "https://api.vk.com/method/groups.getById"
+MASTER_AVATAR_PATH = Path(__file__).resolve().parents[2] / "static/images/external-master-avatar.jpg"
 VK_CDN = ("userapi.com", "vkuserphoto.ru", "vk-cdn.net")
+
+
+@cache
+def master_avatar() -> bytes:
+    return MASTER_AVATAR_PATH.read_bytes()
 
 
 def normalize_photo(data):
@@ -96,6 +104,14 @@ async def selected_photo(db, card):
     if card.kind != "organization" or card.status == "removed":
         return None
     return await db.scalar(select(ExternalCardPhoto.jpeg).where(ExternalCardPhoto.card_id == card.id))
+
+
+async def profile_photo(db, card):
+    if card.status == "removed":
+        return None
+    if card.kind == "person":
+        return master_avatar()
+    return await selected_photo(db, card)
 
 
 async def ensure_vk_photo(db, card):

@@ -55,6 +55,7 @@ from app.web.components.icons import (
     ICON_TROPHY,
     ICON_X,
 )
+from app.web.components.salon_profile import profile_about, profile_gallery, profile_identity, profile_photo_tile
 from app.web.components.styles import get_base_styles
 from app.web.components.yandex_maps import render_yandex_maps_script, yandex_maps_enabled
 
@@ -445,8 +446,7 @@ async def render_salon_detail(db: AsyncSession, salon_id: int, user=None,
             bits.append(f'опыт {m["experience"]} лет')
         name_part = m["name"] if m["name"].strip().lower() != (salon.name or "").strip().lower() else ""
         line = " · ".join([p for p in [name_part] if p] + bits)
-        if line:
-            who = f'<p class="salon-who">{e(line)}</p>'
+        who = line
 
     badges = []
     if salon.contest_winner_until and salon.contest_winner_until > datetime.now(
@@ -468,28 +468,10 @@ async def render_salon_detail(db: AsyncSession, salon_id: int, user=None,
         )
         promos_html = f'<ul class="salon-promos">{items}</ul>' 
 
-    desc = (salon.description or "").strip()
-    about_html = ""
-    if desc:
-        about_html = f"""
-            <section class="salon-block">
-                <h2 class="r-subtitle">{w("about_title")}</h2>
-                <p class="r-text salon-about">{e(desc)}</p>
-            </section>"""
-
-    photos_html = ""
-    if salon_photos:
-        shots = "".join(
-            f'<img src="{e(p.url)}" alt="Фото работы" loading="lazy" decoding="async" '
-            f'data-lightbox-src="{e(p.url)}" data-lightbox-alt="Фото работы" '
-            f'data-lightbox-group="salon-{salon.id}">'
-            for p in salon_photos
-        )
-        photos_html = f"""
-            <section class="salon-block">
-                <h2 class="r-subtitle">{w("photos_title")}</h2>
-                <div class="salon-photos">{shots}</div>
-            </section>"""
+    about_html = profile_about(w("about_title"), (salon.description or "").strip())
+    photos_html = profile_gallery(w("photos_title"), "".join(
+        profile_photo_tile(p.url, "Фото работы", f"salon-{salon.id}") for p in salon_photos
+    ))
 
     # ---------- Команда (в соло раздела нет) ----------
     team_html = ""
@@ -542,6 +524,18 @@ async def render_salon_detail(db: AsyncSession, salon_id: int, user=None,
 
     cta = w("book_cta") or "Записаться"
 
+    favorite = f"""
+        <button class="favorite-btn salon-top-fav" type="button"
+                data-type="salon" data-id="{salon.id}"
+                data-icon-heart="{heart}" data-icon-heart-filled="{heart_filled}"
+                aria-label="В избранное" title="В избранное">
+            <span class="heart-icon">{ICON_HEART}</span>
+        </button>"""
+    identity = profile_identity(
+        salon.name, salon.logo_url or "", " · ".join(p for p in (w("catalog_kind"), salon.city or "") if p),
+        byline=who, trailing=favorite,
+    )
+
     return f"""<!DOCTYPE html>
 <html lang="ru">
 <head>
@@ -562,23 +556,7 @@ async def render_salon_detail(db: AsyncSession, salon_id: int, user=None,
                 <div class="salon-cols">
                     <div class="salon-main">
                         <header class="salon-head">
-                            <div class="salon-head__top">
-                                {ui.mark(salon.name, image=salon.logo_url or "",
-                                         alt=salon.name, size="xl")}
-                                <div class="salon-head__id">
-                                    <h1 class="r-display salon-title">{e(salon.name)}</h1>
-                                    {who}
-                                    <p class="salon-where">{e(" · ".join(p for p in (
-                                        w("catalog_kind"), salon.city or "") if p))}</p>
-                                </div>
-                                <button class="favorite-btn salon-top-fav" type="button"
-                                        data-type="salon" data-id="{salon.id}"
-                                        data-icon-heart="{heart}"
-                                        data-icon-heart-filled="{heart_filled}"
-                                        aria-label="В избранное" title="В избранное">
-                                    <span class="heart-icon">{ICON_HEART}</span>
-                                </button>
-                            </div>
+                            {identity}
                             {rating_html}
                             {badges_html}
                             {promos_html}

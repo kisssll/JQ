@@ -10,9 +10,9 @@ from sqlalchemy.dialects.postgresql import insert
 
 from app.models.external_catalog import ExternalBotDesk, ExternalCard, ExternalRequest
 from app.services import external_catalog as catalog
+from app.services import external_catalog_gallery as gallery
 from app.services import external_catalog_photos as photos
 from app.services import external_catalog_telegram as tg
-from app.services.external_catalog_bot_media import master_avatar
 from app.web.service_categories import slug_to_label
 
 PUBLICATION_REASONS = {
@@ -61,7 +61,7 @@ class Reply:
 
 async def digest(db):
     count = await db.scalar(select(func.count()).select_from(catalog.queue_query().order_by(None).subquery()))
-    return f"Общая очередь\nКарточек к проверке: {count}."
+    return f"Общая очередь\nКарточек к проверке: {count}.\nОткрыть карточку по номеру: /card номер."
 
 
 async def desk_card(db, user, *, resume=False, exclude=None):
@@ -76,12 +76,15 @@ async def desk_card(db, user, *, resume=False, exclude=None):
         stmt = stmt.where(ExternalCard.id != exclude)
     card = await db.scalar(stmt.limit(1))
     if card:
-        row = insert(ExternalBotDesk).values(actor_id=user.id, card_id=card.id)
-        await db.execute(row.on_conflict_do_update(
-            index_elements=[ExternalBotDesk.actor_id], set_={"card_id": row.excluded.card_id},
-        ))
+        await set_desk(db, user, card)
     return card
 
+
+async def set_desk(db, user, card):
+    row = insert(ExternalBotDesk).values(actor_id=user.id, card_id=card.id)
+    await db.execute(row.on_conflict_do_update(
+        index_elements=[ExternalBotDesk.actor_id], set_={"card_id": row.excluded.card_id},
+    ))
 
 def summary(card, notice=""):
     description = tg.CONTACT_DETAILS.sub("", card.description).strip()
@@ -107,13 +110,6 @@ def cancel(pending):
     return callback("Отменить", f"cancel:{pending.nonce}")
 
 
-async def card_image(db, card):
-    photo = await photos.selected_photo(db, card)
-    if photo is None and card.kind == "person" and card.status != "removed":
-        return master_avatar()
-    return photo
-
-
 async def card_reply(db, user, card, *, notice=""):
     buttons = []
     if card.status != "removed":
@@ -123,6 +119,8 @@ async def card_reply(db, user, card, *, notice=""):
                                  url=catalog.absolute_url(f"/external/moderation/{card.id}/preview")),
             callback("Изменить", f"edit:{card.id}:{card.version}"),
         ])
+        if card.status in {"draft", "published"}:
+            buttons.append(callback("Галерея объявления", f"gallery:{card.id}:{card.version}"))
         for key in await catalog.available_actions(db, card):
             if key != "reopen":
                 buttons.append(callback(catalog.TRANSITIONS[key][2], f"do:{card.id}:{card.version}:{key}"))
@@ -132,16 +130,16 @@ async def card_reply(db, user, card, *, notice=""):
         buttons.extend(callback(f"{TICKET_LABELS[t.kind]} №{t.id}", f"ticket:{card.id}:{card.version}:{t.id}")
                        for t in tickets)
     buttons.append(callback("Продолжить", f"next:{card.id}"))
-    return Reply(summary(card, notice), keyboard(*buttons), photo=await card_image(db, card))
+    return Reply(summary(card, notice), keyboard(*buttons), photo=await photos.profile_photo(db, card))
 
 
-async def show_input(db, user, card, kind, message_id, ticket_id=None):
+async def show_input(db, user, card, kind, message_id, ticket_id=None, *, prompt=None):
     pending = await tg.start_input(db, user, card, kind, message_id, ticket_id=ticket_id)
     if kind == "name":
         return Reply(summary(card, "Публичное имя или название в защищённом поле."),
                      keyboard(mini_button("Открыть поле", card, user, "name", pending.nonce), cancel(pending)),
-                     photo=await card_image(db, card))
-    return Reply(summary(card, PROMPTS[kind] + "\nОтветьте на это сообщение. Время на ввод — 5 минут."),
+                     photo=await photos.profile_photo(db, card))
+    return Reply(summary(card, (prompt or PROMPTS[kind]) + "\nОтветьте на это сообщение. Время на ввод — 5 минут."),
                  keyboard(cancel(pending)), actor_id=user.id, prompt_nonce=pending.nonce)
 
 
@@ -150,6 +148,14 @@ async def accept_input(db, user, message, pending, load_photo):
     command = raw.partition(" ")[0].split("@")[0]
     if command in {"/start", "/status"}:
         return Reply(await digest(db), start_markup())
+    if command == "/card":
+        card_id = positive_int(raw.split(maxsplit=1)[1])
+        card = await catalog.get_card(db, card_id)
+        if pending:
+            await db.delete(pending)
+        await set_desk(db, user, card)
+        await photos.ensure_vk_photo(db, card)
+        return await card_reply(db, user, card)
     if not pending or pending.kind == "name" or (not raw and not message.photo) or raw.startswith("/"):
         return None
     original = message.reply_to_message
@@ -169,6 +175,10 @@ async def accept_input(db, user, message, pending, load_photo):
                 raise HTTPException(422, "Пришлите изображение как фото")
             await photos.change_photo(db, user, card, await load_photo(message.photo[-1]))
             notice = "Фото заменено."
+        elif pending.kind.startswith("gallery:"):
+            position = int(pending.kind.partition(":")[2])
+            await gallery.decide_photo(db, user, card, position, approve=True, basis=tg.short_basis(raw))
+            notice = "Фото допущено в галерею опубликованной карточки."
         elif pending.kind in tg.FIELDS:
             tg.edit_field(db, user, card, pending.kind, raw)
             notice = "Поле сохранено."
@@ -229,7 +239,7 @@ async def handle_callback(db, user, query, pending):
             return await card_reply(db, user, card)
         return Reply("В очереди пока нет следующей карточки.", start_markup())
 
-    card = await catalog.get_card(db, positive_int(parts[1]), lock=command != "refresh")
+    card = await catalog.get_card(db, positive_int(parts[1]), lock=command not in {"refresh", "gallery"})
     if command == "refresh":
         await photos.ensure_vk_photo(db, card)
         return await card_reply(db, user, card)
@@ -244,7 +254,7 @@ async def handle_callback(db, user, query, pending):
                 raise HTTPException(409, "Правка недоступна")
             if command == "edit":
                 buttons = [callback(label, f"field:{card.id}:{version}:{key}") for key, label in tg.FIELDS.items()]
-                image = await card_image(db, card)
+                image = await photos.profile_photo(db, card)
                 if card.kind == "organization":
                     buttons.append(callback("Заменить фото" if image else "Добавить фото",
                                             f"field:{card.id}:{version}:photo"))
@@ -261,6 +271,28 @@ async def handle_callback(db, user, query, pending):
             if pending and pending.card_id == card.id:
                 await db.delete(pending)
             return await card_reply(db, user, card, notice="Фото снято.")
+        if command == "gallery":
+            if card.status not in {"draft", "published"}:
+                raise HTTPException(409, "Галерея недоступна для изменения")
+            await gallery.ensure_vk_gallery(db, card)
+            return await gallery_reply(db, user, card)
+        if command in {"gallery_add", "gallery_remove"}:
+            position = positive_int(parts[3])
+            entries = await gallery.gallery_entries(db, card)
+            selected = next((entry for entry in entries if entry.position == position), None)
+            if selected is None or card.status not in {"draft", "published"}:
+                raise HTTPException(409, "Фото больше недоступно")
+            if command == "gallery_add":
+                if selected.state != "candidate":
+                    raise HTTPException(409, "Фото уже допущено")
+                prompt = (f"Откройте объявление и фото №{position} в предпросмотре. "
+                          "Укажите проверенное основание для размещения именно этого фото.")
+                return await show_input(db, user, card, f"gallery:{position}", query.message.message_id,
+                                        prompt=prompt)
+            await gallery.decide_photo(db, user, card, position, approve=False, basis="Модератор снял фото")
+            if pending and pending.card_id == card.id:
+                await db.delete(pending)
+            return await gallery_reply(db, user, card, notice="Фото снято.")
         if command in {"ticket", "answer"}:
             ticket = await open_ticket(db, card, positive_int(parts[3]))
             if command == "ticket":
@@ -304,6 +336,27 @@ async def handle_callback(db, user, query, pending):
     if pending and pending.card_id == card.id:
         await db.delete(pending)
     return await card_reply(db, user, card, notice="Решение сохранено.")
+
+
+async def gallery_reply(db, user, card, *, notice=""):
+    entries = await gallery.gallery_entries(db, card)
+    if not entries:
+        return Reply(summary(card, notice or "Доступных фото объявления нет."), keyboard(back(card)),
+                     photo=await photos.profile_photo(db, card))
+    buttons = [
+        InlineKeyboardButton(text="Предпросмотр галереи",
+                             url=catalog.absolute_url(f"/external/moderation/{card.id}/preview#gallery")),
+    ]
+    if gallery.PUBLIC_WALL_POST.fullmatch(card.source_url):
+        buttons.append(mini_button("Открыть объявление в VK", card, user, "post"))
+    for entry in entries:
+        number = entry.position
+        suffix = f"{card.id}:{card.version}:{number}"
+        if entry.state == "candidate":
+            buttons.append(callback(f"Допустить фото №{number}", f"gallery_add:{suffix}"))
+        buttons.append(callback(f"Снять фото №{number}", f"gallery_remove:{suffix}"))
+    message = notice or "В опубликованной карточке видны только отдельно допущенные фотографии."
+    return Reply(summary(card, message), keyboard(*buttons, back(card)), photo=await photos.profile_photo(db, card))
 
 
 async def prepare_reply(db, update, load_photo=None):

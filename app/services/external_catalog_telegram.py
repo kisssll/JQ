@@ -110,7 +110,7 @@ def verify_launch(grant, actor_id):
         raise HTTPException(403, "Откройте свежую кнопку из личного чата с ботом")
     purpose, card, version, argument, expires, signature = parts
     if not (
-        purpose in {"name", "source", "ticket"}
+        purpose in {"name", "source", "post", "ticket"}
         and all(re.fullmatch(r"[1-9][0-9]{0,9}", n) for n in (card, version, expires))
         and re.fullmatch(r"[A-Za-z0-9_-]{1,24}", argument)
         and re.fullmatch(r"[0-9a-f]{64}", signature)

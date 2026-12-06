@@ -4,6 +4,7 @@ import asyncio
 import hmac
 import io
 import json
+import re
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -18,9 +19,10 @@ from app.api.v1.endpoints import auth_vk
 from app.core.config import settings
 from app.core.security import create_access_token
 from app.external_catalog_bot import deliver_digest, process_update
-from app.models.external_catalog import ExternalBotDelivery, ExternalBotInput, ExternalCard, ExternalCardPhoto, ExternalEvent, ExternalRequest
+from app.models.external_catalog import ExternalBotDelivery, ExternalBotInput, ExternalCard, ExternalCardPhoto, ExternalEvent, ExternalGalleryPhoto, ExternalRequest
 from app.models.models import Master, Salon, SalonMember, SalonModerationStatus, SalonRole, Service, User
 from app.services import external_catalog as catalog
+from app.services import external_catalog_gallery as gallery
 from app.services import external_catalog_photos as photos
 from app.services import external_catalog_telegram as tg
 from app.web import external_catalog_telegram as mini
@@ -654,7 +656,7 @@ async def test_moderator_photo_replacement_is_used_and_can_be_removed(client, db
     assert "Фото снято" in bot.edited[-1][1]
     assert bot.edited[-1][2].get("photo") is None
     assert (await client.get(f"/external/{cid}/photo")).status_code == 404
-    assert "external-catalog-card__photo" not in (await client.get(f"/external/{cid}")).text
+    assert f"/external/{cid}/photo" not in (await client.get(f"/external/{cid}")).text
     for kind in ("claim", "removal"):
         screen = await client.get(f"/external/{cid}/{kind}", headers=auth(owner.id))
         assert screen.status_code == 200 and 'class="main-content external-page"' in screen.text
@@ -683,6 +685,181 @@ async def test_master_bot_shows_anonymous_avatar_and_preserves_description(clien
     assert not any(action and (action.endswith(":photo") or action.startswith("unphoto:"))
                    for action in callback_values(bot.edited[-1][2]["reply_markup"]))
     preview = await client.get(f"{MOD}/{cid}/preview", headers=auth(pilot[0].id))
-    assert "Вера Вымыслова" in preview.text and "external-catalog-card__photo" not in preview.text
+    assert "Вера Вымыслова" in preview.text and f'src="{MOD}/{cid}/photo"' in preview.text
+    for part in ("salon-head", "salon-cols", "salon-title", "salon-aside", "salon-about"):
+        assert part in preview.text
+    assert (await client.get(f"{MOD}/{cid}/photo", headers=auth(pilot[0].id))).content == avatar
+    assert (await client.get(f"/external/{cid}/photo")).status_code == 404
+    assert (await decide(client, pilot[0], cid, "publish", 1)).status_code == 303
+    public = await client.get(f"/external/{cid}")
+    assert f'src="/external/{cid}/photo"' in public.text
+    assert f'href="/external/{cid}/source"' in public.text and "Предпросмотр" not in public.text
+    assert (await client.get(f"/external/{cid}/photo")).content == avatar
     async with db_session() as db:
         assert await db.get(ExternalCardPhoto, cid) is None
+
+
+def vk_gallery_transport(*, closed=0, mismatch=False, post_fields=None, wall_error=None, count=3):
+    visits = []
+
+    def photo(index):
+        return {"type": "photo", "photo": {"sizes": [
+            {"url": "https://127.0.0.1/untrusted", "width": 2000},
+            {"url": f"https://sun.example.userapi.com/{index}", "width": 400},
+        ]}}
+
+    def handle(request):
+        visits.append(request.url.path)
+        if request.url.path.endswith("groups.getById"):
+            form = parse_qs(request.content.decode())
+            assert form["group_id"] == ["234"] and request.method == "POST"
+            return httpx.Response(200, json={"response": {"groups": [{"id": 234, "is_closed": closed}]}})
+        if request.url.path.endswith("wall.getById"):
+            form = parse_qs(request.content.decode())
+            assert form["posts"][0] in {"-234_7", "-234_8"}
+            if wall_error:
+                return httpx.Response(200, json={"error": {"error_code": wall_error}})
+            return httpx.Response(200, json={"response": {"items": [{
+                "id": int(form["posts"][0].split("_")[1]), "owner_id": -234, "post_type": "post",
+                "from_id": 42 if mismatch else 101,
+                "attachments": [photo(0), {"type": "link", "photo": photo(99)}] + [photo(i) for i in range(count)],
+            } | (post_fields or {})]}})
+        assert request.url.host == "sun.example.userapi.com"
+        index = int(request.url.path[1:])
+        return httpx.Response(200, content=image_bytes((index * 18 % 256, 21, 100)))
+
+    return httpx.MockTransport(handle), visits
+
+
+@pytest.mark.parametrize(("scenario", "expected"), [
+    ({}, 8), ({"closed": 1}, 0), ({"closed": 2}, 0), ({"mismatch": True}, 0),
+    ({"wall_error": 27}, 0), ({"post_fields": {"is_deleted": True}}, 0),
+    ({"post_fields": {"access_key": "test-key"}}, 0), ({"post_fields": {"post_type": "copy"}}, 0),
+    ({"post_fields": {"owner_id": -929}}, 0), ({"post_fields": {"id": 8}}, 0),
+    ({"post_fields": {"from_id": -234, "signer_id": 101}}, 8),
+])
+async def test_vk_wall_gallery_validates_source_and_limits_downloads(scenario, expected):
+    transport, visits = vk_gallery_transport(count=10, **scenario)
+    async with httpx.AsyncClient(transport=transport) as http:
+        for bad in ("http://vk.com/wall-234_7", "https://vk.com/wall101_7", "https://vk.com/wall-234_7?x=1"):
+            assert await gallery.vk_gallery(http, bad, "personal", 101, "synthetic-token") == []
+        assert not visits
+        pictures = await gallery.vk_gallery(http, "https://vk.com/wall-234_7", "personal", 101, "synthetic-token")
+        assert len(pictures) == expected
+        assert all(image.startswith(b"\xff\xd8") for image in pictures)
+        assert [path for path in visits if not path.startswith("/method")] == [f"/{i}" for i in range(expected)]
+
+
+@pytest.fixture
+def vk_gallery_mock(monkeypatch, pilot):
+    transport, visits = vk_gallery_transport()
+    client_class = httpx.AsyncClient
+    monkeypatch.setattr(settings, "EXTERNAL_CATALOG_ALLOW_REAL", True)
+    monkeypatch.setattr(settings, "EXTERNAL_CATALOG_VK_WALL_TOKEN", "test-wall-token")
+    monkeypatch.setattr(settings, "EXTERNAL_CATALOG_BOT_TOKEN", "777:test-stage-token")
+    monkeypatch.setattr(gallery.httpx, "AsyncClient", lambda **kwargs: client_class(transport=transport, **kwargs))
+    return visits
+
+
+async def test_gallery_requires_separate_telegram_approval_and_remembers_removal(client, db_session, pilot, vk_gallery_mock):
+    moderator, second, _, stranger = pilot
+    value = candidate(101, synthetic=False, source_post="wall-234_7")
+    [result] = await imported(client, value)
+    cid = result["id"]
+    root, mod = f"/external/{cid}", f"{MOD}/{cid}"
+    preview = await client.get(mod + "/preview", headers=auth(moderator.id))
+    assert preview.status_code == 200 and "Фото объявления на проверке" in preview.text
+    assert preview.headers["cache-control"] == "private, no-store" and "noindex" in preview.headers["x-robots-tag"]
+    assert "ym-counter" not in preview.text and f'href="{root}/source"' not in preview.text
+    numbers = re.findall(rf'<img src="{mod}/gallery/(\d+)"', preview.text)
+    assert len(numbers) == 3
+    private_photo = f"{mod}/gallery/{numbers[0]}"
+    allowed = await client.get(private_photo, headers=auth(second.id))
+    assert allowed.content == photos.normalize_photo(image_bytes((0, 21, 100)))
+    assert allowed.headers["cache-control"] == "private, no-store"
+    assert (await client.get(private_photo)).status_code == 403
+    assert (await client.get(private_photo, headers=auth(stranger.id))).status_code == 403
+
+    assert (await decide(client, moderator, cid, "publish", 1)).status_code == 303
+    public = await client.get(root)
+    assert public.status_code == 200 and "Фото объявления на проверке" not in public.text
+    assert f"{root}/gallery/" not in public.text and f'href="{root}/source"' in public.text
+    public_photo = f"{root}/gallery/{numbers[0]}"
+    assert (await client.get(public_photo)).status_code == 404
+
+    bot = TelegramAPI()
+    await process_update(bot, update(1, 101, f"/card {cid}", command=True), db_session)
+    assert f"gallery:{cid}:2" in callback_values(bot.sent[-1][2]["reply_markup"])
+    await process_update(bot, update(2, 101, f"gallery:{cid}:2"), db_session)
+    markup = bot.edited[-1][2]["reply_markup"]
+    grant = mini_grant(markup, "Открыть объявление в VK")
+    assert (await mini_call(client, grant, 101)).json()["links"][0]["url"] == "https://vk.com/wall-234_7"
+    assert (await mini_call(client, grant, 102)).status_code == 403
+    assert f"gallery_add:{cid}:2:1" in callback_values(markup)
+    await process_update(bot, update(3, 101, f"gallery_add:{cid}:2:1"), db_session)
+    prompt = bot.prompt_id
+    await process_update(bot, update(4, 101, "Есть тестовое согласие на этот кадр",
+                                     command=True, reply_to=prompt + 1), db_session)
+    assert (await client.get(public_photo)).status_code == 404
+    accepted = update(5, 101, "Есть тестовое согласие на этот кадр", command=True, reply_to=prompt)
+    await process_update(bot, accepted, db_session)
+    await process_update(bot, accepted, db_session)
+    assert (await client.get(public_photo)).content == allowed.content
+    assert (await client.get(f"{root}/gallery/{numbers[1]}")).status_code == 404
+    public = await client.get(root)
+    assert f'src="{public_photo}"' in public.text
+    assert f'href="{public_photo}"' in public.text and f'src="{root}/photo"' in public.text
+    assert f"{root}/gallery/" not in (await client.get("/salons")).text
+
+    await process_update(bot, update(6, 101, f"gallery_remove:{cid}:3:1"), db_session)
+    assert (await client.get(public_photo)).status_code == 404
+    assert (await client.get(private_photo, headers=auth(moderator.id))).status_code == 404
+    [repeated] = await imported(client, value)
+    assert repeated["result"] == "unchanged"
+    await process_update(bot, update(7, 101, f"gallery_add:{cid}:4:2"), db_session)
+    await process_update(bot, update(8, 101, "Основание подтверждено", command=True, reply_to=bot.prompt_id), db_session)
+    second_photo = f"{root}/gallery/{numbers[1]}"
+    assert (await client.get(second_photo)).status_code == 200
+    assert (await decide(client, moderator, cid, "hide", 5)).status_code == 303
+    assert (await client.get(second_photo)).status_code == 404
+    assert (await decide(client, moderator, cid, "publish", 6)).status_code == 303
+    assert (await client.get(second_photo)).status_code == 404
+    assert "/gallery/" not in (await client.get(root)).text
+    assert vk_gallery_mock.count("/method/wall.getById") == 1
+
+    async with db_session() as db:
+        events = (await db.scalars(select(ExternalEvent).where(ExternalEvent.action == "gallery_approve")
+                                  .order_by(ExternalEvent.version))).all()
+        assert [(event.actor_id, event.channel, event.version) for event in events] == [
+            (moderator.id, "telegram", 3), (moderator.id, "telegram", 5),
+        ]
+        assert events[0].basis == f"Фото №1 (запись {numbers[0]}): Есть тестовое согласие на этот кадр"
+        rows = (await db.scalars(select(ExternalGalleryPhoto))).all()
+        assert all(row.jpeg is None and row.state == "removed" for row in rows)
+
+
+async def test_changing_draft_source_invalidates_old_gallery_and_stale_review(client, db_session, pilot, vk_gallery_mock):
+    moderator = pilot[0]
+    value = candidate(101, synthetic=False, source_post="wall-234_7")
+    [result] = await imported(client, value)
+    cid = result["id"]
+    mod = f"{MOD}/{cid}"
+    preview = await client.get(mod + "/preview", headers=auth(moderator.id))
+    [first, *_] = re.findall(rf'<img src="{mod}/gallery/(\d+)"', preview.text)
+    assert (await client.get(f"{mod}/gallery/{first}", headers=auth(moderator.id))).status_code == 200
+    bot = TelegramAPI()
+    await process_update(bot, update(1, 101, "start"), db_session)
+    await process_update(bot, update(2, 101, f"gallery_add:{cid}:1:1"), db_session)
+    old_prompt = bot.prompt_id
+    [replacement] = await imported(client, value | {"source_post": "wall-234_8"})
+    assert replacement["result"] == "updated"
+    await process_update(bot, update(3, 101, "Проверено", command=True, reply_to=old_prompt), db_session)
+    preview = await client.get(mod + "/preview", headers=auth(moderator.id))
+    assert f"{mod}/gallery/{first}" not in preview.text and "Фото объявления на проверке" in preview.text
+    assert (await client.get(f"{mod}/gallery/{first}", headers=auth(moderator.id))).status_code == 404
+    await imported(client, value)
+    preview = await client.get(mod + "/preview", headers=auth(moderator.id))
+    assert "/gallery/" not in preview.text and "Фото объявления на проверке" not in preview.text
+    assert vk_gallery_mock.count("/method/wall.getById") == 2
+    async with db_session() as db:
+        assert not (await db.scalars(select(ExternalEvent).where(ExternalEvent.action == "gallery_approve"))).all()

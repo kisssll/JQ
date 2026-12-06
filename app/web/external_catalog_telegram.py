@@ -13,6 +13,7 @@ from app.core.config import settings
 from app.core.limiter import limiter
 from app.db.session import get_db
 from app.services import external_catalog as catalog
+from app.services import external_catalog_gallery as gallery
 from app.services import external_catalog_telegram as tg
 from app.services.external_catalog_bot_actions import card_reply, open_ticket
 from app.services.external_catalog_bot_media import edit_card_message
@@ -220,6 +221,12 @@ async def mini_data(request: Request, db=Depends(get_db)):
                                  "details": f"Тестовый источник №{card.id}\n{card.description}"}, headers=PRIVATE)
         return JSONResponse({"title": "Оригинал в VK", "links": [
             {"label": "Открыть профиль в VK", "url": catalog.profile_url(card)},
+        ]}, headers=PRIVATE)
+    if purpose == "post":
+        if not (gallery.PUBLIC_WALL_POST.fullmatch(card.source_url) and await gallery.gallery_entries(db, card)):
+            raise HTTPException(404, "Объявление недоступно")
+        return JSONResponse({"title": "Объявление в VK", "links": [
+            {"label": "Открыть объявление в VK", "url": card.source_url},
         ]}, headers=PRIVATE)
     if not argument.isdecimal() or not 0 < int(argument) < 2**31:
         raise HTTPException(403)
