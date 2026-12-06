@@ -902,6 +902,7 @@ function Home({ go, book, trial, onTrial, onIndividual, organization, gyms, gall
             {(!IS_SPARTA || trial) && <button className="btn btn-red" onClick={() => trial ? onTrial(trial) : book({ kind: "Пробное" })}>
               Пробная тренировка <Arrow />
             </button>}
+            {IS_SPARTA && <a className="btn btn-white-line" href={APP_BASE_PATH + "/prices"}>Купить абонемент <Arrow /></a>}
             <button className="btn btn-white-line" onClick={() => go("/schedule")}>
               Расписание
             </button>
@@ -925,8 +926,8 @@ function Home({ go, book, trial, onTrial, onIndividual, organization, gyms, gall
             <li><span>02</span><div><b>Оставьте имя и телефон</b><p>{IS_SPARTA ? "С вами свяжутся для подтверждения записи." : "Администратор свяжется с вами и подтвердит запись."}</p></div></li>
             <li><span>03</span><div><b>Приходите попробовать</b><p>Спортивная форма, вода и желание начать. Пробное занятие бесплатно.</p></div></li>
           </ol>
-          <button className="btn btn-red" onClick={() => book()}>Выбрать тренировку <Arrow /></button>
-          {IS_SPARTA && <button className="link sparta-prices-link" onClick={() => go("/prices")}>Цены и абонементы <Arrow /></button>}
+          {IS_SPARTA ? <a className="btn btn-red" href={APP_BASE_PATH + "/prices"}>Цены и абонементы <Arrow /></a>
+            : <button className="btn btn-red" onClick={() => book()}>Выбрать тренировку <Arrow /></button>}
         </div>
       </section>
 
@@ -988,15 +989,23 @@ function Home({ go, book, trial, onTrial, onIndividual, organization, gyms, gall
 
       <section className="club-booking">
         <div>
-          <h2>{IS_SPARTA ? "Запись на тренировку" : "Первая тренировка"}</h2>
+          <h2>{IS_SPARTA ? "Тренировки и абонементы" : "Первая тренировка"}</h2>
         </div>
         <div className="club-booking-actions">
+          {IS_SPARTA ? <>
+            {trial && <button className="btn btn-red" onClick={() => onTrial(trial)}>
+              Записаться на пробную тренировку <Arrow />
+            </button>}
+            <a className="btn btn-black" href={APP_BASE_PATH + "/prices"}>Купить абонемент <Arrow /></a>
+            <button className="btn btn-black" onClick={onIndividual}>Записаться индивидуально <Arrow /></button>
+          </> : <>
           <button className="btn btn-red" onClick={() => go("/schedule")}>Записаться на тренировку <Arrow /></button>
           <button className="btn btn-black" onClick={onIndividual}>Записаться индивидуально</button>
           {trial && <button className="btn btn-black" onClick={() => onTrial(trial)}>
             Записаться на пробную тренировку · {trial.price === 0 ? "бесплатно" : rub(trial.price)}
           </button>}
           <a className="btn btn-black" href={`/sport/register?redirect=${encodeURIComponent(clubCabinet("/"))}`}>Зарегистрироваться</a>
+          </>}
         </div>
       </section>
     </main>

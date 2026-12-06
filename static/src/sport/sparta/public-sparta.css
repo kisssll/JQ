@@ -2149,3 +2149,19 @@ body:has(.sparta-header) .modal-box:has(.sport-booking-form) > .m-title {
   #root .sparta-athlete-overview .account-page { padding-top: 16px; }
   .sparta-prices .sparta-page-heading h1 { max-width: 12ch; }
 }
+.sparta-home .cover-foot .row { flex-wrap: wrap; }
+.sparta-home .club-booking-actions .btn {
+  min-height: 48px;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 10px 16px;
+  font-size: clamp(14px, 1.25vw, 20px);
+  font-weight: 650;
+  white-space: normal;
+}
+@media (max-width: 550px) {
+  .sparta-home .cover-foot .row .btn-red { flex: 0 1 auto; }
+  .sparta-home .club-booking-actions { display: grid; }
+  .sparta-home .club-booking-actions .btn { justify-content: space-between; }
+}
+.sparta-home .club-start > .btn { box-sizing: border-box; max-width: 100%; }
