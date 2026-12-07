@@ -943,6 +943,24 @@ async def test_training_full_cycle_stays_private(client, db_session, pilot, trai
     assert (await client.get("/external/tg", params={"grant": result})).text.count(training.NAME) == 0
     assert training.NAME not in (await client.get("/salons")).text
     assert training.NAME not in (await client.get("/sitemap.xml")).text
+
+    queue = await button("К очереди")
+    assert "Личная учебная очередь" in bot.edited[-1][1]
+    assert f"№1 · {training.NAME} · Опубликовано" in bot.edited[-1][1]
+    assert "queue" not in callback_values(bot.edited[-1][2]["reply_markup"])
+    await press(second, queue)
+    assert bot.answered[-1]["text"] == training.STALE
+    await press(first, "queue")
+    assert bot.answered[-1]["text"] == "Доступ закрыт"
+    await button("№2 · Черновик")
+    assert training.CARD_NAMES[2] in bot.edited[-1][1]
+    _, second_preview = await screen("Предпросмотр учебного профиля")
+    assert training.CARD_NAMES[2] in second_preview.json()["profile"]
+    assert (await mini_call(client, result, first)).status_code == 200
+    await button("К очереди")
+    await button("№1 · Опубликовано")
+    assert (await screen("Открыть результат"))[1].status_code == 200
+
     await button("Снять учебную карточку")
     assert (await mini_call(client, result, first)).status_code == 409
     await button("Начать заново")
@@ -953,6 +971,33 @@ async def test_training_full_cycle_stays_private(client, db_session, pilot, trai
         assert await db.scalar(select(func.count()).select_from(ExternalCard)) == 0
         assert await db.scalar(select(func.count()).select_from(ExternalEvent)) == 0
         assert await db.scalar(select(func.count()).select_from(ExternalBotInput)) == 0
+
+
+async def test_training_preserves_legacy_publication_and_moderator_can_return_to_real_queue(
+    client, db_session, pilot, training_window,
+):
+    [row] = await imported(client)
+    bot = TelegramAPI()
+    training = training_window
+    moderator = 101
+    old = {"nonce": "legacy_nonce", "revision": 3, "city": "Новосибирск", "gallery": True,
+           "status": "published", "basis": training.REASONS["consent"]}
+    storage_key = "external-training:" + training._digest(
+        "key", f"{settings.EXTERNAL_CATALOG_TRAINING_UNTIL}:{moderator}",
+    )
+    await training.get_redis().set(storage_key, json.dumps(old), ex=training.seconds_left())
+
+    await process_update(bot, update(1, moderator, "learn:start"), db_session)
+    assert "Опубликовано в учебном режиме" in bot.edited[-1][1]
+    result = mini_grant(bot.edited[-1][2]["reply_markup"], "Открыть результат")
+    assert (await mini_call(client, result, moderator)).status_code == 200
+    await process_update(bot, update(2, moderator, "learn:queue:legacy_nonce:3"), db_session)
+    assert "queue" in callback_values(bot.edited[-1][2]["reply_markup"])
+    await process_update(bot, update(3, moderator, "queue"), db_session)
+    assert "Общая очередь" in bot.edited[-1][1]
+    await process_update(bot, update(4, moderator, "start"), db_session)
+    assert f"do:{row['id']}:1:publish" in callback_values(bot.edited[-1][2]["reply_markup"])
+    assert await training.get_redis().get(storage_key) == json.dumps(old)
 
 
 async def test_training_window_and_real_queue_separate(client, db_session, pilot, training_window, monkeypatch):

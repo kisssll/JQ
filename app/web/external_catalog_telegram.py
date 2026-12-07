@@ -225,7 +225,7 @@ TRAINING_FRAME = """<figure class="training-frame">
 def render_training(session, screen):
     if screen == "source":
         return {"title": "Учебный источник", "details": (
-            "Вымышленное объявление студии «Бумажные локоны».\n\n"
+            f"Вымышленное объявление: {session.name}.\n\n"
             "Оказываем услуги стрижки и укладки. К объявлению приложена учебная иллюстрация. "
             "Для упражнения представьте, что согласие на размещение подтверждено. "
             "У объявления нет внешней ссылки."
@@ -236,7 +236,7 @@ def render_training(session, screen):
 
     published = screen == "result"
     identity = profile_identity(
-        training.NAME, "", f"Салон · {session.city}", byline=slug_to_label("strizhki"),
+        session.name, "", f"Салон · {session.city}", byline=slug_to_label("strizhki"),
     )
     about = profile_about("О салоне", training.DESCRIPTION)
     gallery_title = "Фото работ" if session.gallery else "Фото объявления на проверке"
