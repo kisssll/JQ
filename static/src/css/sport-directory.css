@@ -200,6 +200,20 @@ body.sport-directory .gym-card .r-salon__all {
     color: var(--color-accent-text);
 }
 
+@media (hover: hover) {
+    body.sport-directory .gym-card .r-salon__all:hover {
+        color: var(--color-btn-text);
+    }
+}
+
+body.sport-directory .gym-card .r-salon__all:focus-visible {
+    color: var(--color-btn-text);
+    background: var(--color-accent);
+    border-color: var(--color-accent);
+    outline: 2px solid var(--color-accent-text);
+    outline-offset: 3px;
+}
+
 body.sport-directory .sport-business,
 body.sport-directory .sport-tariffs {
     width: min(100% - 2rem, 76rem);

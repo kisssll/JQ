@@ -113,6 +113,7 @@ async def render_guest_booking_page(db, salon_id: int) -> str:
     if (
         not salon
         or not salon.is_active
+        or salon.archived_at is not None
         or salon.moderation_status != SalonModerationStatus.APPROVED
         or salon.published_at is None
         or not salon.guest_booking_enabled

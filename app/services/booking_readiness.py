@@ -66,6 +66,11 @@ class Readiness:
     issues: Tuple[Issue, ...] = field(default_factory=tuple)
 
     @property
+    def checks_stopped(self) -> bool:
+        """Для удалённого салона или архива остальные условия не оценивались."""
+        return any(issue.key in {"salon_deleted", "salon_archived"} for issue in self.issues)
+
+    @property
     def blocking(self) -> Tuple[Issue, ...]:
         return tuple(i for i in self.issues if i.blocking)
 
@@ -125,6 +130,7 @@ def evaluate(
     salon_hours_set: bool,
     open_weekdays: int,
     booking_agreement_needed: bool = False,
+    archived: bool = False,
 ) -> Readiness:
     """Причины в том порядке, в котором их имеет смысл устранять."""
     # Удалённый салон публично не существует — остальные строки про него были бы
@@ -137,6 +143,17 @@ def evaluate(
                 if solo else
                 "Салон удалён с платформы: запись закрыта, в каталоге его нет."
             ),
+        ),))
+
+    if archived:
+        return Readiness((Issue(
+            key="salon_archived",
+            text=(
+                "Ваш профиль в архиве. Новые записи закрыты, в том числе по ссылке."
+                if solo else "Салон в архиве. Новые записи закрыты, в том числе по ссылке."
+            ),
+            action="Открыть настройки",
+            target=f"{_TAB_EMPLOYEES if solo else _TAB_EDIT}#salon-archive",
         ),))
 
     issues: list[Issue] = []
@@ -327,13 +344,14 @@ async def collect(db: AsyncSession, salon: Salon, masters, solo: bool) -> Readin
         salon_hours_set=salon_hours_set,
         open_weekdays=open_weekdays,
         booking_agreement_needed=needs_booking_agreement(salon),
+        archived=getattr(salon, "archived_at", None) is not None,
     )
 
 
 # Все причины, которые умеет выдавать evaluate(). Нужен не коду, а тесту на
 # полноту сценариев: без него новая причина могла бы остаться непроверенной.
 ISSUE_KEYS = frozenset({
-    "salon_deleted", "moderation_pending", "moderation_rejected", "no_tariff",
+    "salon_deleted", "salon_archived", "moderation_pending", "moderation_rejected", "no_tariff",
     "not_published", "no_master", "no_services", "no_salon_hours",
     "no_workdays", "hidden", "guest_booking_off",
 })

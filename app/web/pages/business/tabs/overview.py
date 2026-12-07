@@ -94,12 +94,9 @@ _VISIBLE_GATES = (
     ("published", ("not_published",)),
     ("masters", ("no_master", "no_services")),
     ("hours", ("no_salon_hours", "no_workdays")),
-    ("catalog", ("hidden",)),
+    ("catalog", ("hidden", "salon_archived")),
     ("link", ("guest_booking_off",)),
 )
-
-#: Причина, после которой evaluate() обрывается и больше ничего не проверяет.
-_SHORT_CIRCUIT = "salon_deleted"
 
 
 def _path_progress(readiness, checklist):
@@ -116,20 +113,18 @@ def _path_progress(readiness, checklist):
     действительно стал длиннее, и обе новые строки человек видит рядом с
     полосой. Прыжков БЕЗ причины — от того, что мы что-то скрыли, — здесь нет.
 
-    Удалённый салон — особый случай: evaluate() обрывается на первой причине и
-    остальных условий не проверяет вовсе. Записать их в «сделано» значило бы
-    отчитаться за проверки, которых не было, поэтому группа 1 сжимается до
-    единственных известных ворот: 0 из 1.
+    Для архива и удалённого салона evaluate() возвращает единственную
+    причину. Прогресс отражает только эту проверку: 0 из 1.
     """
+    if readiness.checks_stopped:
+        return 0, 1
+
     open_keys = {i.key for i in readiness.issues}
-    if _SHORT_CIRCUIT in open_keys:
-        done, total = 0, 1
-    else:
-        total = len(_VISIBLE_GATES)
-        done = sum(
-            1 for _gate, keys in _VISIBLE_GATES
-            if not open_keys.intersection(keys)
-        )
+    total = len(_VISIBLE_GATES)
+    done = sum(
+        1 for _gate, keys in _VISIBLE_GATES
+        if not open_keys.intersection(keys)
+    )
 
     if checklist is not None:
         total += len(checklist.items)
@@ -641,7 +636,7 @@ async def render_overview_tab(
         path_html = _render_path(salon, readiness, checklist, next_links, solo)
 
     booking_link_html = ""
-    if show_booking_link:
+    if show_booking_link and salon.archived_at is None:
         # enabled — ровно про тумблер «запись без регистрации», потому что
         # приписка под заголовком объясняет именно его. Передавать сюда
         # readiness.link_works нельзя: он False и когда салон не опубликован,

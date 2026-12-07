@@ -103,6 +103,26 @@ www.{$DOMAIN:localhost} {
         reverse_proxy rumi-staging-app:8000
     }
 
+    # Telegram WebView не передаёт Basic Auth. За этими двумя методами
+    # остаются пустая оболочка и API с проверкой initData и подписи карточки.
+    @external_tg_shell {
+        method GET
+        path /external/tg
+    }
+    handle @external_tg_shell {
+        reverse_proxy rumi-staging-app:8000
+    }
+    @external_tg_data {
+        method POST
+        path /external/tg/data
+    }
+    handle @external_tg_data {
+        request_body {
+            max_size 12KB
+        }
+        reverse_proxy rumi-staging-app:8000
+    }
+
     handle {
         basic_auth {
             {$STAGING_BASIC_AUTH_USER} {$STAGING_BASIC_AUTH_HASH}

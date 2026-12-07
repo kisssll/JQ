@@ -1,7 +1,7 @@
 # app/services/sms_provider.py
 """Отправка кода подтверждения: SMSC.ru (SMS и голосовой код), резерв —
-SMS.ru (только SMS). SMS_MODE=mock — код никуда не уходит, виден в логе и
-в dev_code ответа /send-code (для разработки и до подключения провайдера).
+SMS.ru (только SMS). SMS_MODE=mock возвращает код в dev_code ответа /send-code
+в среде разработки.
 """
 import logging
 
@@ -24,7 +24,7 @@ class BaseSMSProvider:
 
 class MockProvider(BaseSMSProvider):
     async def send(self, phone: str, code: str, method: str) -> str | None:
-        logger.info("MOCK %s -> %s CODE=%s", method.upper(), phone, code)
+        logger.info("MOCK %s: тестовый код сгенерирован", method.upper())
         return code
 
 
@@ -90,10 +90,10 @@ class SMSRuProvider(BaseSMSProvider):
 
         try:
             async with httpx.AsyncClient(timeout=10) as client:
-                response = await client.get(url, params=params)
+                response = await client.post(url, data=params)
                 data = response.json()
                 if data.get("status") != "OK":
-                    logger.error("SMS.ru error: %s", data)
+                    logger.error("SMS.ru отклонил отправку")
                     return None
                 logger.info("SMS.ru: SMS отправлен на %s", _mask_phone(phone))
                 return code

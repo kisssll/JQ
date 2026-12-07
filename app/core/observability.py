@@ -13,6 +13,7 @@ import logging
 import re
 import sys
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 
 from app.core.config import settings
 
@@ -27,7 +28,7 @@ _PHONE_RE = re.compile(r"\+7\d{10}")
 _BOT_TOKEN_RE = re.compile(r"(bot\d{5,}):[A-Za-z0-9_\-]{20,}")
 # Ключ сообщества ВК и прочие токены в строке запроса.
 _QUERY_SECRET_RE = re.compile(
-    r"((?:access_token|api_key|token|key|secret|password)=)[^&\s]+", re.I)
+    r"((?:access_token|api_key|token|key|secret|password|grant)=)[^&\s]+", re.I)
 
 
 def _mask_phones(text):
@@ -64,6 +65,12 @@ class JsonLogFormatter(logging.Formatter):
         return json.dumps(payload, ensure_ascii=False)
 
 
+class MiniAppAccessFilter(logging.Filter):
+    def filter(self, record):
+        # Access-логи воркеров используют собственные обработчики без общей маски.
+        return "/external/tg?" not in record.getMessage()
+
+
 _logging_configured = False
 
 
@@ -89,12 +96,20 @@ def setup_logging() -> None:
     # строках нет, а шуму много. Раньше заглушка стояла только в ВК-боте.
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
+    for logger_name in ("uvicorn.access", "gunicorn.access"):
+        logging.getLogger(logger_name).addFilter(MiniAppAccessFilter())
     _logging_configured = True
 
 
 def _before_send(event, hint):
     """Не выпускаем ПДн наружу: маскируем телефоны в сообщении и исключениях."""
     try:
+        request = event.get("request") or {}
+        url = request.get("url") or ""
+        if urlsplit(url).path in {"/external/tg", "/external/tg/data"}:
+            request["url"] = url.partition("?")[0]
+            request.pop("query_string", None)
+            request.pop("data", None)
         entry = event.get("logentry")
         if entry and entry.get("message"):
             entry["message"] = mask(entry["message"])
@@ -124,6 +139,7 @@ def init_sentry() -> None:
         # send_default_pii=False: НЕ слать cookie/заголовки/тело запроса/IP.
         send_default_pii=False,
         before_send=_before_send,
+        before_send_transaction=_before_send,
     )
     _sentry_inited = True
     logger.info("Sentry/GlitchTip включён (env=%s, release=%s)",

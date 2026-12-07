@@ -198,9 +198,14 @@ body.rumi-sport .sb-public .sb-grid--features h3 { margin-top: 18px; }
 
 .sb-calculator { padding: 24px; border-radius: var(--radius-16); background: var(--rumi-sport-white); }
 .sb-calculator form, .sb-calculator-result { display: grid; gap: 10px; }
-.sb-calculator select { width: 100%; padding: 10px; border: 1px solid var(--sb-line); border-radius: var(--radius-8); background: var(--rumi-sport-white); color: var(--sb-ink); font: inherit; }
+.sb-calculator select { width: 100%; min-height: var(--control-h); padding: 10px; border: 1px solid var(--sb-line); border-radius: var(--radius-8); background: var(--rumi-sport-white); color: var(--sb-ink); font: inherit; }
+.sb-calculator :is(select, button):focus-visible {
+    outline: 2px solid var(--sb-ink);
+    outline-offset: 3px;
+}
 .sb-calculator label { font-weight: 750; }
 .sb-calculator-result { padding: 18px; border-radius: var(--radius-16); background: var(--sb-ink); color: var(--rumi-sport-white); }
+.sb-calculator-result output { display: grid; }
 .sb-calculator-result strong { color: var(--sb-lime); font-size: 2rem; }
 #calculator.sb-section { scroll-margin-top: 90px; }
 

@@ -470,6 +470,37 @@ async def test_only_senior_admin_can_assign_sport_club_owner(client, db_session)
         assert organization.creator_id is None
 
 
+async def test_sport_management_includes_bookings_older_than_latest_500(client, db_session):
+    await _seed_organization(db_session, _booking_date())
+    await register_user(client, "+79990001002", full_name="Владелец")
+    login = await client.post(
+        "/api/v1/auth/login",
+        json={"phone": "+79990001002", "password": "Testpass1"},
+    )
+    client.cookies.set("access_token", login.json()["access_token"])
+    async with db_session() as db:
+        owner = (await db.execute(select(User).where(User.phone == "+79990001002"))).scalar_one()
+        club = (await db.execute(select(SportOrganization).where(
+            SportOrganization.slug == "test-sport-club",
+        ))).scalar_one()
+        db.add(SportGymMember(organization_id=club.id, user_id=owner.id, role="owner", is_creator=True))
+        bookings = [
+            SportBooking(
+                organization_id=club.id, client_id=owner.id, contact_name="Тестовый клиент",
+                participant="self", kind="Пробное", requested_gym="", requested_discipline="",
+            )
+            for _ in range(501)
+        ]
+        db.add_all(bookings)
+        await db.flush()
+        expected_ids = [str(booking.id) for booking in reversed(bookings)]
+        await db.commit()
+
+    response = await client.get("/api/v1/sport/organizations/test-sport-club/manage")
+    assert response.status_code == 200, response.text
+    assert [booking["id"] for booking in response.json()["bookings"]] == expected_ids
+
+
 async def test_sport_management_is_scoped_and_owner_can_add_staff(client, db_session):
     await _seed_organization(db_session, _booking_date())
     await register_user(client, "+79990001002", full_name="Владелец")
@@ -1145,6 +1176,29 @@ async def test_attendance_setting_is_club_scoped_and_preserves_history(client, d
     assert [row["id"] for row in history.json()["bookings"]] == [str(booking_id)]
 
 
+async def test_non_sparta_club_can_save_panel_tab_order_and_visibility(client, db_session):
+    base, _ = await _sport_owner_panel(client, db_session)
+    settings = {
+        "order": [
+            "overview", "panel", "settings", "schedule", "bookings", "payments",
+            "promotions", "clients", "visits", "individual", "team", "reports", "reviews",
+        ],
+        "hidden": ["individual", "reports", "reviews"],
+        "trials": "new",
+        "payments": "review",
+        "clients": "active",
+    }
+
+    saved = await client.post(f"{base}/manage/profile", json={"panel_settings": settings})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["organization"]["panel_settings"] == settings
+
+    invalid = await client.post(f"{base}/manage/profile", json={
+        "panel_settings": {**settings, "hidden": ["panel"]},
+    })
+    assert invalid.status_code == 422
+
+
 async def test_sport_booking_search_and_assignment_include_early_pending_requests(client, db_session):
     base, organization_id = await _sport_owner_panel(client, db_session)
     async with db_session() as db:
@@ -1171,7 +1225,7 @@ async def test_sport_booking_search_and_assignment_include_early_pending_request
     assert management.status_code == 200, management.text
     assert management.json()["bookingCounts"] == {"new": 1, "needsTime": 1}
     assert management.json()["newTrialCount"] == 0
-    assert all(item["id"] != str(early_id) for item in management.json()["bookings"])
+    assert any(item["id"] == str(early_id) for item in management.json()["bookings"])
     result = await client.get(f"{base}/manage/bookings", params={"query": "Ранняя", "needs_time": "true"})
     assert result.status_code == 200, result.text
     assert result.json()["total"] == 1
@@ -2438,6 +2492,53 @@ async def test_sparta_package_paid_volume_and_trial_directory(client, db_session
     again = await client.post(f"{base}/payments", data=form)
     assert first.status_code == 200 and first.json() == again.json(), first.text
     assert await volume(month) == 12
+
+
+async def test_generic_group_package_uses_configured_lesson_count_and_coach_scope(client, db_session):
+    base, club_id = await _sport_owner_panel(client, db_session)
+    async with db_session() as db:
+        coach = SportCoach(organization_id=club_id, name="Тренер клуба")
+        db.add(coach)
+        await db.flush()
+        training = await db.scalar(select(SportTraining).where(SportTraining.organization_id == club_id))
+        venue_id = await db.scalar(select(SportVenue.id).where(SportVenue.organization_id == club_id))
+        training.coach_id = coach.id
+        training.venue_id = venue_id
+        coach_id = coach.id
+        await db.commit()
+
+    created = await client.post(f"{base}/manage/plans", json={
+        "code": "flexible-package",
+        "booking_kind": "group",
+        "name": "Пакет 10 занятий",
+        "price": 4200,
+        "checkout_settings": {
+            "assignment": True,
+            "variants": [4, 10],
+            "base_lessons": 10,
+            "coaches": [coach_id],
+            "venues": [venue_id],
+        },
+    })
+    assert created.status_code == 200, created.text
+
+    choices = (await client.get(f"{base}/membership-assignments", params={"plan_code": "flexible-package"})).json()
+    assert len(choices) == 1
+    assert choices[0]["coachId"] == coach_id
+
+    participant = (await client.post(f"{base}/account/participants", json={
+        "kind": "child", "name": "Анна", "age": 10,
+    })).json()["id"]
+    params = {
+        "participant_id": participant,
+        "coach_id": coach_id,
+        "venue_id": venue_id,
+    }
+    quote = await client.get(f"{base}/membership-quote/flexible-package", params={**params, "lessons": 4})
+    assert quote.status_code == 200, quote.text
+    assert quote.json()["amount"] == "1680.00"
+    invalid_count = await client.get(f"{base}/membership-quote/flexible-package", params={**params, "lessons": 3})
+    assert invalid_count.status_code == 422
 
 
 

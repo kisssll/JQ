@@ -123,7 +123,7 @@ def _render_tbank_page(slug: str, user=None) -> str:
         /* padding-top с запасом — на мобиле шапка с плашкой лого остаётся
            (там гамбургер — единственный вход в меню) и перекрывает верх
            контента, если отступа мало. */
-        .tb-wrap {{ max-width:720px; padding:5.5rem 1.5rem 4rem }}
+        .tb-wrap {{ max-width:720px; margin-inline:auto; padding:5.5rem 1.5rem 4rem }}
         @media (min-width: 1024px) {{
             .tb-wrap {{ padding-top:2.5rem }}
         }}

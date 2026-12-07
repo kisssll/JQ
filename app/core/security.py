@@ -105,11 +105,15 @@ def _public_key() -> str:
     return path.read_text()
 
 
-def create_access_token(subject: int | str, expires_delta: Optional[timedelta] = None) -> str:
+def create_access_token(
+    subject: int | str, expires_delta: Optional[timedelta] = None, *, vk_oauth_id: int | None = None,
+) -> str:
     """Создаёт подписанный RS256 access-токен. subject → claim `sub`."""
     now = datetime.now(timezone.utc)
     expire = now + (expires_delta or timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES))
     payload = {"jti": uuid.uuid4().hex, "sub": str(subject), "iat": now, "exp": expire}
+    if vk_oauth_id is not None:
+        payload["vk_oauth_id"] = vk_oauth_id
     return jwt.encode(payload, _private_key(), algorithm=settings.ALGORITHM)
 
 

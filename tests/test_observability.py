@@ -104,3 +104,16 @@ def test_httpx_logger_is_quiet_after_setup():
         assert logging.getLogger("httpcore").level == logging.WARNING
     finally:
         obs._logging_configured = False
+
+
+def test_mini_app_grants_and_init_data_stay_out_of_logs():
+    from app.core.observability import MiniAppAccessFilter, _before_send, mask
+
+    url = "https://stage.example/external/tg?grant=learn.test"
+    record = logging.LogRecord("uvicorn.access", logging.INFO, "", 0, "GET %s", (url,), None)
+    assert not MiniAppAccessFilter().filter(record)
+    assert mask(url) == "https://stage.example/external/tg?grant=***"
+    event = {"request": {
+        "url": url, "query_string": "grant=learn.test", "data": {"init_data": "synthetic"},
+    }}
+    assert _before_send(event, None)["request"] == {"url": "https://stage.example/external/tg"}

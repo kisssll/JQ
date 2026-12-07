@@ -28,6 +28,7 @@ import './favorites.js';
 import './info-hint.js';
 import './guest-booking.js';
 import './verify-messenger.js';
+import './registration-steps.js';
 import './salon-photos.js';
 import './lightbox.js';
 import './broken-photo.js';

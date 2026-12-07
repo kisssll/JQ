@@ -31,12 +31,11 @@ from app.core.limiter import get_redis
 from app.schemas.user import try_normalize_phone
 from app.services import max_login
 from app.services.otp import (
-    TG_STATUS_CONFIRMED,
     TG_STATUS_PENDING,
     _hash,
     _key,
     _mask_phone,
-    save_max_chat_id,
+    confirm_messenger_contact,
 )
 
 logger = logging.getLogger("max_bot")
@@ -318,22 +317,17 @@ async def on_contact(event: MessageCreated, contact) -> None:
     verdict = check_max_contact(record, user_id, user_id, contact_phone or "", bool(contact_phone))
 
     if verdict == VERDICT_OK:
-        await r.hset(_key(token), "status", TG_STATUS_CONFIRMED)
+        if not await confirm_messenger_contact(token, record["phone_hash"], "max", chat_id):
+            await event.bot.send_message(chat_id=chat_id, text="Подтверждение устарело. Вернитесь на сайт и начните заново.")
+            return
         await r.delete(_pending_key(user_id))
-        # Запоминаем chat_id: регистрация перенесёт его в users.max_chat_id
-        # (pop_max_chat_id), и уведомления в MAX заработают сразу. Сбой записи
-        # не должен ломать подтверждение номера — привязку можно повторить.
-        try:
-            await save_max_chat_id(record["phone_hash"], chat_id)
-        except Exception:
-            logger.warning("max_user=%s: chat_id не сохранён", user_id, exc_info=True)
         logger.info(
             "confirmed: max_user=%s phone=%s",
             user_id, _mask_phone(try_normalize_phone(contact_phone) or ""),
         )
         await event.bot.send_message(
             chat_id=chat_id,
-            text="Номер подтверждён ✅\nВернитесь на сайт и нажмите «Создать аккаунт».",
+            text="Номер подтверждён ✅\nВернитесь в ту же вкладку сайта и завершите регистрацию.",
         )
     elif verdict == VERDICT_FOREIGN_CONTACT:
         await event.bot.send_message(

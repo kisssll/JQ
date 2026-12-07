@@ -113,9 +113,9 @@ async def _start(client, *, host=BEAUTY, target=SALON, phone=PHONE):
     return re.search(r'name="code" value="([A-Za-z0-9_-]+)"', response.text).group(1)
 
 
-async def _finish(client, code, *, host=BEAUTY, cancel=False, origin=None):
+async def _finish(client, code, *, host=BEAUTY, cancel=False, origin=None, redirect=""):
     return await client.post(host + _path(host) + "/finish", headers={"Origin": origin or host},
-                             data={"code": code, "cancel": "1" if cancel else "0"})
+                             data={"code": code, "cancel": "1" if cancel else "0", "redirect": redirect})
 
 
 async def _confirm(bot, code):
@@ -223,6 +223,22 @@ async def test_cancelled_and_expired_requests_cannot_sign_in(client, db_session,
     expired = await _finish(client, code, host=SPORT)
     assert "max_expired" in expired.headers["location"]
     assert "access_token" not in client.cookies
+
+
+async def test_max_expiration_leaves_safe_booking_target_for_another_method(client, bot):
+    target = "/sport/sparta/book?sessionId=trial&date=2099-01-03"
+    code = await _start(client, host=SPORT, target=target)
+    await get_redis().expire(max_login._key(code), 0)
+    expired = await _finish(client, code, host=SPORT, redirect=target)
+    params = parse_qs(urlsplit(expired.headers["location"]).query)
+    assert params == {"error": ["max_expired"], "redirect": [target]}
+    form = await client.get(SPORT + expired.headers["location"])
+    assert "Записаться на пробное без аккаунта" in form.text
+    assert "/sport/register?redirect=" in form.text
+    assert not client.cookies.get("access_token")
+
+    unsafe = await _finish(client, code, host=SPORT, redirect="//evil.example")
+    assert parse_qs(urlsplit(unsafe.headers["location"]).query)["redirect"] == ["/sport"]
 
 
 @pytest.mark.parametrize("case,error", [

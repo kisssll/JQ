@@ -134,6 +134,14 @@ const upcomingSlots = (trainings: Training[] = []) => Array.from({ length: 15 },
   const date = new Date(`${today()}T12:00:00`); date.setDate(date.getDate() + offset);
   return trainings.filter((item) => item.active && item.days.includes(date.getDay())).map((item) => ({ ...item, date: localDate(date) }));
 }).flat();
+
+const availableTrainingSlots = (trainings: Training[], exceptions: Record<string, boolean>, kind?: Booking["kind"]) =>
+  upcomingSlots(trainings).filter((slot) => exceptions[`${slot.date}:${slot.id}`] !== false
+    && `${slot.date}T${slot.time}` > clubDateTime() && (kind !== "Пробное" || slot.acceptsTrials !== false));
+const calendarDate = (value: string) => {
+  const candidate = new Date(`${value}T12:00:00`);
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) && localDate(candidate) === value ? candidate : null;
+};
 const today = () => clubDateTime().slice(0, 10);
 function clubDateTime() {
   const pieces = CLUB_CLOCK.formatToParts(new Date());
@@ -286,6 +294,19 @@ const CABINET_RETURN = APP_ROOT?.dataset.cabinetReturn;
 const HAS_RUMI_SESSION = APP_ROOT?.dataset.authenticated === "true";
 const CAN_OPEN_PANEL = APP_ROOT?.dataset.canOpenPanel === "true";
 
+type BookingSelection = Pick<Booking, "sessionId" | "date" | "time" | "gym" | "coach" | "discipline" | "kind">;
+
+function bookingPath(booking: Partial<Booking>) {
+  const params = new URLSearchParams();
+  for (const key of ["sessionId", "date", "time", "gym", "coach", "discipline", "kind"] as const) {
+    const value = booking[key];
+    if (value) params.set(key, String(value));
+  }
+  if (booking.plan?.id) params.set("tariff", booking.plan.id);
+  if (booking.participantId) params.set("participant", String(booking.participantId));
+  return `${APP_BASE_PATH}/book${params.size ? `?${params}` : ""}`;
+}
+
 function clubCabinet(page: Page, tariff?: string) {
   const params = new URLSearchParams(IS_SPARTA ? {} : { club: GYM_SLUG });
   if (page !== "/" && page !== "/account" && page !== "/admin") params.set("from", page.slice(1));
@@ -348,11 +369,14 @@ export default function App() {
   const [organization, setOrganization] = useState<ClubProfile>({ name: GYM_NAME, city: "", description: "", phone: "" });
   const [siteCatalog, setSiteCatalog] = useState<SiteCatalog>(EMPTY_SITE_CATALOG);
   const [documents, setDocuments] = useState<ClubDocument[]>([]);
-  const clubNav: [string, Page][] = IS_SPARTA || documents.length ? [...NAV, ["Документы", "/documents"]] : NAV;
+  const hasDocuments = documents.length > 0;
+  const clubNav: [string, Page][] = hasDocuments ? [...NAV, ["Документы", "/documents"]] : NAV;
   const [agreements, setAgreements] = useState<TrainingAgreements | null>(null);
   const [accountLoginRequired, setAccountLoginRequired] = useState(false);
   const [account, setAccount] = useState<ClientAccount>();
   const [exceptions, setExceptions] = useState<Record<string, boolean>>({});
+  const [bookingSelection, setBookingSelection] = useState<BookingSelection>();
+  const [scheduleReturn, setScheduleReturn] = useState("");
   const [scheduleLoading, setScheduleLoading] = useState(true);
   const [scheduleError, setScheduleError] = useState("");
   const [managementState, setManagementState] = useState<"loading" | "ready" | "error">("loading");
@@ -413,7 +437,9 @@ export default function App() {
         setAccount(data);
         setAccountLoginRequired(false);
       } catch (error) {
-        if (!controller.signal.aborted) setScheduleError(error instanceof Error ? error.message : "Не удалось загрузить историю заявок");
+        if (!controller.signal.aborted && page !== "/book") {
+          setScheduleError(error instanceof Error ? error.message : "Не удалось загрузить историю заявок");
+        }
       }
     };
     void loadAccount();
@@ -529,16 +555,7 @@ export default function App() {
     return () => removeEventListener("popstate", f);
   }, []);
 
-  const book = (b: Partial<Booking> = {}) => {
-    const params = new URLSearchParams();
-    for (const key of ["sessionId", "date", "time", "gym", "coach", "discipline", "kind"] as const) {
-      const value = b[key];
-      if (value) params.set(key, String(value));
-    }
-    if (b.plan?.id) params.set("tariff", b.plan.id);
-    if (b.participantId) params.set("participant", String(b.participantId));
-    location.assign(`${APP_BASE_PATH}/book${params.size ? `?${params}` : ""}`);
-  };
+  const book = (b: Partial<Booking> = {}) => location.assign(bookingPath(b));
   const choosePlan = (plan: Plan) => {
     if (/сертификат/i.test(plan.name)) {
       location.assign(`${APP_BASE_PATH}/buy?tariff=${encodeURIComponent(plan.id)}`);
@@ -556,10 +573,13 @@ export default function App() {
   const bookingQuery = new URLSearchParams(location.search);
   const linkedPlan = plans.find((plan) => plan.id === bookingQuery.get("tariff"));
   const bookingParticipant = account?.participants.find((item) => String(item.id) === bookingQuery.get("participant"));
+  const requestedSession = bookingQuery.get("sessionId") || undefined;
+  const requestedKind = bookingQuery.get("kind");
+  const trialBooking = requestedKind === "Пробное" || (linkedPlan && planKind(linkedPlan) === "trial");
   const publicBooking: Partial<Booking> = {
-    kind: IS_SPARTA || bookingQuery.get("kind") === "Пробное" || planKind(linkedPlan ?? { id: "", booking_kind: "group" } as Plan) === "trial" ? "Пробное" : "Обычное",
+    kind: IS_SPARTA || (requestedKind !== "Обычное" && trialBooking) ? "Пробное" : "Обычное",
     plan: IS_SPARTA && linkedPlan && planKind(linkedPlan) !== "trial" ? undefined : linkedPlan,
-    sessionId: bookingQuery.get("sessionId") || undefined,
+    sessionId: requestedSession,
     date: bookingQuery.get("date") || undefined,
     time: bookingQuery.get("time") || undefined,
     gym: bookingQuery.get("gym") || undefined,
@@ -572,6 +592,17 @@ export default function App() {
     name: account?.profile?.name || undefined,
     phone: account?.profile?.phone || undefined,
   };
+
+  const bookedDate = publicBooking.date;
+  const selectedSlotUnavailable = IS_SPARTA && page === "/book" && !scheduleLoading && !scheduleError
+    && !!publicBooking.sessionId && !availableTrainingSlots(trainings, exceptions, publicBooking.kind)
+      .some((slot) => slot.id === publicBooking.sessionId && slot.date === bookedDate);
+  useEffect(() => {
+    if (!selectedSlotUnavailable) return;
+    const params = new URLSearchParams({ unavailable: "1" });
+    if (bookedDate && calendarDate(bookedDate)) params.set("date", bookedDate);
+    location.replace(`${APP_BASE_PATH}/schedule?${params}`);
+  }, [selectedSlotUnavailable, bookedDate]);
 
   if (page === "/admin") {
     if (managementState !== "ready" || !managementRole) {
@@ -626,7 +657,10 @@ export default function App() {
   }
 
   const cabinetTarget = clubCabinet(page);
-  const accountHref = HAS_RUMI_SESSION ? cabinetTarget : `/sport/login?redirect=${encodeURIComponent(cabinetTarget)}`;
+  const authReturn = IS_SPARTA && page === "/book" ?
+    (bookingSelection ? bookingPath({ ...publicBooking, ...bookingSelection }) : location.pathname + location.search) :
+    IS_SPARTA && page === "/schedule" ? scheduleReturn || location.pathname + location.search : cabinetTarget;
+  const accountHref = HAS_RUMI_SESSION ? cabinetTarget : `/sport/login?redirect=${encodeURIComponent(authReturn)}`;
   const accountLabel = HAS_RUMI_SESSION ? "Личный кабинет" : "Войти";
   const spartaAccountMenu = HAS_RUMI_SESSION && IS_SPARTA ? <details className="sparta-account-menu">
     <summary aria-label="Меню аккаунта"><span aria-hidden="true">{(account?.profile?.name || "Р").trim().charAt(0).toUpperCase() || "Р"}</span></summary>
@@ -665,6 +699,7 @@ export default function App() {
             {clubLogo && <img src={clubLogo} alt="" />}
             <span>{publicOrganization.name}</span>
           </button>
+          {IS_SPARTA && <a className="sparta-catalog-link" href="/sport/clubs">К каталогу клубов</a>}
           {!IS_SPARTA && <nav className="direction-switch" aria-label="Направление Руми">
             <a href="/directions/beauty">Красота</a>
             <a href="/sport/" aria-current="true">Спорт</a>
@@ -687,15 +722,16 @@ export default function App() {
         </div>
       </header>}
 
-      {page === "/" && <Home go={go} book={book} trial={trialPlan} onTrial={choosePlan} onIndividual={() => setIndividual({})} organization={publicOrganization} gyms={gyms} gallery={gallery} />}
+      {page === "/" && <Home go={go} book={book} trial={trialPlan} onTrial={choosePlan} onIndividual={() => setIndividual({})} organization={publicOrganization} gyms={gyms} gallery={gallery} hasDocuments={hasDocuments} />}
       {page === "/gyms" && (IS_SPARTA ? <SpartaGyms book={book} gyms={gyms} city={organization.city || GYM_CITY} /> : <Gyms book={book} go={go} gyms={gyms} city={organization.city} />)}
       {page === "/coaches" && (IS_SPARTA ? <SpartaCoaches coaches={coaches} loading={scheduleLoading} error={scheduleError} /> : <Coaches book={book} coaches={coaches} trainings={trainings} exceptions={exceptions} scheduleLoading={scheduleLoading} scheduleError={scheduleError} />)}
       {page === "/disciplines" && <Disciplines book={book} disciplines={disciplines} />}
-      {page === "/schedule" && <Schedule book={book} gyms={gyms} coaches={coaches} trainings={trainings} exceptions={exceptions} scheduleLoading={scheduleLoading} scheduleError={scheduleError} />}
+      {page === "/schedule" && <Schedule book={book} gyms={gyms} coaches={coaches} trainings={trainings} exceptions={exceptions} scheduleLoading={scheduleLoading} scheduleError={scheduleError} onReturnChange={setScheduleReturn} />}
       {page === "/gallery" && <Gallery gallery={publicGallery} organization={publicOrganization.name} />}
       {page === "/documents" && <SpartaDocuments documents={documents} loading={scheduleLoading} error={scheduleError} />}
       {page === "/prices" && <Prices choose={choosePlan} individual={() => setIndividual({})} plans={plans} />}
-      {page === "/book" && scheduleLoading && <main className="sport-public-flow"><p>Загружаем занятия…</p></main>}
+      {page === "/book" && (scheduleLoading || selectedSlotUnavailable) && <main className="sport-public-flow"><p role="status">Загружаем занятия…</p></main>}
+      {page === "/book" && scheduleError && <main className="sport-public-flow"><p role="alert">{scheduleError}</p><a href={location.pathname + location.search}>Повторить загрузку</a></main>}
       {page === "/buy" && <BuyPage plans={plans} loading={scheduleLoading} account={account} refresh={async () => setAccount(await sportRequest<ClientAccount>(GYM_SLUG, "/account"))} loginRequired={accountLoginRequired} error={scheduleError} exceptions={exceptions} book={book} />}
       {page === "/account" && <Account account={account} plans={plans} refresh={async () => setAccount(await sportRequest<ClientAccount>(GYM_SLUG, "/account"))} book={book} loginRequired={accountLoginRequired} error={scheduleError} exceptions={exceptions} contactUrl={organization.telegram_url} />}
 
@@ -743,10 +779,11 @@ export default function App() {
 
 
       {individual && <IndividualBooking plan={individual.plan} coaches={coaches} agreements={agreements} onClose={() => setIndividual(null)} />}
-      {(bookingFor || (page === "/book" && !scheduleLoading)) && (
+      {(bookingFor || (page === "/book" && !scheduleLoading && !scheduleError && !selectedSlotUnavailable)) && (
         <BookingModal
           key={location.pathname + location.search + (page === "/book" ? `${account?.profile?.phone ?? ""}:${bookingParticipant?.id ?? ""}` : "")}
-          initial={bookingFor ?? publicBooking}
+          initial={bookingFor ?? { ...publicBooking, ...bookingSelection }}
+          onSelectionChange={IS_SPARTA && page === "/book" ? setBookingSelection : undefined}
           inline={page === "/book"}
           allowTimeRequests={organization.allow_time_requests !== false}
           agreements={agreements}
@@ -857,9 +894,9 @@ function membershipState(membership: ClientMembership, asOf: string) {
     : membership.endsOn < asOf ? "expired" : "active");
 }
 
-function Home({ go, book, trial, onTrial, onIndividual, organization, gyms, gallery }: {
+function Home({ go, book, trial, onTrial, onIndividual, organization, gyms, gallery, hasDocuments }: {
   go: (p: Page) => void; book: Book; trial?: Plan; onTrial: (plan: Plan) => void; onIndividual: () => void;
-  organization: ClubProfile; gyms: Gym[]; gallery: GalleryPhoto[];
+  organization: ClubProfile; gyms: Gym[]; gallery: GalleryPhoto[]; hasDocuments: boolean;
 }) {
   const reasonPhotos = IS_SPARTA
     ? ["beginners", "age-groups", "self-defense"].map((name) => `${SPARTA_HOME_PHOTOS}/${name}.webp`)
@@ -956,7 +993,7 @@ function Home({ go, book, trial, onTrial, onIndividual, organization, gyms, gall
             [IS_SPARTA ? "Наши залы" : "Залы", venueCount(gyms.length), "/gyms", "gym_irk", "gyms"],
             ["Тренеры", "Команда клуба", "/coaches", "coach_0", "coaches"],
             ["Направления", "Чему мы учим", "/disciplines", "disc_0", "disciplines"],
-            ...(IS_SPARTA ? [["Документы", "", "/documents", "documents", "team"]] : []),
+            ...(IS_SPARTA && hasDocuments ? [["Документы", "", "/documents", "documents", "team"]] : []),
           ] as [string, string, Page, string, string][]
         ).map(([t, s, p, id, photo]) => (
           <button key={p} className="tile" onClick={() => go(p)}>
@@ -1369,21 +1406,42 @@ function weekDates(offset: number) {
   return Array.from({ length: 7 }, (_, i) => { const date = new Date(start); date.setDate(start.getDate() + i); return date; });
 }
 
-function Schedule({ book, gyms, coaches, trainings, exceptions, scheduleLoading, scheduleError }: { book: Book; gyms: Gym[]; coaches: Coach[]; trainings: Training[]; exceptions: Record<string, boolean>; scheduleLoading: boolean; scheduleError: string }) {
-  const [week, setWeek] = useState(0);
-  const [gym, setGym] = useState("all");
-  const [coach, setCoach] = useState(() => new URLSearchParams(location.search).get("coach") || "all");
+function Schedule({ book, gyms, coaches, trainings, exceptions, scheduleLoading, scheduleError, onReturnChange }: { book: Book; gyms: Gym[]; coaches: Coach[]; trainings: Training[]; exceptions: Record<string, boolean>; scheduleLoading: boolean; scheduleError: string; onReturnChange: (path: string) => void }) {
+  const [query] = useState(() => new URLSearchParams(location.search));
+  const requestedDate = query.get("date") || "";
+  const returnDate = calendarDate(requestedDate);
+  const day = returnDate ? requestedDate : "";
+  const [week, setWeek] = useState(() => returnDate ?
+    Math.floor(Math.round((returnDate.getTime() - weekDates(0)[0].getTime()) / 86400000) / 7) : 0);
+  const [gym, setGym] = useState(query.get("gym") || "all");
+  const [coach, setCoach] = useState(query.get("coach") || "all");
   const activeCoach = coaches.some((item) => item.name === coach) ? coach : "all";
+  const activeGym = gyms.some((item) => item.address === gym) ? gym : "all";
   const dates = weekDates(week);
-  const visibleGyms = gyms.filter((item) => gym === "all" || item.address === gym);
+  const firstDay = localDate(dates[0]);
+  const selectedDay = dates.some((date) => localDate(date) === day) ? day : firstDay;
+  useEffect(() => {
+    const params = new URLSearchParams(query);
+    params.set("date", selectedDay);
+    if (gym === "all") params.delete("gym");
+    else params.set("gym", gym);
+    if (coach === "all") params.delete("coach");
+    else params.set("coach", coach);
+    onReturnChange(`${APP_BASE_PATH}/schedule?${params}`);
+    return () => onReturnChange("");
+  }, [query, selectedDay, gym, coach, onReturnChange]);
+  const visibleGyms = gyms.filter((item) => activeGym === "all" || item.address === activeGym);
   const slotsFor = (date: Date, address: string) => trainings.filter((item) => item.active && item.days.includes(date.getDay()) && item.gym === address && (activeCoach === "all" || item.coach === activeCoach)).sort((a, b) => a.time.localeCompare(b.time));
   const hasResults = dates.some((date) => visibleGyms.some((item) => slotsFor(date, item.address).length > 0));
   return (
     <main className={IS_SPARTA ? "timetable-page sparta-timetable" : "timetable-page"}>
       {IS_SPARTA ? <PageHead id="scheduleHead" title="Расписание" text="" /> : <div className="section-heading timetable-heading"><div><p className="tag">Расписание{GYM_CITY ? ` / ${GYM_CITY}` : ""}</p><h1>Групповые тренировки</h1><p>Выберите зал и тренировку. Записаться можно прямо из расписания.</p></div></div>}
       <section className="timetable-section" aria-label="Расписание тренировок">
-        <div className="timetable-toolbar"><div className="gym-tabs" aria-label="Выбор зала"><button aria-pressed={gym === "all"} onClick={() => setGym("all")}>Все залы</button>{gyms.map((g) => <button key={g.id} aria-pressed={gym === g.address} onClick={() => setGym(g.address)}>{g.name}</button>)}</div><label className="timetable-coach"><span>Тренер</span><select value={activeCoach} onChange={(e) => setCoach(e.target.value)}><option value="all">Все тренеры</option>{coaches.map((c) => <option key={c.id} value={c.name}>{shortCoach(c.name)}</option>)}</select></label></div>
-        <div className="timetable-week"><div><h2>Неделя тренировок</h2><p>Занятия по залам</p></div><div className="week-switch"><button aria-label="Предыдущая неделя" onClick={() => setWeek(Math.max(0, week - 1))} disabled={week === 0}><Chevron previous /></button><strong>{dates[0].toLocaleDateString("ru-RU", { day: "numeric", month: "short" })} — {dates[6].toLocaleDateString("ru-RU", { day: "numeric", month: "short" })}</strong><button aria-label="Следующая неделя" onClick={() => setWeek(week + 1)}><Chevron /></button>{week > 0 && <button className="week-reset" onClick={() => setWeek(0)}>Эта неделя</button>}</div></div>
+        {query.get("unavailable") === "1" && <p className="timetable-no-results" role="status">
+          Выбранное занятие уже недоступно. {day ? `Посмотрите другие занятия на ${fmtDueDate(day)} или выберите другую дату.` : "Выберите другое занятие в расписании."}
+        </p>}
+        <div className="timetable-toolbar"><div className="gym-tabs" aria-label="Выбор зала"><button aria-pressed={activeGym === "all"} onClick={() => setGym("all")}>Все залы</button>{gyms.map((g) => <button key={g.id} aria-pressed={gym === g.address} onClick={() => setGym(g.address)}>{g.name}</button>)}</div><label className="timetable-coach"><span>Тренер</span><select value={activeCoach} onChange={(e) => setCoach(e.target.value)}><option value="all">Все тренеры</option>{coaches.map((c) => <option key={c.id} value={c.name}>{shortCoach(c.name)}</option>)}</select></label></div>
+        <div className="timetable-week"><div><h2>Неделя тренировок</h2><p>Занятия по залам</p></div><div className="week-switch"><button aria-label="Предыдущая неделя" onClick={() => setWeek(Math.max(0, week - 1))} disabled={week <= 0}><Chevron previous /></button><strong>{dates[0].toLocaleDateString("ru-RU", { day: "numeric", month: "short" })} — {dates[6].toLocaleDateString("ru-RU", { day: "numeric", month: "short" })}</strong><button aria-label="Следующая неделя" onClick={() => setWeek(week + 1)}><Chevron /></button>{week !== 0 && <button className="week-reset" onClick={() => setWeek(0)}>Эта неделя</button>}</div></div>
         {scheduleLoading && <p className="timetable-no-results" role="status">Загружаем расписание…</p>}
         {scheduleError && <p className="timetable-no-results" role="alert">{scheduleError}</p>}
         {!scheduleLoading && !scheduleError && !hasResults && <p className="timetable-no-results">По этим фильтрам занятий нет. Выберите другой зал или тренера.</p>}
@@ -1393,7 +1451,7 @@ function Schedule({ book, gyms, coaches, trainings, exceptions, scheduleLoading,
           {dates.map((date) => {
             const key = localDate(date);
             const dayEmpty = visibleGyms.every((g) => slotsFor(date, g.address).length === 0);
-            return <tr className={`${key === today() ? "is-today" : ""} ${dayEmpty ? "is-empty-day" : ""}`} key={key}><th scope="row"><b>{date.toLocaleDateString("ru-RU", { weekday: "long" })}</b><span>{date.toLocaleDateString("ru-RU", { day: "numeric", month: "short" })}{key === today() && <em>Сегодня</em>}</span></th>{visibleGyms.map((g) => { const slots = slotsFor(date, g.address); return <td key={g.id} className={!slots.length ? "is-empty-cell" : ""}><span className="timetable-mobile-gym">{g.address}</span>{slots.length ? slots.map((slot) => {
+            return <tr className={`${key === today() ? "is-today" : ""} ${dayEmpty ? "is-empty-day" : ""} ${key === day ? "is-return-date" : ""}`} key={key}><th scope="row"><b>{date.toLocaleDateString("ru-RU", { weekday: "long" })}</b><span>{date.toLocaleDateString("ru-RU", { day: "numeric", month: "short" })}{key === today() && <em>Сегодня</em>}</span></th>{visibleGyms.map((g) => { const slots = slotsFor(date, g.address); return <td key={g.id} className={!slots.length ? "is-empty-cell" : ""}><span className="timetable-mobile-gym">{g.address}</span>{slots.length ? slots.map((slot) => {
               const held = exceptions[`${key}:${slot.id}`] !== false;
               const past = `${key}T${slot.time}` <= clubDateTime();
               return <article className={`timetable-session ${!held ? "is-cancelled" : ""} ${past ? "is-past" : ""}`} key={slot.id}><div><b>{slot.time}<span>–{slot.end}</span></b><p>{shortCoach(slot.coach)}</p>{slot.discipline !== "Направление уточняется" && <small>{slot.discipline}</small>}</div>{!held ? <span className="session-status">Отменена</span> : past ? <span className="session-status">Завершена</span> : <button aria-label={`Записаться: ${fmtDate(key)}, ${slot.time}, ${shortCoach(slot.coach)}, ${g.address}`} onClick={() => book({ sessionId: slot.id, coach: slot.coach, discipline: slot.discipline, gym: slot.gym, date: key, time: slot.time })}>Записаться <Arrow /></button>}</article>;
@@ -2525,6 +2583,7 @@ function BookingModal({
   centered = false,
   inline = false,
   staff = false,
+  onSelectionChange,
 }: {
   initial: Partial<Booking>;
   allowTimeRequests?: boolean;
@@ -2537,13 +2596,15 @@ function BookingModal({
   centered?: boolean;
   inline?: boolean;
   staff?: boolean;
+  onSelectionChange?: (selection: BookingSelection) => void;
 }) {
   const now = new Date(`${today()}T12:00:00`);
   const lastDate = new Date(now);
   lastDate.setDate(now.getDate() + 14);
-  const options = upcomingSlots(trainings).filter((slot) => exceptions[`${slot.date}:${slot.id}`] !== false && `${slot.date}T${slot.time}` > clubDateTime());
-  const initialSlot = options.find((slot) => slot.id === initial.sessionId && slot.date === initial.date
-    && (initial.kind !== "Пробное" || slot.acceptsTrials !== false));
+  const minDate = localDate(now);
+  const maxDate = localDate(lastDate);
+  const initialSlot = availableTrainingSlots(trainings, exceptions, initial.kind)
+    .find((slot) => slot.id === initial.sessionId && slot.date === initial.date);
   const [f, setF] = useState({
     name: initial.name ?? "",
     phone: initial.phone ?? "",
@@ -2557,7 +2618,7 @@ function BookingModal({
     gym: initialSlot?.gym ?? initial.gym ?? "",
     coach: initialSlot?.coach ?? "",
     sessionId: initialSlot?.id ?? "",
-    date: initialSlot?.date ?? "",
+    date: initialSlot?.date ?? (initial.date && calendarDate(initial.date) ? initial.date : ""),
     time: initialSlot?.time ?? "По согласованию",
   });
   const [done, setDone] = useState<number>();
@@ -2565,14 +2626,28 @@ function BookingModal({
   const submitting = useRef(false);
   const [requestKey] = useState(() => crypto.randomUUID?.());
   const [findTime, setFindTime] = useState(false);
+  const [invalidDateInput, setInvalidDateInput] = useState(false);
+  const dateErrorId = useId();
   const [error, setError] = useState("");
   const [pdConsent, setPdConsent] = useState(false);
   const [acceptedStatementVersion, setAcceptedStatementVersion] = useState("");
   const [agreementOpen, setAgreementOpen] = useState(false);
   const agreement = agreements?.[f.participant === "child" ? "minor" : "adult"];
   const statementConsent = !!agreement && acceptedStatementVersion === agreement.version;
-  const available = options.filter((slot) => slot.gym === f.gym && slot.date === f.date && (f.kind !== "Пробное" || slot.acceptsTrials !== false))
-    .sort((a, b) => a.time.localeCompare(b.time));
+  const dateError = invalidDateInput || (f.date && (f.date < minDate || f.date > maxDate)) ?
+    `Укажите дату с ${fmtDate(minDate)} по ${fmtDate(maxDate)}.` : "";
+  const options = availableTrainingSlots(trainings, exceptions, f.kind)
+    .filter((slot) => slot.gym === f.gym)
+    .sort((a, b) => `${a.date}T${a.time}`.localeCompare(`${b.date}T${b.time}`));
+  const available = dateError ? [] : options.filter((slot) => slot.date === f.date);
+  const nextSlot = options.find((slot) => slot.date > f.date) ?? options.at(-1);
+  const { date, gym, sessionId, coach, time, discipline, kind } = f;
+  useEffect(() => {
+    onSelectionChange?.({ date: dateError ? "" : date, gym, sessionId, coach, time: sessionId ? time : "", discipline, kind });
+  }, [date, gym, sessionId, coach, time, discipline, kind, dateError, onSelectionChange]);
+  const chooseSlot = (slot: (typeof options)[number]) => setF((current) => ({
+    ...current, sessionId: slot.id, date: slot.date, time: slot.time, coach: slot.coach, gym: slot.gym, discipline: slot.discipline,
+  }));
   const resetSelection = (gym: string, date: string) => setF((current) => ({
     ...current, gym, date, sessionId: "", coach: "", time: "По согласованию",
     discipline: initial.discipline ?? "Направление уточняется",
@@ -2613,7 +2688,7 @@ function BookingModal({
             String(fields.get(`${prefix}_${part}`) ?? "").trim()).filter(Boolean).join(" ");
           const name = IS_SPARTA && !staff ? fullName("contact") : f.name.trim();
           const childName = f.participant === "child" ? IS_SPARTA && !staff ? fullName("child") : f.childName.trim() : "";
-          if (submitting.current || (!findTime && !f.sessionId) || !f.gym) return;
+          if (submitting.current || (!findTime && (dateError || !f.sessionId)) || !f.gym) return;
           if (f.participant === "child" && (!childName || !f.childAge.trim())) return;
           if (!name || ((IS_SPARTA || agreement) && !statementConsent)) return;
           submitting.current = true;
@@ -2667,21 +2742,28 @@ function BookingModal({
         <fieldset className="booking-choice full"><legend>Зал</legend>
           <div className="booking-chips">{gyms.map((gym) => <button type="button" key={gym.id}
             className="booking-chip" aria-pressed={f.gym === gym.address}
-            onClick={() => resetSelection(gym.address, "")}>{gym.name || gym.address}<small>{gym.address}</small></button>)}</div>
+            onClick={() => { if (gym.address !== f.gym) resetSelection(gym.address, f.date); }}>{gym.name || gym.address}<small>{gym.address}</small></button>)}</div>
         </fieldset>
-        {allowTimeRequests && <button type="button" className="link full" aria-pressed={findTime} onClick={() => { setFindTime(!findTime); resetSelection(f.gym, ""); }}>
+        {allowTimeRequests && <button type="button" className="link full" aria-pressed={findTime} onClick={() => { setFindTime(!findTime); setInvalidDateInput(false); resetSelection(f.gym, ""); }}>
           {findTime ? "Выбрать занятие из расписания" : "Подобрать время"}
         </button>}
         {!findTime && <><label className="full">Дата тренировки
-          <input type="date" min={localDate(now)} max={localDate(lastDate)} value={f.date}
-            disabled={!f.gym} onChange={(e) => resetSelection(f.gym, e.target.value)} />
+          <input type="date" min={minDate} max={maxDate} value={f.date}
+            disabled={!f.gym} aria-invalid={!!dateError} aria-describedby={dateError ? dateErrorId : undefined}
+            onChange={(e) => { setInvalidDateInput(e.target.validity.badInput); resetSelection(f.gym, e.target.value); }} />
         </label>
+        {dateError && <p id={dateErrorId} className="booking-error full" role="alert">{dateError}</p>}
         <fieldset className="booking-choice full"><legend>Время и тренер</legend>
-          {!f.gym || !f.date ? <p className="booking-choice-note">Сначала выберите зал и дату</p>
-            : available.length === 0 ? <p className="booking-choice-note">На эту дату свободных занятий нет. Выберите другой день.</p>
+          {dateError ? null : !f.gym || !f.date ? <p className="booking-choice-note">Сначала выберите зал и дату</p>
+            : available.length === 0 ? <div>
+              <p className="booking-choice-note" role="status">В этом зале на выбранную дату нет доступных занятий.</p>
+              {nextSlot ? <button className="booking-chip" type="button" onClick={() => chooseSlot(nextSlot)}>
+                Ближайшее занятие · {fmtDate(nextSlot.date)} · {nextSlot.time}
+              </button> : <p className="booking-choice-note">Выберите другой день или зал.</p>}
+            </div>
               : <div className="booking-chips">{available.map((slot) => <button type="button" key={slot.id}
                 className="booking-chip booking-chip-session" aria-pressed={f.sessionId === slot.id}
-                onClick={() => setF({ ...f, sessionId: slot.id, date: slot.date, time: slot.time, coach: slot.coach, gym: slot.gym, discipline: slot.discipline })}>
+                onClick={() => chooseSlot(slot)}>
                 <strong>{slot.time}–{slot.end}</strong><span>{shortCoach(slot.coach)}</span><small>{slot.discipline}</small>
               </button>)}</div>}
         </fieldset>
@@ -2702,7 +2784,7 @@ function BookingModal({
         </label>
         {error && <p className="booking-error" role="alert">{error}</p>}
         {IS_SPARTA && !agreement && <p className="booking-error" role="status">Текст согласия недоступен. Обновите страницу, чтобы продолжить запись.</p>}
-        <button className="btn btn-red wide" disabled={(!findTime && !f.sessionId) || !f.gym || saving || (IS_SPARTA && !agreement)}>
+        <button className="btn btn-red wide" disabled={(!findTime && (!!dateError || !f.sessionId)) || !f.gym || saving || (IS_SPARTA && !agreement)}>
           {saving ? "Отправляем…" : "Отправить заявку"} <Arrow />
         </button>
         <p className="m-note">{IS_SPARTA ? "Заявка сохранится в базе клуба. Запись подтвердит администратор." : "Заявка сохранится в базе Руми. Запись подтвердит администратор клуба."}</p>
@@ -2723,8 +2805,8 @@ const STATUS: Record<BookingStatus, string> = {
 };
 
 function ManualMembershipTerms({ slug, plan, person, month }: { slug: string; plan: Plan; person: number; month: string }) {
-  const assigned = plan.checkout_settings?.assignment ?? plan.id !== "unlimited";
-  const variants = plan.checkout_settings?.variants ?? (plan.id === "base" ? [3, 6, 8, 12] : []);
+  const assigned = plan.checkout_settings?.assignment ?? (IS_SPARTA && plan.id !== "unlimited");
+  const variants = plan.checkout_settings?.variants ?? (IS_SPARTA && plan.id === "base" ? [3, 6, 8, 12] : []);
   const [choices, setChoices] = useState<Assignment[]>([]);
   const [coach, setCoach] = useState(0);
   const [selectedVenue, setSelectedVenue] = useState(0);
@@ -3444,7 +3526,7 @@ function Admin({
                 {!fixedMenuTabs.includes(key) && <label><input type="checkbox" checked={!panelDraft.hidden.includes(key)}
                   onChange={e => setPanelDraft({ ...panelDraft, hidden: e.target.checked ? panelDraft.hidden.filter(k => k !== key) : [...panelDraft.hidden, key] })}/>В меню</label>}
               </div>)}
-              <button type="button" onClick={() => setPanelDraft({ ...panelDraft, order: [], hidden: [] })}>Восстановить порядок по умолчанию</button>
+              <button type="button" onClick={() => setPanelDraft({ ...panelDraft, order: [], hidden: [] })}>Вернуть все вкладки и порядок по умолчанию</button>
             </fieldset>}
             {["payments", "clients"].includes(panelSection.id) && <fieldset className="admin-editor-grid" disabled={panelSaving}>
               {panelSection.id === "payments" && <label>Какие оплаты показывать при открытии<select value={panelDraft.payments} onChange={e => setPanelDraft({ ...panelDraft, payments: e.target.value as PanelOptions["payments"] })}>

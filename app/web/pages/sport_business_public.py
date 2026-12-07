@@ -95,21 +95,22 @@ def _final_call():
     </section>"""
 
 
-def _plan_cards(prices):
+def _plan_cards(prices, *, selected_format=None):
     plans = (
-        ("Тренер", "Персональные тренеры и инструкторы", prices["coach"]["amount"]),
-        ("Спортивный клуб", "Один зал с командой тренеров", prices["1"]["amount"]),
-        ("Спортивная сеть", "Клубы с несколькими залами", prices["2"]["amount"]),
-        ("Индивидуальный заказ", "Подбор функций и условий для клуба", None),
+        ("coach", "Тренер", "Персональные тренеры и инструкторы", prices["coach"]["amount"]),
+        ("club", "Спортивный клуб", "Один зал с командой тренеров", prices["1"]["amount"]),
+        ("network", "Спортивная сеть", "Клубы с несколькими залами", prices["2"]["amount"]),
+        ("custom", "Индивидуальный заказ", "Подбор функций и условий для клуба", None),
     )
     cards = []
-    for index, (plan, audience, price) in enumerate(plans):
+    for key, plan, audience, price in plans:
         amount = _rubles(price) if price is not None else "По заказу"
-        if index == 2:
+        if key == "network":
             amount = f"от {amount}"
-        highlight = " sb-card--highlight" if index == 1 else ""
+        highlight = " sb-card--highlight" if key == (selected_format or "club") else ""
+        current = ' aria-current="true"' if key == selected_format else ""
         period = "<small> / мес.</small>" if price is not None else ""
-        cards.append(f'<article class="sb-card{highlight}"><h3>{plan}</h3>'
+        cards.append(f'<article class="sb-card{highlight}" data-sb-format="{key}"{current}><h3>{plan}</h3>'
                      f'<strong>{amount}</strong>{period}<p>{audience}</p></article>')
     return "".join(cards)
 
@@ -218,27 +219,35 @@ def _features(module):
 def _pricing(estimate):
     prices = get_sport_calculator_pricing_table()
     selected = estimate if estimate in prices else "1"
-    options = '<option value="coach"{}>Отдельный тренер</option>'.format(
-        " selected" if selected == "coach" else ""
-    )
-    options += "".join(f'<option value="{count}"{" selected" if selected == count else ""}>{count}</option>'
-                       for count in prices if count != "coach")
+    formats = {"coach": "coach", "1": "club"}
+    selected_format = formats.get(selected, "network")
+    labels = {key: "Отдельный тренер" if key == "coach" else f"Залов — {key}" for key in prices}
+    options = []
+    for key, price in prices.items():
+        is_selected = " selected" if key == selected else ""
+        options.append(
+            f'<option value="{key}" data-format="{formats.get(key, "network")}" '
+            f'data-amount="{_rubles(price["amount"])}"{is_selected}>{labels[key]}</option>'
+        )
     return f"""
     {_heading("Тарифы", "Прозрачная стоимость", "Справочная стоимость зависит от формата работы и числа залов. "
               "Цена, функции, лимиты, срок доступа и продление фиксируются в индивидуальном заказе.")}
     <section class="sb-wrap sb-section sb-section--compact" aria-label="Тарифы">
-        <div class="sb-grid sb-plans">{_plan_cards(prices)}</div>
+        <div class="sb-grid sb-plans" id="sb-estimate-formats">{_plan_cards(prices, selected_format=selected_format)}</div>
     </section>
     <section class="sb-section sb-tint" id="calculator"><div class="sb-wrap">
         {_section_heading("Калькулятор", "Сколько стоит платформа для вашего клуба")}
         <div class="sb-calculator sb-split">
             <form action="{BUSINESS}/pricing#calculator" method="get">
                 <label for="sb-estimate">Формат работы или количество залов</label>
-                <select id="sb-estimate" name="estimate">{options}</select>
+                <select id="sb-estimate" name="estimate">{"".join(options)}</select>
                 <button class="btn-primary sb-cta" type="submit">Рассчитать</button>
             </form>
             <div class="sb-calculator-result"><p>Справочная стоимость в месяц</p>
-                <strong>{_rubles(prices[selected]["amount"])}</strong>
+                <output id="sb-estimate-result" for="sb-estimate" aria-live="polite" aria-atomic="true">
+                    <span>{labels[selected]}</span>
+                    <strong>{_rubles(prices[selected]["amount"])}</strong>
+                </output>
                 <p>Каждый зал после первого · +{_rubles(SPORT_ADDITIONAL_VENUE_PRICE)} в месяц</p></div>
         </div>
     </div></section>
@@ -247,7 +256,25 @@ def _pricing(estimate):
         <div class="sb-terms"><p>Обсудите нужные функции и лимиты с командой Руми. До подтверждения заказа можно открыть демо кабинета.</p>
             <a href="/sport/tariffs?tab=documents">Документы сервиса {ICON_ARROW_RIGHT}</a>
             <a href="/sport/tariffs?tab=guides">Инструкции {ICON_ARROW_RIGHT}</a></div>
-    </section>"""
+    </section>
+    <script>
+        (() => {{
+            const select = document.getElementById('sb-estimate');
+            const result = document.getElementById('sb-estimate-result');
+            const cards = document.querySelectorAll('#sb-estimate-formats [data-sb-format]');
+            select.addEventListener('change', () => {{
+                const option = select.selectedOptions[0];
+                for (const card of cards) {{
+                    const current = card.dataset.sbFormat === option.dataset.format;
+                    card.classList.toggle('sb-card--highlight', current);
+                    if (current) card.setAttribute('aria-current', 'true');
+                    else card.removeAttribute('aria-current');
+                }}
+                result.querySelector('span').textContent = option.textContent;
+                result.querySelector('strong').textContent = option.dataset.amount;
+            }});
+        }})();
+    </script>"""
 
 
 def _partners():

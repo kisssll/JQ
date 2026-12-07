@@ -8,10 +8,12 @@
 """
 from __future__ import annotations
 
+import re
 from typing import Optional
-from urllib.parse import unquote, urlencode
+from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
 
 _TTL_SECONDS = 600   # как и state OAuth: столько живёт вход через провайдера
+_SPORT_RETURN_TTL_SECONDS = 3600
 
 
 def safe_redirect(target: Optional[str]) -> str:
@@ -37,6 +39,21 @@ def safe_sport_redirect(target: Optional[str]) -> str:
     return target
 
 
+def sport_guest_booking(target: Optional[str]) -> str:
+    """Ссылка на пробную без привязки к участнику из чужого кабинета."""
+    target = urlsplit(safe_sport_redirect(target))
+    match = re.fullmatch(r"/sport/sparta(?:/(book|schedule|account))?/?", target.path)
+    if not match:
+        return ""
+    query = dict(parse_qsl(target.query))
+    if match[1] is None or (match[1] == "account" and query.get("from") != "schedule"):
+        query = {}
+    fields = ("sessionId", "date", "time", "gym", "coach", "discipline")
+    params = {key: query[key] for key in fields if query.get(key)}
+    params["kind"] = "Пробное"
+    return f"/sport/sparta/book?{urlencode(params)}"
+
+
 def _key(provider: str, state: str) -> str:
     return f"oauth:{provider}:redirect:{state}"
 
@@ -50,7 +67,10 @@ async def remember_for_oauth(provider: str, state: str, target: Optional[str]) -
     from app.core.limiter import get_redis
 
     try:
-        await get_redis().set(_key(provider, state), target, ex=_TTL_SECONDS)
+        # Цель записи нужна и при просроченном OAuth state. Срок входа
+        # определяется отдельно ключом провайдера.
+        ttl = _SPORT_RETURN_TTL_SECONDS if target == "/sport" or target.startswith("/sport/") else _TTL_SECONDS
+        await get_redis().set(_key(provider, state), target, ex=ttl)
     except Exception:
         pass
 

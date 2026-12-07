@@ -3,7 +3,7 @@
 #
 # Что делает: git pull → тег текущего образа как *-prev (для отката) →
 # build → миграции alembic → up -d → ожидание /health → edge-Caddy up.
-# Staging обновляется автоматически GitHub Actions'ом по пушу в main
+# Staging обновляется автоматически GitHub Actions'ом по пушу в staging
 # (.github/workflows/deploy-staging.yml); прод — только руками этим скриптом.
 #
 # Откат при неудаче:
@@ -51,6 +51,37 @@ if [ "${NO_PULL}" -eq 0 ]; then
     git fetch origin
     git checkout "${BRANCH}"
     git pull --ff-only || git reset --hard "origin/${BRANCH}"
+fi
+
+# Проверяем и копируем существующую базу до операций с контейнерами.
+staging_booking_ids() {
+    "${COMPOSE[@]}" exec -T db sh -c '
+        exec psql -X -At -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+            -c "SELECT id FROM sport_bookings"
+    ' | LC_ALL=C sort
+}
+
+if [ "${ENV_NAME}" = "staging" ]; then
+    actual_volume=$(docker inspect rumi-staging-db --format \
+        '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}')
+    if [ "$actual_volume" != "rumi-staging_pgdata_staging" ]; then
+        echo "[deploy:staging] неожиданный том PostgreSQL, выкладка остановлена" >&2
+        exit 1
+    fi
+
+    backup_dir="$HOME/.rumi-staging-backups"
+    install -d -m 700 "$backup_dir"
+    snapshot_dir=$(umask 077; mktemp -d "$backup_dir/.pending.XXXXXXXX")
+    trap 'rm -f -- "$snapshot_dir/database.partial" "$snapshot_dir/bookings.before" "$snapshot_dir/bookings.after" "$snapshot_dir/bookings.missing"; rmdir -- "$snapshot_dir"' EXIT
+    staging_booking_ids > "$snapshot_dir/bookings.before"
+    "${COMPOSE[@]}" exec -T db sh -c '
+        exec pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+    ' > "$snapshot_dir/database.partial"
+    "${COMPOSE[@]}" exec -T db pg_restore --file=/dev/null < "$snapshot_dir/database.partial"
+    backup_path="$backup_dir/staging-$(date -u +%Y%m%dT%H%M%SZ)-${snapshot_dir##*.}.dump"
+    chmod 600 "$snapshot_dir/database.partial"
+    mv -- "$snapshot_dir/database.partial" "$backup_path"
+    echo "[deploy:staging] резервная копия проверена: ${backup_path##*/}"
 fi
 
 # Внешняя сеть edge нужна стекам и Caddy (создаётся один раз)
@@ -135,7 +166,18 @@ echo "[deploy:${ENV_NAME}] миграции..."
 if [ "${ENV_NAME}" = "staging" ]; then
     "${COMPOSE[@]}" up -d db redis
 fi
-if [ "${ENV_NAME}" = "prod" ]; then
+# Первый запуск на живой БД, созданной через create_all: см. RUNBOOK.md
+# (разово `alembic stamp head` вместо upgrade)
+if [ "${ENV_NAME}" = "staging" ]; then
+    "${COMPOSE[@]}" run --rm -e STAGING_BACKUP_VERIFIED=1 app alembic upgrade head
+    staging_booking_ids > "$snapshot_dir/bookings.after"
+    LC_ALL=C comm -23 "$snapshot_dir/bookings.before" "$snapshot_dir/bookings.after" > "$snapshot_dir/bookings.missing"
+    if [ -s "$snapshot_dir/bookings.missing" ]; then
+        echo "[deploy:staging] после миграций отсутствуют прежние записи. Сохранена копия ${backup_path##*/}" >&2
+        exit 1
+    fi
+    echo "[deploy:staging] все прежние записи на месте ($(wc -l < "$snapshot_dir/bookings.before"))"
+elif [ "${ENV_NAME}" = "prod" ]; then
     echo "[deploy:prod] резервная копия PostgreSQL перед миграциями..."
     db_config=$("${COMPOSE[@]}" run --rm --no-deps app python -c '
 from app.core.config import settings

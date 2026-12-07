@@ -1,6 +1,6 @@
 # Staging-стек: тот же состав, что прод, но БД — СВОЙ контейнер Postgres
 # (изоляция: эксперименты и миграции staging физически не могут задеть
-# управляемый прод-инстанс Timeweb; данные — сиды, терять не жалко).
+# управляемый прод-инстанс Timeweb; данные staging сохраняются между выкладками).
 # Конфиг — из .env.staging (см. .env.staging.example).
 # Вход снаружи — через edge-Caddy (хост {$STAGING_DOMAIN}, закрыт basic_auth).
 #
@@ -51,9 +51,13 @@ services:
       # ENVIRONMENT=production сознательно: staging должен вести себя как прод
       # (secure-cookie, HSTS, guard'ы). Отличия — только в .env.staging.
       ENVIRONMENT: production
+      EXTERNAL_CATALOG_ENABLED: ${EXTERNAL_CATALOG_ENABLED:-true}
+      EXTERNAL_CATALOG_TRAINING_STAGE: "true"
+      EXTERNAL_CATALOG_VK_TOKEN: ${EXTERNAL_CATALOG_VK_TOKEN:-${VK_BOT_TOKEN:-}}
       TZ: Asia/Novosibirsk
       COOKIE_SECURE: "true"
       SPORT_MAINTENANCE_ENABLED: "false"
+      STAGING_DATABASE_GUARD: "1"
       BEAUTY_HOST: ${STAGING_DOMAIN:-staging.201-24-60-247.sslip.io}
       SPORT_HOST: sport-staging.rrumi.ru
       POSTGRES_HOST: db
@@ -98,6 +102,32 @@ services:
       redis:
         condition: service_healthy
     # HEALTHCHECK из Dockerfile проверяет HTTP /health — у бота его нет
+    healthcheck:
+      disable: true
+    restart: unless-stopped
+
+  # Отдельный поллер пилота. Без своего токена контейнер ждёт настройки.
+  external-catalog-bot:
+    image: rumi-app:staging
+    container_name: rumi-staging-external-catalog-bot
+    env_file: .env.staging
+    command: ["python", "-m", "app.external_catalog_bot"]
+    environment:
+      ENVIRONMENT: production
+      BEAUTY_HOST: ${STAGING_DOMAIN:-staging.201-24-60-247.sslip.io}
+      EXTERNAL_CATALOG_ENABLED: ${EXTERNAL_CATALOG_ENABLED:-true}
+      EXTERNAL_CATALOG_TRAINING_STAGE: "true"
+      EXTERNAL_CATALOG_VK_TOKEN: ${EXTERNAL_CATALOG_VK_TOKEN:-${VK_BOT_TOKEN:-}}
+      TZ: Asia/Novosibirsk
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      REDIS_URL: redis://redis:6379/0
+    logging: *default-logging
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     healthcheck:
       disable: true
     restart: unless-stopped
@@ -215,4 +245,6 @@ networks:
 
 volumes:
   pgdata_staging:
+    external: true
+    name: rumi-staging_pgdata_staging
   uploads_staging:

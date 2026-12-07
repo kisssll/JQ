@@ -8,6 +8,8 @@ model_looking_for, что и раньше: чекбоксы на сабмите 
 через запятую, а при редактировании восстанавливаются эвристикой
 match_category_slugs.
 """
+from app.services.uploads import MAX_UPLOAD_BYTES
+from app.web.cities import city_options_html
 from app.web.components.escaping import e
 
 from app.web.components.header import render_header
@@ -24,17 +26,18 @@ def render_model_join_page(user, error: str | None = None, photos: list[dict] | 
 
     error_html = ""
     if error:
-        error_html = f'<div class="profile-alert profile-alert-error">{error}</div>'
+        error_html = f'<div class="profile-alert profile-alert-error">{e(error)}</div>'
 
     photo = getattr(user, "model_photo_url", None) or ""
     bio = getattr(user, "model_bio", "") or ""
+    city = getattr(user, "city", "") or ""
     looking_for = getattr(user, "model_looking_for", "") or ""
     selected_slugs = set(match_category_slugs(looking_for)) if looking_for else set()
 
     gallery_cards = "".join(
         f'<div class="model-gallery-item" data-photo-id="{p["id"]}">'
-        f'<img src="{p["url"]}" alt="" loading="lazy">'
-        f'<button type="button" onclick="window.modelGalleryDelete({p["id"]}, this)">&times;</button>'
+        f'<img src="{e(p["url"])}" alt="" loading="lazy">'
+        f'<button type="button" aria-label="Удалить фото из галереи">&times;</button>'
         f'</div>'
         for p in (photos or [])
     )
@@ -59,9 +62,10 @@ def render_model_join_page(user, error: str | None = None, photos: list[dict] | 
 <body>
     {render_header("model", user)}
 
-    <main class="main-content" style="padding:2rem 1.5rem 3rem;max-width:760px;box-sizing:border-box">
+    <main class="main-content model-join-main">
         <h1 style="margin-bottom:0.5rem">{ICON_CAMERA} {title}</h1>
         <p class="text-muted" style="margin-bottom:1.5rem">Участие в моделинге бесплатное. Заполните анкету, чтобы мастера могли приглашать вас на отработку техник.</p>
+        {f'<a class="mj-cabinet-link" href="/model/dashboard">← Кабинет модели</a>' if is_model else ""}
         {error_html}
 
         <form id="modelJoinForm" class="card" style="padding:1.5rem" enctype="multipart/form-data">
@@ -71,12 +75,23 @@ def render_model_join_page(user, error: str | None = None, photos: list[dict] | 
             <div class="mj-step" data-step="photo">
                 <div class="mj-step-h"><span class="mj-step-num">1</span><h2>Ваше фото</h2></div>
                 <p class="mj-hint">Мастера в первую очередь смотрят на фото анкеты — выберите чёткое, где хорошо видно лицо и причёску.</p>
-                <div style="display:flex;align-items:center;gap:1rem">
-                    <img id="modelJoinPreview" src="{e(photo or 'https://placehold.co/96x96')}" alt="" style="width:96px;height:96px;border-radius:50%;object-fit:cover">
-                    <div>
-                        <label for="modelJoinPhoto" class="btn-outline" style="cursor:pointer;display:inline-block;padding:0.5rem 1rem">Загрузить фото</label>
-                        <input type="file" id="modelJoinPhoto" name="photo" accept="image/*" style="display:none">
+                <div class="mj-photo-row">
+                    <div class="mj-photo-placeholder">
+                        {ICON_CAMERA}
+                        <img id="modelJoinPreview" src="{e(photo)}" alt="Фото анкеты"{"" if photo else " hidden"}>
                     </div>
+                    <div>
+                        <button type="button" id="modelJoinChoose" class="btn-outline">Выбрать фото</button>
+                        <input type="file" id="modelJoinPhoto" name="photo" accept="image/*" hidden>
+                        <p id="modelJoinPhotoStatus" class="mj-feedback" role="status">{"Фото сохранено" if photo else ""}</p>
+                    </div>
+                </div>
+                <div id="model-city" class="mj-city">
+                    <label class="r-field__label" for="modelJoinCity">Город</label>
+                    <select id="modelJoinCity" name="city" class="r-input custom-select city-select">
+                        <option value="" disabled{" selected" if not city else ""}>Выберите город</option>{city_options_html(city)}
+                    </select>
+                    <p class="mj-feedback">Этот же город используется в настройках аккаунта.</p>
                 </div>
                 <div class="mj-step-actions">
                     <button type="button" class="mj-next-btn mj-next" data-next="bio">Далее</button>
@@ -103,19 +118,32 @@ def render_model_join_page(user, error: str | None = None, photos: list[dict] | 
                     {categories_button}
                 </div>
             </div>
+            <p id="modelJoinError" class="mj-feedback mj-error" role="alert"></p>
         </form>
 
-        <div class="card" style="padding:1.5rem;margin-top:1rem">
+        <div id="model-gallery" class="card" style="padding:1.5rem;margin-top:1rem">
             <h3 style="margin-bottom:0.5rem">Галерея (до 6 фото)</h3>
             <p class="text-muted" style="font-size:0.85rem;margin-bottom:1rem">Салоны увидят эти фото в вашей анкете — чем больше ракурсов, тем лучше.</p>
             <div id="modelGalleryGrid" class="model-gallery-grid">{gallery_cards}</div>
-            <label for="modelGalleryInput" class="btn-outline" style="cursor:pointer;display:inline-block;margin-top:0.75rem">+ Добавить фото</label>
-            <input type="file" id="modelGalleryInput" accept="image/*" multiple style="display:none">
+            <button type="button" id="modelGalleryChoose" class="btn-outline" style="margin-top:0.75rem">+ Добавить фото</button>
+            <input type="file" id="modelGalleryInput" accept="image/*" multiple hidden>
+            <p id="modelGalleryStatus" class="mj-feedback" role="status"></p>
         </div>
     </main>
     {render_footer(user)}
 
     <style>
+        .model-join-main {{ padding:calc(var(--site-header-height, 60px) + 1.5rem) 1.5rem 3rem; max-width:760px; margin:0 auto; box-sizing:border-box }}
+        .mj-cabinet-link {{ display:inline-block; margin-bottom:1rem; color:var(--color-accent-text) }}
+        .mj-photo-row {{ display:flex; align-items:center; gap:1rem }}
+        .mj-photo-placeholder {{ position:relative; flex:none; width:96px; height:96px; display:grid; place-items:center; overflow:hidden; border-radius:50%; background:var(--color-surface-alt); color:var(--color-muted) }}
+        .mj-photo-placeholder img {{ position:absolute; inset:0; width:100%; height:100%; object-fit:cover }}
+        .mj-feedback {{ margin:0.5rem 0 0; font-size:0.85rem; color:var(--color-muted) }}
+        .mj-feedback:empty {{ display:none }}
+        .mj-error {{ color:var(--color-danger) }}
+        #modelJoinForm, #model-city, #model-gallery {{ scroll-margin-top:calc(var(--site-header-height, 60px) + 1rem) }}
+        .mj-city {{ margin-top:1rem; max-width:24rem }}
+        .mj-city select {{ width:100% }}
         .model-gallery-grid {{ display:flex; flex-wrap:wrap; gap:0.75rem }}
         .model-gallery-item {{ position:relative; width:96px; height:96px }}
         .model-gallery-item img {{ width:100%; height:100%; object-fit:cover; border-radius:var(--radius-16) }}
@@ -129,12 +157,6 @@ def render_model_join_page(user, error: str | None = None, photos: list[dict] | 
         .mj-hint {{ color:var(--color-muted); font-size:0.85rem; margin:0 0 0.9rem }}
         .mj-back-btn {{ background:none; border:none; color:var(--color-muted); cursor:pointer; padding:0; margin-bottom:0.75rem; font-size:0.85rem }}
         .mj-back-btn:hover {{ color:var(--color-accent-text) }}
-        /* justify-content:flex-end тут нарочно НЕ используем — <main> не
-           резервирует место под фиксированный сайдбар (у него нет ширины
-           #main-content под это, position:fixed сайдбара не участвует в
-           потоке), и кнопка, прижатая к правому краю широкого контейнера,
-           на десктопе уезжает под сайдбар и перекрывается им (z-index выше).
-           Прижимаем к левому краю — там всегда видно, и на мобиле тоже. */
         .mj-step-actions {{ display:flex; gap:0.75rem; margin-top:1.25rem }}
         /* Явные inline-подобные значения (с фолбэком у var()) вместо общих
            .btn-primary/.btn-outline — кнопки шагов визарда не должны зависеть
@@ -150,59 +172,102 @@ def render_model_join_page(user, error: str | None = None, photos: list[dict] | 
         .mj-category-option {{ border:1px solid var(--color-border); border-radius:var(--radius-16); white-space:normal }}
         .mj-category-option:has(input:checked) {{ border-color:var(--color-primary); background:color-mix(in srgb, var(--color-primary) 8%, transparent) }}
 
-        /* На десктопе сайдбар уже даёт всю навигацию, а гамбургер из шапки
-           скрыт (>=1024px) — сама плашка с лого только перекрывает заголовок
-           анкеты (#main-header зафиксирован поверх страницы). На мобиле
-           шапку оставляем — там гамбургер единственный способ открыть меню. */
-        @media (min-width: 1024px) {{
-            #main-header {{ display: none; }}
-        }}
     </style>
 
     <script>
     (function() {{
         const photoInput = document.getElementById('modelJoinPhoto');
         const preview = document.getElementById('modelJoinPreview');
+        const photoStatus = document.getElementById('modelJoinPhotoStatus');
+        const photoChoose = document.getElementById('modelJoinChoose');
+        const error = document.getElementById('modelJoinError');
+        const savedPhoto = preview.getAttribute('src');
+        preview.addEventListener('load', () => {{ preview.hidden = false; }});
+        preview.addEventListener('error', () => {{ preview.hidden = true; }});
+        photoChoose.addEventListener('click', () => photoInput.click());
         photoInput.addEventListener('change', function() {{
-            if (photoInput.files[0]) {{
-                preview.src = URL.createObjectURL(photoInput.files[0]);
+            const file = photoInput.files[0];
+            if (!file) return;
+            error.textContent = '';
+            if (file.size > {MAX_UPLOAD_BYTES}) {{
+                photoInput.value = '';
+                preview.src = savedPhoto;
+                preview.hidden = !savedPhoto;
+                photoStatus.textContent = 'Файл больше 5 МБ. Выберите другое фото.';
+                return;
             }}
+            photoStatus.textContent = 'Фото выбрано. Оно загрузится при сохранении анкеты.';
+            const reader = new FileReader();
+            reader.onload = () => {{
+                if (photoInput.files[0] !== file) return;
+                preview.src = reader.result;
+            }};
+            reader.readAsDataURL(file);
         }});
+
+        async function responseData(response) {{
+            const data = await response.json().catch(() => ({{}}));
+            if (response.status === 401) throw new Error('Войдите снова и повторите сохранение.');
+            if (!response.ok) {{
+                throw new Error(typeof data.detail === 'string' ? data.detail : 'Ошибка сохранения.');
+            }}
+            return data;
+        }}
 
         const galleryInput = document.getElementById('modelGalleryInput');
         const galleryGrid = document.getElementById('modelGalleryGrid');
+        const galleryChoose = document.getElementById('modelGalleryChoose');
+        const galleryStatus = document.getElementById('modelGalleryStatus');
+        galleryChoose.addEventListener('click', () => galleryInput.click());
         galleryInput.addEventListener('change', async function() {{
             if (!galleryInput.files.length) return;
             const formData = new FormData();
-            for (const f of galleryInput.files) formData.append('files', f);
+            for (const file of galleryInput.files) formData.append('files', file);
+            galleryChoose.disabled = true;
+            galleryStatus.textContent = 'Загружаем фото…';
             try {{
                 const res = await fetch('/api/v1/upload/model/photo', {{ method: 'POST', body: formData }});
-                const data = await res.json().catch(() => ({{}}));
-                if (data.errors && data.errors.length) {{
-                    alert(data.errors[0].detail);
+                const data = await responseData(res);
+                for (const photo of data.photos) {{
+                    const card = document.createElement('div');
+                    card.className = 'model-gallery-item';
+                    card.dataset.photoId = photo.id;
+                    const image = document.createElement('img');
+                    image.src = photo.url;
+                    image.alt = '';
+                    const remove = document.createElement('button');
+                    remove.type = 'button';
+                    remove.textContent = '×';
+                    remove.setAttribute('aria-label', 'Удалить фото из галереи');
+                    card.append(image, remove);
+                    galleryGrid.append(card);
                 }}
-                if (data.saved && data.saved.length) {{
-                    location.reload();
-                }}
+                const saved = data.photos.length === 1 ? 'Фото сохранено.' : 'Сохранено фото: ' + data.photos.length + '.';
+                galleryStatus.textContent = data.errors.length ? saved + ' ' + data.errors[0].detail : saved;
             }} catch (err) {{
-                alert('Ошибка соединения с сервером');
+                const detail = err instanceof TypeError ? 'Проверьте интернет.' : err.message;
+                galleryStatus.textContent = detail + ' Выберите фото и попробуйте ещё раз.';
             }} finally {{
+                galleryChoose.disabled = false;
                 galleryInput.value = '';
             }}
         }});
 
-        window.modelGalleryDelete = async function(photoId, btn) {{
+        galleryGrid.addEventListener('click', async function(event) {{
+            const btn = event.target.closest('button');
+            if (!btn) return;
+            const card = btn.closest('.model-gallery-item');
+            btn.disabled = true;
             try {{
-                const res = await fetch('/api/v1/upload/model/photo/' + photoId + '/delete', {{ method: 'POST' }});
-                if (res.ok) {{
-                    btn.closest('.model-gallery-item').remove();
-                }} else {{
-                    alert('Не удалось удалить фото');
-                }}
+                const res = await fetch('/api/v1/upload/model/photo/' + card.dataset.photoId + '/delete', {{ method: 'POST' }});
+                await responseData(res);
+                card.remove();
+                galleryStatus.textContent = 'Фото удалено.';
             }} catch (err) {{
-                alert('Ошибка соединения с сервером');
+                galleryStatus.textContent = 'Не удалось удалить фото. Попробуйте ещё раз.';
+                btn.disabled = false;
             }}
-        }};
+        }});
 
         const form = document.getElementById('modelJoinForm');
         const steps = Array.from(form.querySelectorAll('.mj-step'));
@@ -225,28 +290,40 @@ def render_model_join_page(user, error: str | None = None, photos: list[dict] | 
         form.querySelectorAll('.mj-back').forEach(btn => {{
             btn.addEventListener('click', () => goToStep(btn.dataset.to));
         }});
-        goToStep(stepIds[0]);
+        progressFill.style.width = (100 / stepIds.length) + '%';
+        progressLabel.textContent = 'Шаг 1 из ' + stepIds.length;
 
-        form.addEventListener('submit', async function(e) {{
-            e.preventDefault();
-            const checkedCategories = Array.from(form.querySelectorAll('input[name="model-category"]:checked'));
-            document.getElementById('modelLookingFor').value = checkedCategories.map(cb => cb.dataset.label).join(', ');
+        const categories = form.querySelectorAll('input[name="model-category"]');
+        const lookingFor = document.getElementById('modelLookingFor');
+        categories.forEach(box => {{
+            box.addEventListener('change', () => {{
+                lookingFor.value = Array.from(categories)
+                    .filter(category => category.checked)
+                    .map(category => category.dataset.label)
+                    .join(', ');
+            }});
+        }});
 
-            const btn = e.target.querySelector('button[type="submit"]');
+        form.addEventListener('submit', async function(event) {{
+            event.preventDefault();
+            const btn = form.querySelector('button[type="submit"]');
+            if (btn.disabled) return;
+            const formData = new FormData(form);
+            const replacingPhoto = photoInput.files.length > 0;
             btn.disabled = true;
-            const formData = new FormData(e.target);
+            photoChoose.disabled = true;
+            error.textContent = '';
             try {{
                 const res = await fetch('/api/v1/model-matching/profile', {{ method: 'POST', body: formData }});
-                if (!res.ok) {{
-                    const data = await res.json().catch(() => ({{}}));
-                    alert(data.detail || 'Не удалось сохранить анкету');
-                    btn.disabled = false;
-                    return;
-                }}
-                window.location.href = '/model/dashboard';
+                const data = await responseData(res);
+                if (data.status !== 'ok') throw new Error('Сервер не подтвердил сохранение.');
+                const photoSaved = replacingPhoto && data.model_photo_url;
+                window.location.href = '/model/dashboard?saved=' + (photoSaved ? 'photo' : 'profile');
             }} catch (err) {{
-                alert('Ошибка соединения с сервером');
+                const detail = err instanceof TypeError ? 'Проверьте интернет.' : err.message;
+                error.textContent = 'Не удалось сохранить анкету. ' + detail + ' Нажмите «{submit_label}», чтобы повторить.';
                 btn.disabled = false;
+                photoChoose.disabled = false;
             }}
         }});
 

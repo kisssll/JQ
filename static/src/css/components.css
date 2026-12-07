@@ -149,7 +149,7 @@
     align-items: center;
     gap: var(--space-32);
     max-width: 1440px;
-    height: 60px;
+    height: var(--site-header-height);
     margin: 0 auto;
     padding: 0 var(--space-24);
     /* Справа висит этикетка (fixed, 28px от края, ~76px шириной): без этого

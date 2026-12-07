@@ -71,7 +71,10 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response = await call_next(request)
         headers = response.headers
         headers.setdefault("X-Content-Type-Options", "nosniff")
-        headers.setdefault("X-Frame-Options", "DENY")
+        # Telegram Web открывает мини-приложение во фрейме. Его страница
+        # задаёт свой frame-ancestors, у остальных страниц остаётся DENY.
+        if request.url.path != "/external/tg" or "Content-Security-Policy" not in headers:
+            headers.setdefault("X-Frame-Options", "DENY")
         headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
         headers.setdefault("Permissions-Policy", "geolocation=(self), microphone=(), camera=()")
         # CSP базовый — inline-стили в шаблонах разрешаем, скрипты только со своего origin;
