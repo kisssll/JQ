@@ -1,6 +1,7 @@
 # app/web/register.py
 import html
 import secrets
+from collections.abc import Mapping
 from urllib.parse import quote
 from fastapi import Request
 from app.core.config import settings
@@ -54,15 +55,16 @@ def _messenger_verify_block(tg: bool, max_: bool, *, prefer_telegram: bool = Fal
             </div>"""
 
 
-def render_register_page(request: Request) -> str:
+def render_register_page(
+    request: Request, *, values: Mapping[str, str] | None = None, sport_route: bool = False,
+) -> str:
     """Страница регистрации."""
-    q = request.query_params
+    q = request.query_params if values is None else values
     wizard = q.get("form") != "classic"
     phone = html.escape(q.get("phone") or "", quote=True)
-    full_name = html.escape(q.get("full_name", ""), quote=True)
     # Адрес возврата после регистрации (страница подключения тарифа и т.п.).
     # Проверка на open redirect — на сервере, здесь только переносим значение.
-    sport_route = request.url.path == "/sport/register"
+    sport_route = sport_route or request.url.path == "/sport/register"
     redirect_raw = q.get("redirect", "")
     sport_flow = (
         sport_route
@@ -71,27 +73,7 @@ def render_register_page(request: Request) -> str:
     )
     redirect_target = safe_sport_redirect(redirect_raw) if sport_flow else redirect_raw
     sparta_registration = sport_flow and redirect_target.startswith("/sport/sparta/")
-    name_fields = """
-        <label for="full_name">ФИО (необязательно)</label>
-        <input type="text" id="full_name" name="full_name" value="{full_name}" autocomplete="name" maxlength="100">
-    """.format(full_name=full_name)
-    if sparta_registration:
-        legacy_parts = q.get("full_name", "").split(maxsplit=2)
-        last_name, first_name, patronymic = (
-            html.escape(q.get(field, legacy_parts[index] if len(legacy_parts) > index else ""), quote=True)
-            for index, field in enumerate(("last_name", "first_name", "patronymic"))
-        )
-        checked = "checked" if q.get("no_patronymic") == "1" else ""
-        name_fields = f"""
-            <input type="hidden" name="structured_name" value="true">
-            <label for="last_name">Фамилия</label>
-            <input id="last_name" name="last_name" value="{last_name}" autocomplete="family-name" maxlength="60" required>
-            <label for="first_name">Имя</label>
-            <input id="first_name" name="first_name" value="{first_name}" autocomplete="given-name" maxlength="60" required>
-            <label for="patronymic">Отчество</label>
-            <input id="patronymic" name="patronymic" value="{patronymic}" autocomplete="additional-name" maxlength="60">
-            <label><input type="checkbox" name="no_patronymic" value="true" {checked}> Нет отчества</label>
-        """
+    name_fields = _name_fields(q, required=sparta_registration)
     body_class = "auth-page sport-directory rumi-sport" if sport_flow else "auth-page"
     page_title = "Регистрация в Руми Спорт" if sport_flow else "Регистрация"
     home_href = "/sport" if sport_flow else "/"
@@ -114,7 +96,10 @@ def render_register_page(request: Request) -> str:
         "otp_unavailable": "Сервис подтверждения временно недоступен, попробуйте позже",
         "yandex_no_phone": "Яндекс не поделился вашим номером — зарегистрируйтесь по телефону, это пара минут",
         "vk_no_phone": "VK не поделился вашим номером — зарегистрируйтесь по телефону, это пара минут",
-        "bad_full_name": "Укажите фамилию, имя и отчество или отметьте «Нет отчества».",
+        "bad_full_name": (
+            "Укажите фамилию, имя и отчество или отметьте «Нет отчества». Всего до 100 символов."
+            if sparta_registration else "Суммарная длина фамилии, имени и отчества — до 100 символов."
+        ),
         "sparta_vk_signup": "Для создания аккаунта «Спарты» укажите ФИО и подтвердите номер телефона.",
     }
     error_code = q.get("error", "")
@@ -193,7 +178,7 @@ def render_register_page(request: Request) -> str:
         classic_href += ("&amp;" if redirect_query else "?") + "form=classic"
         fallback = f'<noscript><p>Для пошаговой регистрации включите JavaScript. <a href="{classic_href}">Открыть обычную форму</a>.</p></noscript>'
     else:
-        fields = f'<input type="hidden" name="classic" value="1">{phone_group}{verify_blocks}<div class="form-group">{name_fields}</div>{account_fields}{submit}'
+        fields = f'<input type="hidden" name="classic" value="1">{phone_group}{verify_blocks}{name_fields}{account_fields}{submit}'
         form_attributes = "data-submit-lock"
         fallback = ""
     guest = sport_guest_booking(redirect_target) if sport_flow else ""
@@ -234,6 +219,35 @@ def render_register_page(request: Request) -> str:
 </html>"""
 
 
+def _name_fields(values: Mapping[str, str], *, required: bool) -> str:
+    fields = (
+        ("last_name", "Фамилия", "family-name"),
+        ("first_name", "Имя", "given-name"),
+        ("patronymic", "Отчество", "additional-name"),
+    )
+    legacy_parts = values.get("full_name", "").split(maxsplit=2)
+    markup = ['<input type="hidden" name="structured_name" value="true">']
+    if not required:
+        markup.append('<p class="auth-field-hint">Поля ФИО необязательны.</p>')
+    for index, (field, label, autocomplete) in enumerate(fields):
+        fallback = legacy_parts[index] if index < len(legacy_parts) else ""
+        value = html.escape(values.get(field, fallback), quote=True)
+        constraint = " required" if required and index < 2 else ""
+        maxlength = 60 if required else 100
+        markup.append(
+            f'<div class="form-group"><label for="{field}">{label}</label>'
+            f'<input id="{field}" name="{field}" value="{value}" autocomplete="{autocomplete}"'
+            f' maxlength="{maxlength}"{constraint}></div>'
+        )
+    if required:
+        checked = " checked" if values.get("no_patronymic") == "1" else ""
+        markup.append(
+            '<div class="form-group"><label class="registration-no-patronymic"><input type="checkbox" name="no_patronymic" value="true"'
+            f'{checked}> Нет отчества</label></div>'
+        )
+    return "".join(markup)
+
+
 def _registration_panels(name, phone, account, submit, otp_enabled, has_channel):
     next_phone = (
         '<button type="button" class="btn-primary auth-btn" data-verify-phone>Далее</button>'
@@ -247,7 +261,7 @@ def _registration_panels(name, phone, account, submit, otp_enabled, has_channel)
         <section class="registration-panel" data-register-step="1" aria-labelledby="register-name">
             <p class="registration-step">Шаг 1 из 3</p>
             <h2 id="register-name" tabindex="-1">ФИО</h2>
-            <div class="form-group">{name}</div>
+            {name}
             <p class="auth-field-hint" role="alert" data-step-error hidden></p>
             <button type="button" class="btn-primary auth-btn" data-register-next>Далее</button>
         </section>

@@ -205,3 +205,57 @@ async def test_classic_route_and_redirect_error_do_not_expose_phone(client):
     assert parse_qs(httpx.URL(response.headers["location"]).query.decode()) == {
         "error": ["no_consent"], "form": ["classic"], "redirect": [TARGET],
     }
+
+
+@pytest.mark.parametrize("path,params,required", [
+    ("/register", {}, False),
+    ("/sport/register", {}, False),
+    ("/sport/register", {"redirect": TARGET}, True),
+])
+@pytest.mark.parametrize("classic", [False, True])
+async def test_registration_renders_separate_name_fields(client, path, params, required, classic):
+    page = await client.get(path, params={
+        **params, **({"form": "classic"} if classic else {}),
+        "full_name": "Тестова Анна Сергеевна",
+    })
+    for name, label, completion, value in (
+        ("last_name", "Фамилия", "family-name", "Тестова"),
+        ("first_name", "Имя", "given-name", "Анна"),
+        ("patronymic", "Отчество", "additional-name", "Сергеевна"),
+    ):
+        assert f'<label for="{name}">{label}</label>' in page.text
+        field = re.search(fr'<input id="{name}"[^>]+>', page.text)[0]
+        assert f'autocomplete="{completion}"' in field and f'value="{value}"' in field
+        assert (" required" in field) == (required and name != "patronymic")
+    assert ('name="no_patronymic"' in page.text) == required
+    assert 'name="full_name"' not in page.text
+
+
+@pytest.mark.parametrize("classic", [False, True])
+async def test_optional_structured_name_validated_before_otp_and_saved(client, db_session, classic):
+    headers = {} if classic else await _flow(client)
+    sent = await _start(client, headers)
+    if not classic:
+        assert await _verify(client, headers, sent) == "confirmed"
+    fields = _fields(sent, redirect="/salons", structured_name="true", first_name=" Анна ")
+    if classic:
+        fields.update(classic="1", code=sent["dev_code"])
+    response = await client.post(f"{AUTH}/register-web", headers=headers, data={
+        **fields, "last_name": "Т" * 100, "patronymic": '"><Тест>',
+    })
+    assert response.status_code == 422
+    if classic:
+        assert "location" not in response.headers and response.headers["cache-control"] == "no-store"
+        assert 'name="patronymic" value="&quot;&gt;&lt;Тест&gt;"' in response.text
+        assert 'name="first_name" value=" Анна "' in response.text
+        assert 'name="redirect" value="/salons"' in response.text
+    else:
+        assert response.json() == {"error": "bad_full_name"}
+    saved = await client.post(f"{AUTH}/register-web", headers=headers, data=fields)
+    if classic:
+        assert saved.headers["location"] == "/salons"
+    else:
+        assert saved.json() == {"redirect": "/salons"}
+    async with db_session() as db:
+        user = await db.scalar(select(User).where(User.phone == PHONE))
+        assert user.full_name == "Анна"
