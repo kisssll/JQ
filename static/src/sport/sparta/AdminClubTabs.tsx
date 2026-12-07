@@ -390,12 +390,17 @@ export function SiteCatalogEditor({ slug, catalog, onSaved, sections }: {
 
   const [services, setServices] = useState<{ id: number; name: string; coach: string | null }[]>();
   const [assignments, setAssignments] = useState<{ coachId: number; coach: string; venueId: number; gym: string }[]>();
+  const [assignmentError, setAssignmentError] = useState("");
+  const [assignmentRequired, setAssignmentRequired] = useState(false);
   useEffect(() => {
     if (editor?.section !== "plans") return;
     const controller = new AbortController();
     setAssignments(undefined);
+    setAssignmentError("");
     sportRequest<NonNullable<typeof assignments>>(slug, "/membership-assignments", { signal: controller.signal })
-      .then(setAssignments).catch(error => { if (!controller.signal.aborted) setMessage(error.message); });
+      .then(setAssignments).catch(error => {
+        if (!controller.signal.aborted) setAssignmentError(error.message);
+      });
     return () => controller.abort();
   }, [editor, slug]);
   const [kindOverride, setKindOverride] = useState<string>();
@@ -540,8 +545,8 @@ export function SiteCatalogEditor({ slug, catalog, onSaved, sections }: {
                 {slug === "sparta" && <label><input type="checkbox" name="choose_start_date" defaultChecked={editor.item?.checkout_settings?.choose_start_date} />При покупке выбрать дату тренировки</label>}
                 {assignments && <><fieldset><legend>Доступные тренеры (по умолчанию все)</legend>
                   {[...new Map(assignments.map(a => [a.coachId,a])).values()].map(a => <label key={a.coachId}><input type="checkbox" name="coaches" value={a.coachId}
-                    defaultChecked={editor.item?.checkout_settings?.coaches.includes(a.coachId)}/>{a.coach}</label>)}</fieldset>
-                  <fieldset><legend>Доступные залы (по умолчанию все)</legend>
+                    defaultChecked={editor.item?.checkout_settings?.coaches?.includes(a.coachId)}/>{a.coach}</label>)}</fieldset>
+                  <fieldset><legend>Доступные залы (пустой выбор — все)</legend>
                   {[...new Map(assignments.map(a => [a.venueId,a])).values()].map(a => <label key={a.venueId}><input type="checkbox" name="venues" value={a.venueId}
                     defaultChecked={editor.item?.checkout_settings?.venues.includes(a.venueId)}/>{a.gym}</label>)}</fieldset></>}
               </details>}
@@ -560,7 +565,7 @@ export function SiteCatalogEditor({ slug, catalog, onSaved, sections }: {
               <SitePhotoField name="image_url" label="Фото для галереи" url={editor.item?.image_url} />
             </>}
           </div>
-          <div className="admin-form-actions"><button className="btn btn-black" type="submit" disabled={section === "plans" && planKind === "individual" && !services}>Сохранить</button></div>
+          <div className="admin-form-actions"><button className="btn btn-black" type="submit" disabled={section === "plans" && (planKind === "individual" ? !services : !assignments)}>Сохранить</button></div>
         </fieldset>
         {message && <p role="alert">{message}</p>}
       </form>

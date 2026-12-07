@@ -1,11 +1,12 @@
 # app/web/register.py
 import html
+import secrets
 from urllib.parse import quote
 from fastapi import Request
 from app.core.config import settings
 from app.web.components.styles import get_base_styles
 from app.web.components.consent import render_consent_block
-from app.services.auth_redirect import safe_sport_redirect
+from app.services.auth_redirect import safe_sport_redirect, sport_guest_booking
 
 
 def _alert(msg: str) -> str:
@@ -17,14 +18,16 @@ def _alert(msg: str) -> str:
     )
 
 
-def _sms_code_block() -> str:
+def _sms_code_block(wizard: bool) -> str:
     """Блок ввода кода из СМС. Рендерится, только когда СМС-канал реально
     доступен (live-провайдер, либо mock вне production для разработки)."""
-    return """
+    verify = '<button type="button" class="btn-primary auth-btn" id="checkCodeBtn">Проверить код</button>' if wizard else ""
+    return f"""
             <div class="form-group" id="codeGroup" style="display:none">
                 <label for="code">Код подтверждения</label>
-                <input type="text" id="code" name="code" placeholder="1234" inputmode="numeric" autocomplete="one-time-code" aria-describedby="codeHint">
+                <input type="text" id="code" name="code" placeholder="1234" inputmode="numeric" autocomplete="one-time-code" maxlength="16" aria-describedby="codeHint">
                 <p id="codeHint" class="auth-field-hint" role="status"></p>
+                {verify}
             </div>"""
 
 
@@ -54,6 +57,7 @@ def _messenger_verify_block(tg: bool, max_: bool, *, prefer_telegram: bool = Fal
 def render_register_page(request: Request) -> str:
     """Страница регистрации."""
     q = request.query_params
+    wizard = q.get("form") != "classic"
     phone = html.escape(q.get("phone") or "", quote=True)
     full_name = html.escape(q.get("full_name", ""), quote=True)
     # Адрес возврата после регистрации (страница подключения тарифа и т.п.).
@@ -68,7 +72,7 @@ def render_register_page(request: Request) -> str:
     redirect_target = safe_sport_redirect(redirect_raw) if sport_flow else redirect_raw
     sparta_registration = sport_flow and redirect_target.startswith("/sport/sparta/")
     name_fields = """
-        <label for="full_name">Имя (по желанию)</label>
+        <label for="full_name">ФИО (необязательно)</label>
         <input type="text" id="full_name" name="full_name" value="{full_name}" autocomplete="name" maxlength="100">
     """.format(full_name=full_name)
     if sparta_registration:
@@ -97,10 +101,9 @@ def render_register_page(request: Request) -> str:
     )
     login_path = "/sport/login" if sport_flow else "/login"
     forgot_path = "/sport/forgot-password" if sport_flow else "/forgot-password"
-    login_href = (
-        f"{login_path}?redirect={html.escape(quote(redirect_target, safe=''), quote=True)}"
-        if redirect_target else login_path
-    )
+    redirect_query = f"?redirect={html.escape(quote(redirect_target, safe=''), quote=True)}" if redirect_target else ""
+    login_href = login_path + redirect_query
+    forgot_href = forgot_path + redirect_query
     errors = {
         "phone_exists": "Пользователь с таким телефоном уже зарегистрирован",
         "weak_password": "Придумайте другой пароль. Нужно от 8 символов, большая и маленькая буквы и цифра.",
@@ -119,16 +122,11 @@ def render_register_page(request: Request) -> str:
         # Чаще всего это не «номер занял кто-то чужой», а повторная отправка
         # своей же формы: первый запрос успел создать аккаунт, второй увидел
         # номер занятым (инцидент 04.09.2026). Поэтому не тупик, а выходы.
-        back = html.escape(quote(q.get("phone") or "", safe=""), quote=True)
-        redirect_suffix = (
-            f"&redirect={html.escape(quote(redirect_target, safe=''), quote=True)}"
-            if redirect_target else ""
-        )
         link = 'color:var(--color-danger);font-weight:600;text-decoration:underline'
         banner = _alert(
             "Пользователь с таким телефоном уже зарегистрирован. "
-            f'<a href="{login_path}?phone={back}{redirect_suffix}" style="{link}">Войти</a> · '
-            f'<a href="{forgot_path}?phone={back}{redirect_suffix}" style="{link}">Забыли пароль?</a>'
+            f'<a href="{login_href}" style="{link}">Войти</a> · '
+            f'<a href="{forgot_href}" style="{link}">Забыли пароль?</a>'
             '<div style="margin-top:0.375rem;font-size:0.8125rem">Если вы только что '
             'заполняли эту форму — аккаунт уже создан, войдите с тем паролем, '
             'который придумали.</div>'
@@ -142,8 +140,8 @@ def render_register_page(request: Request) -> str:
     sms_available = otp_enabled and (
         settings.SMS_MODE == "live" or settings.ENVIRONMENT != "production"
     )
-    tg_available = otp_enabled and settings.TG_VERIFY_ENABLED
-    max_available = otp_enabled and settings.MAX_VERIFY_ENABLED
+    tg_available = otp_enabled and settings.TG_VERIFY_ENABLED and bool(settings.TG_BOT_USERNAME and settings.TG_BOT_TOKEN)
+    max_available = otp_enabled and settings.MAX_VERIFY_ENABLED and bool(settings.MAX_BOT_USERNAME and settings.MAX_BOT_TOKEN)
 
     # Кнопка «Получить код» рядом с телефоном — только при доступном СМС-канале
     phone_input = f'<input type="tel" id="phone" name="phone" value="{phone}" placeholder="+7 (999) 123-45-67" class="phone-input" autocomplete="tel" minlength="11" required>'
@@ -152,7 +150,7 @@ def render_register_page(request: Request) -> str:
             <div class="form-group">
                 <label for="phone">Телефон</label>
                 {phone_input}
-                <button type="button" id="sendCodeBtn" class="btn-primary auth-code-btn">Получить код</button>
+                <button type="button" id="sendCodeBtn" data-start-url="/api/v1/auth/register/send-code" class="btn-primary auth-code-btn">Получить код</button>
             </div>"""
     else:
         phone_group = f"""
@@ -173,12 +171,36 @@ def render_register_page(request: Request) -> str:
         if tg_available or max_available:
             verify_blocks = _messenger_verify_block(tg_available, max_available, prefer_telegram=sparta_registration) + verify_blocks
         if sms_available:
-            verify_blocks = _sms_code_block() + verify_blocks
+            verify_blocks = _sms_code_block(wizard) + verify_blocks
 
-    # Все скрипты приходят из общего vite-бандла (get_base_styles → dist/main.js)
-    # и сами проверяют наличие своих элементов. Отдельные <script src=...> здесь
-    # НЕ добавлять: второй тег = двойные обработчики = двойные запросы.
-    scripts = ""
+    account_fields = f"""
+        <div class="form-group">
+            <label for="pw">Придумайте пароль</label>
+            <input type="password" id="pw" name="password" required minlength="8"
+                   autocomplete="new-password" aria-describedby="passwordHint">
+            <p id="passwordHint" class="auth-field-hint">От 8 символов, с большой и маленькой буквами и цифрой.</p>
+        </div>
+        {('<div class="form-group"><label for="password_confirmation">Подтвердите пароль</label>'
+          '<input type="password" id="password_confirmation" name="password_confirmation" '
+          'required autocomplete="new-password"></div>') if wizard else ""}
+        {render_consent_block(action="Регистрируясь")}
+    """
+    submit = '<button type="submit" id="submitBtn" class="btn-primary auth-btn">Создать аккаунт</button>'
+    if wizard:
+        fields = _registration_panels(name_fields, phone_group + verify_blocks, account_fields, submit, otp_enabled, bool(sms_available or tg_available or max_available))
+        form_attributes = f'data-registration-flow="{secrets.token_urlsafe(24)}" novalidate'
+        classic_href = f"{'/sport/register' if sport_flow else '/register'}{redirect_query}"
+        classic_href += ("&amp;" if redirect_query else "?") + "form=classic"
+        fallback = f'<noscript><p>Для пошаговой регистрации включите JavaScript. <a href="{classic_href}">Открыть обычную форму</a>.</p></noscript>'
+    else:
+        fields = f'<input type="hidden" name="classic" value="1">{phone_group}{verify_blocks}<div class="form-group">{name_fields}</div>{account_fields}{submit}'
+        form_attributes = "data-submit-lock"
+        fallback = ""
+    guest = sport_guest_booking(redirect_target) if sport_flow else ""
+    guest_link = (
+        f'<a class="auth-btn-outline" href="{html.escape(guest, quote=True)}">Записаться на пробное без аккаунта</a>'
+        if guest else ""
+    )
 
     return f"""<!DOCTYPE html>
 <html lang="ru">
@@ -194,26 +216,57 @@ def render_register_page(request: Request) -> str:
         {'<p class="auth-context">Руми Спорт</p>' if sport_flow else ''}
         <h1 class="auth-title">Регистрация</h1>
         {banner}
-        <form action="/api/v1/auth/register-web" method="post" data-submit-lock>
+        {fallback}
+        <form action="/api/v1/auth/register-web" method="post" {form_attributes}>
             {redirect_field}
             {'<input type="hidden" name="auth_variant" value="sport">' if sport_flow else ''}
-            {phone_group}{verify_blocks}
-            <div class="form-group">
-                <label for="pw">Придумайте пароль</label>
-                <input type="password" id="pw" name="password" required minlength="8"
-                    autocomplete="new-password" aria-describedby="passwordHint">
-                <p id="passwordHint" class="auth-field-hint">От 8 символов, с большой и маленькой буквами и цифрой.</p>
-            </div>
-            <div class="form-group">
-                {name_fields}
-            </div>
-            {render_consent_block(action="Регистрируясь")}
-            <button type="submit" id="submitBtn" class="btn-primary auth-btn">Создать аккаунт</button>
+            {fields}
         </form>
+        <p id="registerRecovery" class="auth-links" hidden>
+            <a href="{login_href}">Войти</a> · <a href="{forgot_href}">Забыли пароль?</a>
+        </p>
+        {guest_link}
         <div class="auth-links">
             Уже есть аккаунт? <a href="{login_href}">Войти</a> · <a href="{home_href}">На главную</a>
         </div>
     </div>
-    {scripts}
 </body>
 </html>"""
+
+
+def _registration_panels(name, phone, account, submit, otp_enabled, has_channel):
+    next_phone = (
+        '<button type="button" class="btn-primary auth-btn" data-verify-phone>Далее</button>'
+        if not otp_enabled else ''
+    )
+    unavailable = (
+        '<p class="auth-field-hint" role="status">Подтверждение телефона временно недоступно.</p>'
+        if otp_enabled and not has_channel else ''
+    )
+    return f"""
+        <section class="registration-panel" data-register-step="1" aria-labelledby="register-name">
+            <p class="registration-step">Шаг 1 из 3</p>
+            <h2 id="register-name" tabindex="-1">ФИО</h2>
+            <div class="form-group">{name}</div>
+            <p class="auth-field-hint" role="alert" data-step-error hidden></p>
+            <button type="button" class="btn-primary auth-btn" data-register-next>Далее</button>
+        </section>
+        <section class="registration-panel" data-register-step="2" aria-labelledby="register-phone" hidden>
+            <p class="registration-step">Шаг 2 из 3</p>
+            <h2 id="register-phone" tabindex="-1">Подтвердите телефон</h2>
+            {phone}{next_phone}{unavailable}
+            <p class="auth-field-hint" role="status" data-register-status></p>
+            <p class="auth-field-hint" role="alert" data-step-error hidden></p>
+            <button type="button" class="btn-primary auth-btn" data-resume-verification hidden>Далее</button>
+            <button type="button" class="auth-btn-outline" data-cancel-verification hidden>Отменить подтверждение</button>
+            <button type="button" class="auth-btn-outline" data-register-back>Назад</button>
+        </section>
+        <section class="registration-panel" data-register-step="3" aria-labelledby="register-password" hidden>
+            <p class="registration-step">Шаг 3 из 3</p>
+            <h2 id="register-password" tabindex="-1">Защитите аккаунт</h2>
+            {account}
+            <p class="auth-field-hint" role="alert" data-step-error hidden></p>
+            {submit}
+            <button type="button" class="auth-btn-outline" data-register-back>Назад</button>
+        </section>
+    """

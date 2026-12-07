@@ -172,6 +172,7 @@ def test_tariff_is_asked_before_publishing():
 _ALL_SCENARIOS = (
     dict(is_active=False),
     dict(is_deleted=True),
+    dict(archived=True),
     dict(moderation_status=SalonModerationStatus.PENDING),
     dict(moderation_status=SalonModerationStatus.REJECTED),
     dict(has_tariff=False),

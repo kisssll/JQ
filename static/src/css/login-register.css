@@ -228,3 +228,68 @@
     margin-top: 0.5rem;
     font-size: 0.875rem;
 }
+
+.auth-sport-max {
+    margin-bottom: 0.625rem;
+}
+
+.auth-sport-max + .auth-btn-outline {
+    min-height: 2.75rem;
+    margin-bottom: 0.75rem;
+    padding-inline: 0.5rem;
+    text-align: center;
+}
+
+@media (max-width: 380px) {
+    .auth-page.sport-directory .auth-card:has(.auth-sport-max) {
+        padding: 2rem 1.5rem;
+    }
+}
+
+.auth-sport-max p,
+.auth-registration-help {
+    margin: 0.5rem 0 0;
+    color: var(--color-muted);
+    font-size: 0.875rem;
+}
+
+.auth-alternatives {
+    display: grid;
+    gap: 0.5rem;
+}
+
+.registration-panel:not([hidden]) {
+    animation: registration-appear 180ms ease-out;
+}
+
+.registration-panel h2 {
+    margin: 0 0 1rem;
+    font-size: 1.25rem;
+}
+
+.registration-step {
+    margin: 0 0 0.25rem;
+    color: var(--color-muted);
+    font-size: 0.875rem;
+}
+
+.registration-panel [data-step-error] {
+    color: var(--color-danger);
+}
+
+.registration-panel button[hidden] {
+    display: none;
+}
+
+@keyframes registration-appear {
+    from { opacity: 0; transform: translateY(0.625rem); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .registration-panel:not([hidden]) { animation: none; }
+}
+
+@media (max-width: 380px) {
+    .auth-card:has([data-registration-flow]) { padding: 1.5rem; }
+}

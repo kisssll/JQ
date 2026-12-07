@@ -112,13 +112,34 @@ async def test_sparta_checkout_return_survives_registration_and_login(client):
     assert logged_in.headers["location"] == checkout
 
 
-@pytest.mark.parametrize("target", ["/sport/sparta/account", "/sport/sparta/book?kind=trial"])
-async def test_sparta_registration_opens_athlete_profile(client, target):
+@pytest.mark.parametrize("target,destination", [
+    ("/sport/sparta/account", "/sport/sparta/account?section=athletes"),
+    ("/sport/sparta/book?kind=trial", "/sport/sparta/book?kind=trial"),
+])
+async def test_sparta_registration_respects_booking_destination(client, target, destination):
     with patch("app.api.v1.endpoints.auth_web.otp.verify_code", new=AsyncMock(return_value=True)):
         registered = await client.post("/api/v1/auth/register-web", data={
             "phone": "+79995550111", "password": "Testpass1", "redirect": target,
             "auth_variant": "sport", "full_name": "Тест Спарта",
             "request_id": "verified-phone", "pd_consent": "1", "consent_version": LEGAL_VERSION,
+        })
+    assert registered.status_code == 302, registered.text
+    assert registered.headers["location"] == destination
+
+
+async def test_sparta_structured_registration_requires_name_fields(client):
+    data = {
+        "phone": "+79995550111", "password": "Testpass1", "redirect": "/sport/sparta/account",
+        "auth_variant": "sport", "structured_name": "1", "first_name": "Тест",
+        "request_id": "verified-phone", "pd_consent": "1", "consent_version": LEGAL_VERSION,
+    }
+    with patch("app.api.v1.endpoints.auth_web.otp.verify_code", new=AsyncMock(return_value=True)):
+        missing_surname = await client.post("/api/v1/auth/register-web", data=data)
+        assert "error=bad_full_name" in missing_surname.headers["location"]
+        missing_patronymic = await client.post("/api/v1/auth/register-web", data={**data, "last_name": "Тестов"})
+        assert "error=bad_full_name" in missing_patronymic.headers["location"]
+        registered = await client.post("/api/v1/auth/register-web", data={
+            **data, "last_name": "Тестов", "no_patronymic": "1",
         })
     assert registered.status_code == 302, registered.text
     assert registered.headers["location"] == "/sport/sparta/account?section=athletes"

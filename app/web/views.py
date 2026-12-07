@@ -15,7 +15,7 @@ from app.services.subscription import booking_access_clause
 from app.services.price import format_service_price
 from app.web.pages.home import render_home_page
 from app.web.pages.login import render_login_page         
-from app.web.pages.register import render_register_page
+from app.web.registration import page_response as register_page_response
 from app.web.pages.model_landing import render_model_landing_page
 from app.web.pages.model_join import render_model_join_page
 from app.web.pages.about import render_about_page
@@ -59,7 +59,7 @@ async def sport_login_page(request: Request):
 
 @router.get("/sport/register", response_class=HTMLResponse, include_in_schema=False)
 async def sport_register_page(request: Request):
-    return HTMLResponse(content=render_register_page(request))
+    return register_page_response(request)
 
 
 @router.get("/sport/logout", response_class=HTMLResponse, include_in_schema=False)
@@ -627,6 +627,7 @@ async def salons_page(request: Request, db: AsyncSession = Depends(get_db)):
     user = await get_current_user_from_cookie(request, db)
     from app.web.pages.salons import render_salons_page, parse_salon_query
     params = parse_salon_query(request, default_city=(getattr(user, "city", "") or ""))
+    params.include_external = True
     partial = request.query_params.get("partial") == "1"
     page_html = await render_salons_page(db, user, params, partial)
     return HTMLResponse(content=page_html)
@@ -719,11 +720,11 @@ self.addEventListener('activate', (e) => {
 });
 self.addEventListener('fetch', (e) => {
   const req = e.request;
-  if (req.method !== 'GET') return;
-  // network-first: всегда свежее из сети; app-shell НЕ кэшируем — нет устаревших версий.
-  e.respondWith(
-    fetch(req).catch(() => (req.mode === 'navigate' ? caches.match(OFFLINE) : Response.error()))
-  );
+  // Офлайн-страница нужна только для навигации. Фото и другие ресурсы
+  // загружает браузер напрямую: connect-src воркера строже, чем img-src страницы.
+  if (req.method !== 'GET' || req.mode !== 'navigate' ||
+      new URL(req.url).origin !== self.location.origin) return;
+  e.respondWith(fetch(req).catch(() => caches.match(OFFLINE)));
 });
 """
 
@@ -1073,8 +1074,8 @@ async def book_service_page(salon_id: int, request: Request, db: AsyncSession = 
     
     result = await db.execute(select(Salon).where(Salon.id == salon_id))
     salon = result.scalar_one_or_none()
-    if not salon:
-        return HTMLResponse(content="<h1>Салон не найден</h1>", status_code=404)
+    if not salon or salon.archived_at is not None:
+        return HTMLResponse(content="<h1>Салон недоступен для записи</h1>", status_code=404)
     
     masters_result = await db.execute(select(Master).where(Master.salon_id == salon_id, live_master()))
     masters = masters_result.scalars().all()
@@ -1176,7 +1177,7 @@ async def login_page(request: Request):
 
 @router.get("/register", response_class=HTMLResponse)
 async def register_page(request: Request):
-    return HTMLResponse(content=render_register_page(request))
+    return register_page_response(request)
 
 
 @router.get("/logout", response_class=HTMLResponse)
@@ -1349,6 +1350,8 @@ async def book_page(request: Request, db: AsyncSession = Depends(get_db)):
     master_user = (await db.execute(select(User).where(User.id == master.user_id))).scalar_one_or_none()
     master_name = master_user.full_name if master_user else "Мастер"
     salon = (await db.execute(select(Salon).where(Salon.id == master.salon_id))).scalar_one_or_none()
+    if salon and salon.archived_at is not None:
+        return HTMLResponse(content="<h1>Салон недоступен для записи</h1>", status_code=404)
     salon_name = salon.name if salon else "Салон"
     
     html = f"""<!DOCTYPE html>
@@ -1479,6 +1482,7 @@ async def sitemap_xml(db: AsyncSession = Depends(get_db)):
     public_salon = (
         Salon.is_active == True,  # noqa: E712
         Salon.is_deleted == False,  # noqa: E712
+        Salon.archived_at.is_(None),
         Salon.moderation_status == SalonModerationStatus.APPROVED,
         Salon.published_at.isnot(None),
         booking_access_clause(Salon),

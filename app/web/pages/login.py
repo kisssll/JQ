@@ -3,7 +3,7 @@ import html
 from fastapi import Request
 from app.core.config import settings
 from app.services import max_login
-from app.services.auth_redirect import safe_sport_redirect
+from app.services.auth_redirect import safe_sport_redirect, sport_guest_booking
 from app.web.components.styles import get_base_styles
 from app.web.components.ui import notice
 
@@ -30,8 +30,7 @@ VK_BUTTON = """
         <a href="/api/v1/auth/vk/start" class="auth-btn"
            style="display:flex;align-items:center;justify-content:center;gap:0.5rem;width:100%;
                   background:#0077FF;color:var(--color-on-dark);border-radius:var(--radius-8);padding:0.75rem;text-decoration:none;font-weight:600;margin-top:0.5rem">
-            <span style="background:var(--color-surface);color:#0077FF;border-radius:var(--radius-8);width:1.4rem;height:1.4rem;
-                         display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:0.7rem">VK</span>
+            <img src="/static/icons/vk-login.svg" width="24" height="24" alt="">
             Войти с VK ID
         </a>"""
 
@@ -83,10 +82,24 @@ def render_login_page(request: Request) -> str:
         oauth_buttons += YANDEX_BUTTON.replace('/api/v1/auth/yandex/start"', f'/api/v1/auth/yandex/start{html.escape(redirect_qs, quote=True)}"')
     if settings.VK_OAUTH_ENABLED:
         oauth_buttons += VK_BUTTON.replace('/api/v1/auth/vk/start"', f'/api/v1/auth/vk/start{html.escape(redirect_qs, quote=True)}"')
-    if max_login.bot_url():
+    max_available = bool(max_login.bot_url())
+    if max_available:
         max_href = f"{login_path}/max{html.escape(redirect_qs, quote=True)}"
-        oauth_buttons += f'<a href="{max_href}" class="auth-btn auth-max-button">Войти через MAX</a>'
+        if not sport_flow:
+            oauth_buttons += f'<a href="{max_href}" class="auth-btn auth-max-button">Войти через MAX</a>'
     provider_block = (OAUTH_DIVIDER + oauth_buttons) if oauth_buttons else ""
+    sport_max = ""
+    if sport_flow and max_available:
+        sport_max = f"""<div class="auth-sport-max">
+            <a href="{max_href}" class="auth-btn auth-max-button">Войти через MAX</a>
+            <p>Для тех, у кого уже есть аккаунт Руми.</p>
+        </div>"""
+    guest = sport_guest_booking(redirect_target) if sport_flow else ""
+    guest_link = (
+        f'<a class="auth-btn-outline" href="{html.escape(guest, quote=True)}">Записаться на пробное без аккаунта</a>'
+        if guest else ""
+    )
+    register_label = "Создать аккаунт" if sport_flow else "Зарегистрироваться"
 
     return f"""<!DOCTYPE html>
 <html lang="ru">
@@ -102,6 +115,8 @@ def render_login_page(request: Request) -> str:
         {'<p class="auth-context">Руми Спорт</p>' if sport_flow else ''}
         <h1 class="auth-title">Вход</h1>
         {banner}{success}
+        {sport_max}
+        {guest_link}
         <form action="/api/v1/auth/login-web" method="post" data-submit-lock>
             <input type="hidden" name="redirect" value="{redirect}">
             {'<input type="hidden" name="auth_variant" value="sport">' if sport_flow else ''}
@@ -116,7 +131,7 @@ def render_login_page(request: Request) -> str:
             <button type="submit" class="btn-primary auth-btn">Войти</button>
         </form>
 
-        <button type="button" class="auth-btn-outline" onclick="window.location.href='{register_path}{html.escape(redirect_qs, quote=True)}'">Регистрация</button>
+        <button type="button" class="auth-btn-outline" onclick="window.location.href='{register_path}{html.escape(redirect_qs, quote=True)}'">{register_label}</button>
 
         {provider_block}
         <div class="auth-links">

@@ -110,6 +110,19 @@ class Settings(BaseSettings):
     SPORT_MAINTENANCE_ENABLED: bool = False
     PUBLIC_BASE_URL: str = "https://rrumi.ru"
 
+    # --- Пилот внешних карточек (доступ и показ выключены по умолчанию) ---
+    EXTERNAL_CATALOG_ENABLED: bool = False
+    EXTERNAL_CATALOG_ALLOW_REAL: bool = False
+    EXTERNAL_CATALOG_IMPORT_KEY: str = ""
+    EXTERNAL_CATALOG_VK_TOKEN: str = ""
+    EXTERNAL_CATALOG_VK_WALL_TOKEN: str = ""
+    # Отдельные привязки Telegram ID → Rumi user ID, без общих аккаунтов.
+    EXTERNAL_CATALOG_MODERATORS: dict[int, int] = {}
+    EXTERNAL_CATALOG_BOT_TOKEN: str = ""
+    EXTERNAL_CATALOG_DIGEST_HOUR: int = 9
+    EXTERNAL_CATALOG_TRAINING_STAGE: bool = False
+    EXTERNAL_CATALOG_TRAINING_UNTIL: str = ""
+
     # --- Яндекс.Метрика ---
     # Номер счётчика из кабинета metrika.yandex.ru. Пусто = счётчика на сайте
     # нет вообще: ни тега, ни расширенного CSP. Даже с номером счётчик грузится
@@ -267,6 +280,13 @@ class Settings(BaseSettings):
     # состояние надо подтверждать явно вторым флагом — иначе приложение
     # не стартует (та же логика, что принудительный COOKIE_SECURE).
     OTP_DISABLED_ACK: bool = False
+
+    @field_validator("EXTERNAL_CATALOG_MODERATORS")
+    @classmethod
+    def _distinct_catalog_moderators(cls, value: dict[int, int]) -> dict[int, int]:
+        if any(chat < 1 or user < 1 for chat, user in value.items()) or len(set(value.values())) != len(value):
+            raise ValueError("У каждого модератора должен быть отдельный аккаунт Руми")
+        return value
 
     @model_validator(mode="after")
     def _otp_guard_in_prod(self) -> "Settings":

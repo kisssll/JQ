@@ -3,7 +3,10 @@
 История) + сайдбар с профилем и чек-листом заполненности. Списки подтягиваются
 JS-ом с /api/v1/model-matching/* — сама страница отдаёт каркас + счётчики."""
 from app.web.components.escaping import e
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.models import ModelPhoto
 
 from app.services.model_matching_service import get_history_for_model, get_invitations_for_model
 from app.web.components.header import render_header
@@ -23,16 +26,16 @@ from app.web.components.icons import (
 
 def _profile_checklist(user) -> str:
     items = [
-        ("Добавить фото профиля", bool(getattr(user, "model_photo_url", None))),
-        ("Заполнить «О себе»", bool(getattr(user, "model_bio", None))),
-        ("Указать, что ищете", bool(getattr(user, "model_looking_for", None))),
-        ("Указать город", bool(getattr(user, "city", None))),
+        ("Добавить фото профиля", bool(getattr(user, "model_photo_url", None)), ""),
+        ("Заполнить «О себе»", bool(getattr(user, "model_bio", None)), ""),
+        ("Указать, что ищете", bool(getattr(user, "model_looking_for", None)), ""),
+        ("Указать город", bool(getattr(user, "city", None)), "/model/join#model-city"),
     ]
     rows = "".join(f"""
         <li style="display:flex;align-items:center;gap:0.6rem;font-size:0.85rem;padding:0.3rem 0">
             <span style="display:flex;height:1.25rem;width:1.25rem;align-items:center;justify-content:center;border-radius:50%;font-size:0.65rem;font-weight:700;flex-shrink:0;{'background:var(--color-success-light);color:var(--color-success)' if done else 'background:var(--color-surface-alt);color:var(--color-muted)'}">{ICON_CHECK if done else '·'}</span>
-            <span style="{'color:var(--color-muted);text-decoration:line-through' if done else ''}">{label}</span>
-        </li>""" for label, done in items)
+            <span style="{'color:var(--color-muted);text-decoration:line-through' if done else ''}">{f'<a href="{href}" class="r-btn r-btn--secondary r-btn--sm">{label}</a>' if href and not done else label}</span>
+        </li>""" for label, done, href in items)
     return f'<ul style="list-style:none;padding:0;margin:0">{rows}</ul>'
 
 
@@ -67,6 +70,17 @@ async def render_model_dashboard(db: AsyncSession, user) -> str:
     invitations_count = len(await get_invitations_for_model(db, user.id)) if approved else 0
     history = await get_history_for_model(db, user.id)
     visits_count = len(history)
+    photos = (await db.scalars(
+        select(ModelPhoto.url).where(ModelPhoto.model_user_id == user.id).order_by(ModelPhoto.id)
+    )).all()
+    gallery = "".join(
+        f'<img src="{e(url)}" alt="Фото галереи {index}" loading="lazy">'
+        for index, url in enumerate(photos, start=1)
+    )
+    gallery_body = (
+        f'<div class="model-cabinet-gallery">{gallery}</div>' if gallery
+        else '<p class="text-muted" style="font-size:0.85rem">Пока нет фото.</p>'
+    )
 
     stat_cards = f"""
     <div class="models-stat-grid">
@@ -97,6 +111,19 @@ async def render_model_dashboard(db: AsyncSession, user) -> str:
     """
 
     body = f"""
+    <p id="modelSaveStatus" class="profile-alert" role="status" hidden></p>
+    <script>
+    (() => {{
+        const url = new URL(window.location.href);
+        const saved = url.searchParams.get('saved');
+        if (saved !== 'photo' && saved !== 'profile') return;
+        url.searchParams.delete('saved');
+        window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+        const status = document.getElementById('modelSaveStatus');
+        status.textContent = saved === 'photo' ? 'Анкета сохранена. Фото сохранено.' : 'Анкета сохранена.';
+        status.hidden = false;
+    }})();
+    </script>
     {status_banner}
     {stat_cards}
     <div class="models-dash-grid">
@@ -122,11 +149,19 @@ async def render_model_dashboard(db: AsyncSession, user) -> str:
         <div>
             <div class="card" style="padding:1.25rem;margin-bottom:1rem">
                 <div style="display:flex;align-items:center;gap:0.75rem">
-                    {f'<img src="{user.model_photo_url}" alt="" loading="lazy" style="width:56px;height:56px;border-radius:50%;object-fit:cover">' if getattr(user, "model_photo_url", None) else '<div style="width:56px;height:56px;border-radius:50%;background:var(--color-surface-alt);display:flex;align-items:center;justify-content:center;color:var(--color-muted)">?</div>'}
-                    <strong>{e(user.full_name or "Ваше имя")}</strong>
+                    {f'<img src="{e(user.model_photo_url)}" alt="" loading="lazy" style="width:56px;height:56px;border-radius:50%;object-fit:cover">' if getattr(user, "model_photo_url", None) else '<div style="width:56px;height:56px;border-radius:50%;background:var(--color-surface-alt);display:flex;align-items:center;justify-content:center;color:var(--color-muted)">?</div>'}
+                    <div>
+                        <strong>{e(user.full_name or "Ваше имя")}</strong>
+                        {f'<p class="text-muted" style="margin:0.25rem 0 0">{e(user.city)}</p>' if getattr(user, "city", None) else ""}
+                    </div>
                 </div>
                 <a href="/model/join" class="btn-outline" style="display:block;text-align:center;margin-top:1rem;font-size:0.85rem">Редактировать профиль</a>
             </div>
+            <section class="card" style="padding:1.25rem;margin-bottom:1rem" aria-labelledby="model-cabinet-gallery-title">
+                <h3 id="model-cabinet-gallery-title" style="margin-bottom:0.75rem;font-size:0.95rem">Галерея</h3>
+                {gallery_body}
+                <a href="/model/join#model-gallery" class="r-btn r-btn--secondary r-btn--sm" style="margin-top:0.6rem">Редактировать галерею</a>
+            </section>
             <div class="card" style="padding:1.25rem">
                 <h3 style="margin-bottom:0.75rem;font-size:0.95rem">Как получить больше заявок</h3>
                 {_profile_checklist(user)}
@@ -156,6 +191,8 @@ def _render_page(user, body: str, approved: bool = False) -> str:
         .status-matched {{ background: var(--color-warning-light); color: var(--color-warning); }}
         .status-booked {{ background: var(--color-success-light); color: var(--color-success); }}
         .status-declined {{ background: var(--color-danger-light); color: var(--color-danger); }}
+        .model-cabinet-gallery {{ display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:0.5rem }}
+        .model-cabinet-gallery img {{ display:block; width:100%; aspect-ratio:1; object-fit:cover; border-radius:var(--radius-8) }}
         .models-stat-grid {{ display:grid; grid-template-columns:repeat(2,1fr); gap:1rem; max-width:24rem; margin-bottom:1.5rem }}
         .models-dash-grid {{ display:grid; grid-template-columns:1fr; gap:1.5rem }}
         @media (min-width: 1024px) {{ .models-dash-grid {{ grid-template-columns:1fr 300px }} }}

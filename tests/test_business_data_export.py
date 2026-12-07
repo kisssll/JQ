@@ -1,3 +1,4 @@
+import os
 from datetime import datetime, timedelta
 from pathlib import Path
 from stat import S_IMODE
@@ -47,7 +48,8 @@ async def test_export_is_scoped_masks_formulas_and_omits_visitor_identifiers(db_
             args = dict(direction=direction, cabinet_id=cabinet_id, request_reference="тест-выгрузка", destination=path)
             counts = await export_archive(db, **args)
             assert counts["services"] == counts["bookings"] == 1
-            assert S_IMODE(path.stat().st_mode) == 0o600
+            if os.name == "posix":
+                assert S_IMODE(path.stat().st_mode) == 0o600
             with ZipFile(path) as archive:
                 csv = "\n".join(archive.read(name).decode("utf-8-sig") for name in archive.namelist())
             assert foreign_service not in csv and "Скрытый посетитель" not in csv and "client_id" not in csv

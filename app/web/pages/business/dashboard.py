@@ -163,24 +163,19 @@ async def render_dashboard_tab(
         )
         checklist = None
         next_links = ()
-        if readiness is not None:
-            # Удалённому профилю группа 2 не показывается вовсе: «обложка не
-            # выбрана» салону, которого публично нет, — ровно тот шум, от
-            # которого booking_readiness закрывается одной строкой.
-            deleted = any(i.key == "salon_deleted" for i in readiness.issues)
-            if not deleted:
-                checklist = await growth_checklist.collect(
-                    db, salon, solo=solo, master_ids=master_ids,
-                    services_total=services_count, promotions=promotions,
-                    readiness=readiness, has_any_booking=has_any_booking,
+        # Советы по улучшению публичной карточки снова применимы после
+        # восстановления. До него важна причина, которая закрывает запись.
+        if readiness is not None and not readiness.checks_stopped:
+            checklist = await growth_checklist.collect(
+                db, salon, solo=solo, master_ids=master_ids,
+                services_total=services_count, promotions=promotions,
+                readiness=readiness, has_any_booking=has_any_booking,
+            )
+            # Даже предупреждение означает, что ещё открыт пункт готовности.
+            if not readiness.issues and checklist.all_done:
+                next_links = growth_checklist.next_links(
+                    salon, solo=solo, visible_keys=visible_keys,
                 )
-                # Группа 3 — только когда в первых двух дел не осталось
-                # (решение 0010, п. 4). Warnings тоже дело: закрытый путь
-                # записи из двух — не «всё готово».
-                if not readiness.issues and checklist.all_done:
-                    next_links = growth_checklist.next_links(
-                        salon, solo=solo, visible_keys=visible_keys,
-                    )
         return await render_overview_tab(
             db, salon, masters, master_ids, services_count, promotions, **overview_data,
             solo=solo,
@@ -435,12 +430,13 @@ async def render_business_dashboard(db: AsyncSession, user, salon: Salon, member
     # Порядок разделов — настройка владельца (он расставляет их в самой панели),
     # поэтому идём по ordered_keys, а не по каноническому ALL_KEYS.
     visible_slugs = [slug for slug in panel_sections.ordered_keys(salon) if _permitted(slug)]
-    if not salon.panel_sections and _permitted("interactive") and "interactive" not in visible_slugs:
+    if _permitted("interactive") and "interactive" not in visible_slugs:
         idx = len(visible_slugs)
         for anchor in ("billing", "edit", "instructions"):
             if anchor in visible_slugs:
                 idx = min(idx, visible_slugs.index(anchor))
-        visible_slugs.insert(idx, "interactive")    # Вернуть предлагаем только те скрытые разделы, которые человеку в принципе
+        visible_slugs.insert(idx, "interactive")
+    # Вернуть предлагаем только те скрытые разделы, которые человеку в принципе
     # покажут: плюс на разделе без права ничего бы не изменил.
     # Раздела, которого в режиме не существует, в «скрытых» быть не должно:
     # плюс на нём вернул бы в панель вкладку, чьё содержимое уже лежит в другой
@@ -625,7 +621,7 @@ async def render_business_dashboard(db: AsyncSession, user, salon: Salon, member
     switcher_html = ""
     if len(other_memberships) > 1:
         options = "".join(
-            f'<option value="{s.id}"{" selected" if s.id == salon.id else ""}>{e(s.name)}</option>'
+            f'<option value="{s.id}"{" selected" if s.id == salon.id else ""}>{e(s.name)}{" · в архиве" if s.archived_at is not None else ""}</option>'
             for _, s in other_memberships
         )
         switcher_html = f"""
@@ -672,6 +668,20 @@ async def render_business_dashboard(db: AsyncSession, user, salon: Salon, member
             'padding:0.9rem 1.1rem;border-radius:var(--radius-16);margin:1.5rem 0 0;font-size:0.9rem">'
             f'<b>{w("banner_deleted_head")}</b> {w("banner_deleted_body")}'
             '<a href="mailto:hello@rrumi.ru" style="color:var(--color-danger)">hello@rrumi.ru</a>.</div>'
+        )
+    elif salon.archived_at is not None:
+        solo = panel_sections.is_solo(salon)
+        archive_title = "Профиль в архиве." if solo else "Салон в архиве."
+        archive_settings = ""
+        if membership.is_creator:
+            archive_tab = "employees" if solo else "edit"
+            archive_settings = (
+                f' <a href="/business/dashboard?salon_id={salon.id}&amp;tab={archive_tab}#salon-archive">'
+                'Открыть настройки архива</a>.'
+            )
+        moderation_banner = (
+            '<div class="card" style="padding:0.9rem 1.1rem;margin-top:1.5rem">'
+            f'<b>{archive_title}</b> Новые записи закрыты.{archive_settings}</div>'
         )
     elif salon.moderation_status == SalonModerationStatus.PENDING:
         moderation_banner = (

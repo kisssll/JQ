@@ -105,13 +105,14 @@ async def finish(
     request: Request,
     code: str = Form(...),
     cancel: bool = Form(False),
+    redirect: str = Form(""),
     db: AsyncSession = Depends(get_db),
 ):
     url = _bot_url()
     _require_origin(request)
     path = _login_path(request)
     cookie = _proof_cookie(path)
-    fallback = _target(path, "")
+    fallback = _target(path, redirect)
     try:
         record = await max_login.consume(
             code, request.cookies.get(cookie, ""), _context(request, path), cancel=cancel,

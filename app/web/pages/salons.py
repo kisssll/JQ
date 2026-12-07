@@ -7,6 +7,8 @@ from typing import Optional
 from sqlalchemy import bindparam, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
+from app.services.external_catalog import HAIR_CATEGORIES, public_card_sql
 from app.web.components.header import render_header
 from app.web.components.footer import render_footer
 from app.web.components.styles import get_base_styles
@@ -24,7 +26,7 @@ from app.services.live_accounts import live_master_sql, salon_has_live_owner_sql
 from app.services.price import format_service_price
 from app.services.public_words import solo_from_facts, word
 from app.web.components import ui
-from app.web.service_categories import SERVICE_CATEGORY_GROUPS, VALID_CATEGORY_SLUGS
+from app.web.service_categories import SERVICE_CATEGORY_GROUPS, VALID_CATEGORY_SLUGS, slug_to_label
 
 PAGE_SIZE = 20
 MAX_LIMIT = 200
@@ -56,6 +58,8 @@ class SalonQuery:
     offset: int = 0         # для AJAX-догрузки фрагмента (фронт-этап)
     lat: Optional[float] = None
     lon: Optional[float] = None
+    include_external: bool = False
+    external_id: Optional[int] = None
 
 
 def parse_salon_query(request, default_city: str = "") -> SalonQuery:
@@ -161,6 +165,7 @@ def _build_search_sql(p: SalonQuery, trgm: bool):
     binds: dict = {}
     where = [
         "s.is_active = true",
+        "s.archived_at IS NULL",
         "s.moderation_status = 'APPROVED'",
         "s.published_at IS NOT NULL",
         "s.is_hidden = false",
@@ -203,6 +208,7 @@ def _build_search_sql(p: SalonQuery, trgm: bool):
 
     # Доп. колонки: rank (при поиске) и dist (при координатах)
     extra_cols = ""
+    dist = "NULL::double precision"
     if has_q:
         rank = f"ts_rank(to_tsvector('russian', {_DOC}), plainto_tsquery('russian', :q))"
         if trgm:
@@ -259,10 +265,132 @@ def _build_search_sql(p: SalonQuery, trgm: bool):
         ORDER BY {order}
         LIMIT :lim OFFSET :off
     """
+    if p.include_external and settings.EXTERNAL_CATALOG_ENABLED:
+        sql = _combined_search_sql(p, trgm, where, binds, extra_cols, dist)
     stmt = text(sql)
     if p.categories:
         stmt = stmt.bindparams(bindparam("cats", expanding=True))
     return stmt, binds
+
+
+# Внешняя карточка, связанная с архивом, тоже не появляется в выдаче.
+_EXTERNAL_WITHOUT_ARCHIVED_SALON = (
+    "NOT EXISTS (SELECT 1 FROM salons archived WHERE archived.id = e.salon_id "
+    "AND archived.archived_at IS NOT NULL)"
+)
+
+
+def _combined_search_sql(p, trgm, native_where, binds, extra_cols, dist):
+    ext_where = [public_card_sql(), _EXTERNAL_WITHOUT_ARCHIVED_SALON]
+    if p.external_id is not None:
+        ext_where.append("e.id = :external_id")
+        binds["external_id"] = p.external_id
+        native_where = ["FALSE"]
+    if p.city:
+        ext_where.append("e.city = :city")
+    if p.categories:
+        ext_where.append("""(e.category IN :cats OR EXISTS (
+            SELECT 1 FROM masters m JOIN services sv ON sv.master_id = m.id
+            WHERE m.salon_id = s.id AND """ + live_master_sql("m") + """
+              AND sv.is_active AND NOT sv.is_model_practice AND sv.category IN :cats
+        ))""")
+    if p.min_rating and p.min_rating > 0:
+        ext_where.append("coalesce(s.rating, 0) >= :min_rating")
+    if p.promo_only:
+        ext_where.append("EXISTS (SELECT 1 FROM promotions pr WHERE pr.salon_id = s.id AND pr.is_active)")
+    rank = "0.0"
+    if p.q:
+        specs = []
+        for slug in sorted(HAIR_CATEGORIES):
+            specs.append(f"WHEN '{slug}' THEN :label_{slug}")
+            binds[f"label_{slug}"] = slug_to_label(slug)
+        doc = f"concat_ws(' ', e.name, e.description, CASE e.category {' '.join(specs)} END)"
+        fts = f"to_tsvector('russian', {doc})"
+        query = "plainto_tsquery('russian', :q)"
+        pred = f"({fts} @@ {query} OR {doc} ILIKE :qlike"
+        rank = f"ts_rank({fts}, {query})"
+        if trgm:
+            pred += f" OR word_similarity(:q, {doc}) > 0.3"
+            rank += f" + word_similarity(:q, {doc})"
+        ext_where.append(pred + ")")
+
+    if p.sort == "reviews":
+        order = "coalesce(reviews_count, 0) DESC, can_book DESC"
+    elif p.sort == "distance" and p.lat is not None and p.lon is not None:
+        order = "dist ASC NULLS LAST, can_book DESC, coalesce(rating, 0) DESC"
+    elif p.sort == "rating":
+        order = "coalesce(rating, 0) DESC, can_book DESC"
+    else:
+        order = ("rank DESC, can_book DESC, is_winner DESC, is_promoted DESC, "
+                 "coalesce(rating, 0) DESC, announced_on DESC NULLS LAST")
+    native_columns = extra_cols
+    if not p.q:
+        native_columns += ", 0.0 AS rank"
+    if p.lat is None or p.lon is None:
+        native_columns += ", NULL::double precision AS dist"
+
+    # Для связи нужен действующий владелец Руми и доступная услуга. При
+    # отключении записи внешняя карточка остаётся в каталоге со ссылкой на VK.
+    return f"""
+        WITH sn AS (
+            SELECT m.salon_id, string_agg(sv.name, ' ') AS svc
+            FROM masters m JOIN services sv ON sv.master_id = m.id
+            WHERE {live_master_sql("m")} AND sv.is_active AND NOT sv.is_model_practice
+            GROUP BY m.salon_id
+        ), native AS (
+            SELECT {_CARD_COLUMNS}{native_columns}, FALSE AS external, TRUE AS can_book,
+                   NULL::date AS announced_on, NULL::text AS category, NULL::int AS linked_salon_id,
+                   FALSE AS confirmed, FALSE AS synthetic, FALSE AS has_photo
+            FROM salons s LEFT JOIN sn ON sn.salon_id = s.id
+            WHERE {' AND '.join(native_where)}
+        ), external AS (
+            SELECT e.id, e.name, e.description, NULL AS address, e.city, s.rating, s.reviews_count,
+                   s.latitude, s.longitude, NULL AS logo_url, NULL AS panel_mode,
+                   coalesce(s.contest_winner_until > now(), false) AS is_winner,
+                   (s.id IS NOT NULL AND ({_PAID})) AS is_promoted,
+                   0 AS master_count, false AS owner_is_master,
+                   ({rank}) AS rank, ({dist}) AS dist,
+                   TRUE AS external, s.id IS NOT NULL AS can_book,
+                   e.announced_on, e.category, s.id AS linked_salon_id,
+                   e.owner_id IS NOT NULL AS confirmed, e.synthetic,
+                   EXISTS (SELECT 1 FROM external_card_photos p WHERE p.card_id = e.id AND p.jpeg IS NOT NULL) AS has_photo
+            FROM external_cards e
+            LEFT JOIN salons s ON s.id = e.salon_id AND s.is_active AND NOT s.is_deleted
+               AND s.moderation_status = 'APPROVED' AND NOT s.is_hidden AND s.published_at IS NOT NULL
+               AND {_BOOKING_ACCESS} AND {salon_has_live_owner_sql("s")}
+               AND coalesce(s.working_hours, '') <> ''
+               AND EXISTS (
+                   SELECT 1 FROM salon_members sm JOIN users u ON u.id = sm.user_id
+                   WHERE sm.salon_id = s.id AND sm.user_id = e.owner_id
+                     AND sm.is_active AND u.is_active AND sm.role = 'OWNER'
+               )
+               AND EXISTS (
+                   SELECT 1 FROM masters m JOIN services sv ON (
+                       sv.master_id = m.id OR EXISTS (
+                           SELECT 1 FROM service_masters sm
+                           WHERE sm.service_id = sv.id AND sm.master_id = m.id
+                       )
+                   )
+                   WHERE m.salon_id = s.id AND {live_master_sql("m")}
+                     AND sv.is_active AND NOT sv.is_model_practice
+               )
+            WHERE {' AND '.join(ext_where)}
+        )
+        SELECT * FROM (
+            SELECT id, name, description, address, city, rating, reviews_count, latitude, longitude,
+                   logo_url, panel_mode::text, is_winner, is_promoted, master_count, owner_is_master,
+                   rank, dist, external, can_book, announced_on, category, linked_salon_id, confirmed, synthetic, has_photo
+            FROM native n
+            WHERE NOT EXISTS (SELECT 1 FROM external e WHERE e.linked_salon_id = n.id)
+            UNION ALL
+            SELECT id, name, description, address, city, rating, reviews_count, latitude, longitude,
+                   logo_url, panel_mode, is_winner, is_promoted, master_count, owner_is_master,
+                   rank, dist, external, can_book, announced_on, category, linked_salon_id, confirmed, synthetic, has_photo
+            FROM external
+        ) catalog
+        ORDER BY {order}, external, id DESC
+        LIMIT :lim OFFSET :off
+    """
 
 
 async def _load_page(db: AsyncSession, p: SalonQuery):
@@ -275,34 +403,39 @@ async def _load_page(db: AsyncSession, p: SalonQuery):
     return rows[: p.limit], has_more
 
 
-async def _available_cities(db: AsyncSession) -> list[str]:
+async def _available_cities(db: AsyncSession, include_external: bool = False) -> list[str]:
     """Города, где есть видимые салоны — для дропдауна (не зависит от текущих
     фильтров, список стабилен)."""
+    extra = f" UNION SELECT e.city FROM external_cards e WHERE {public_card_sql()} AND {_EXTERNAL_WITHOUT_ARCHIVED_SALON}" if include_external else ""
     rows = await db.execute(text(
         "SELECT DISTINCT s.city FROM salons s "
-        "WHERE s.is_active = true AND s.moderation_status = 'APPROVED' "
+        "WHERE s.is_active = true AND s.moderation_status = 'APPROVED' AND s.archived_at IS NULL "
         f"AND s.published_at IS NOT NULL AND s.is_hidden = false AND {_BOOKING_ACCESS} "
         f"AND {salon_has_live_owner_sql('s')} "
-        "AND s.city IS NOT NULL AND s.city <> '' ORDER BY s.city"
+        "AND s.city IS NOT NULL AND s.city <> ''"
+        f"{extra} ORDER BY city"
     ))
     return [r[0] for r in rows.all()]
 
 
-async def _categories_by_city(db: AsyncSession) -> dict[str, list[str]]:
+async def _categories_by_city(db: AsyncSession, include_external: bool = False) -> dict[str, list[str]]:
     """Карта {город: [слаги категорий, реально предлагаемых в городе]} — чтобы
     фронт-этап прятал из фильтра категории, которых в выбранном городе нет.
     Ключ "" — все категории (когда город не выбран)."""
+    extra = (f" UNION SELECT e.city, e.category FROM external_cards e WHERE {public_card_sql()} AND {_EXTERNAL_WITHOUT_ARCHIVED_SALON}"
+             if include_external else "")
     rows = await db.execute(text(
         "SELECT DISTINCT s.city, sv.category "
         "FROM salons s "
         "JOIN masters m ON m.salon_id = s.id "
         "JOIN services sv ON sv.master_id = m.id "
-        "WHERE s.is_active = true AND s.moderation_status = 'APPROVED' "
+        "WHERE s.is_active = true AND s.moderation_status = 'APPROVED' AND s.archived_at IS NULL "
         f"AND s.published_at IS NOT NULL AND s.is_hidden = false AND {_BOOKING_ACCESS} "
         "AND s.city IS NOT NULL AND s.city <> '' "
         f"AND {salon_has_live_owner_sql('s')} AND {live_master_sql('m')} "
         "AND sv.is_active = true "
         "AND sv.is_model_practice = false AND sv.category IS NOT NULL"
+        f"{extra}"
     ))
     by_city: dict[str, set[str]] = {}
     all_cats: set[str] = set()
@@ -397,6 +530,49 @@ def render_card(
     )
 
 
+def render_external_card(card, *, readonly=False) -> str:
+    root = f"/external/{card['id']}"
+    booking = bool(card["can_book"])
+    actions = []
+    if booking:
+        actions.append(ui.button("Записаться", href=f"/salons/{card['linked_salon_id']}#booking"))
+    actions.append(ui.button(
+        "Открыть источник", href=root + "/source", kind="secondary" if booking else "primary",
+        data={"external-source": "1"} if not card["synthetic"] else None,
+    ))
+    links = []
+    if not card["confirmed"]:
+        links.append(f'<a href="{root}/claim">Это мой профиль</a>')
+    links.append(f'<a href="{root}/removal">Запросить снятие</a>')
+    name = html.escape(card["name"])
+    title = name if readonly else f'<a href="{root}">{name}</a>'
+    if readonly:
+        actions = [
+            ui.button("Записаться", disabled=True) if booking else "",
+            ui.button("Открыть источник", kind="secondary" if booking else "primary", disabled=True),
+        ]
+        links = [f'<span class="r-muted">{label}</span>' for label in (
+            ("Это мой профиль", "Запросить снятие") if not card["confirmed"] else ("Запросить снятие",)
+        )]
+    status = "" if card["confirmed"] else ui.status("Профиль не подтверждён", "neutral")
+    place = html.escape(card["city"])
+    category = html.escape(slug_to_label(card["category"]))
+    image = ""
+    if card.get("has_photo"):
+        image_root = f"/external/moderation/{card['id']}" if readonly else root
+        image = f'<img class="external-catalog-card__photo" src="{image_root}/photo" alt="Фото салона">'
+    return (
+        '<article class="salon-card r-card external-catalog-card">'
+        f'{image}<div class="external-catalog-card__intro"><h2 class="r-card__title">'
+        f'{title}</h2>'
+        f'<p class="r-muted">{place} · {category}</p>{status}</div>'
+        f'<p class="r-card__text">{html.escape(card["description"])}</p>'
+        f'<div class="external-actions">{"".join(actions)}</div>'
+        f'<div class="external-catalog-card__links">{"".join(links)}</div>'
+        '</article>'
+    )
+
+
 async def load_cards_by_ids(db: AsyncSession, salon_ids: list[int]) -> dict[int, str]:
     """Готовые карточки каталога для перечисленных салонов: {id: разметка}.
 
@@ -421,7 +597,7 @@ async def load_cards_by_ids(db: AsyncSession, salon_ids: list[int]) -> dict[int,
     stmt = text(f"""
         SELECT {_CARD_COLUMNS}
         FROM salons s
-        WHERE s.id IN :ids AND s.is_active = true AND s.is_hidden = false
+        WHERE s.id IN :ids AND s.is_active = true AND s.is_hidden = false AND s.archived_at IS NULL
           AND {salon_has_live_owner_sql("s")}
     """).bindparams(bindparam("ids", expanding=True))
     rows = (await db.execute(stmt, {"ids": salon_ids})).mappings().all()
@@ -564,10 +740,13 @@ async def render_cards(
     (услуги, акции, категории, свободные окна) — см. catalog_slots.
     """
     rows, has_more = await _load_page(db, p)
-    extras = await load_card_extras(db, [r["id"] for r in rows], with_slots=with_slots)
+    extras = await load_card_extras(
+        db, [r["id"] for r in rows if not r.get("external")], with_slots=with_slots,
+    )
     empty = CardExtras()
     return "".join(
-        render_card(r, extras.get(r["id"], empty), horizontal=horizontal)
+        render_external_card(r) if r.get("external")
+        else render_card(r, extras.get(r["id"], empty), horizontal=horizontal)
         for r in rows
     ), has_more
 
@@ -610,8 +789,9 @@ async def render_salons_page(db: AsyncSession, user=None, p: Optional[SalonQuery
     if partial:
         return await render_salons_grid(db, p)
 
-    cities = await _available_cities(db)
-    cats_by_city = await _categories_by_city(db)
+    include_external = p.include_external and settings.EXTERNAL_CATALOG_ENABLED
+    cities = await _available_cities(db, include_external)
+    cats_by_city = await _categories_by_city(db, include_external)
     grid = await render_salons_grid(db, p)
     filter_bar = _render_filter_bar(p, cities)
     search_value = html.escape(p.q, quote=True)

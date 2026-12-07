@@ -154,7 +154,9 @@ async def test_menu_is_rendered_in_the_saved_order(client, db_session):
 
     r = await client.get(f"/business/dashboard?salon_id={salon_id}")
     assert r.status_code == 200
-    assert _menu_order(r.text) == stored
+    visible = stored.copy()
+    visible.insert(visible.index("billing"), "interactive")
+    assert _menu_order(r.text) == visible
 
 
 async def test_overview_stays_first_in_the_menu(client, db_session):
@@ -239,7 +241,9 @@ async def test_save_keeps_the_order_and_survives_a_reload(client, db_session):
     assert r.json()["sections"] == order
 
     r = await client.get(f"/business/dashboard?salon_id={salon_id}")
-    assert _menu_order(r.text) == order
+    visible = order.copy()
+    visible.insert(visible.index("billing"), "interactive")
+    assert _menu_order(r.text) == visible
 
 
 async def test_save_puts_overview_first_and_keeps_locked_sections(client, db_session):

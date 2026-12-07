@@ -91,7 +91,8 @@ async def render_favorites_page(db: AsyncSession, user, notice: str = "", sport:
     if master_order:
         masters = {
             m.id: m for m in (await db.execute(
-                select(Master).where(Master.id.in_(master_order), live_master())  # noqa: E712
+                select(Master).join(Salon, Salon.id == Master.salon_id)
+                .where(Master.id.in_(master_order), live_master(), Salon.archived_at.is_(None))
             )).scalars().all()
         }
         user_ids = {m.user_id for m in masters.values() if m.user_id}

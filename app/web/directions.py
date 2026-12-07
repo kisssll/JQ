@@ -79,9 +79,11 @@ class DirectionRoutes(BaseHTTPMiddleware):
                 if request.url.netloc == settings.SPORT_HOST and path in {
                     "/api/v1/auth/vk/start", "/api/v1/auth/yandex/start",
                 }:
-                    # У провайдеров уже зарегистрирован callback основного стенда.
+                    # VK проверяет ещё и Referer, поэтому сначала открываем
+                    # страницу на основном домене, а не только метим callback.
+                    entry = "/api/v1/auth/vk/continue" if path.endswith("/vk/start") else path
                     params = {"redirect": safe_sport_redirect(request.query_params.get("redirect"))}
-                    return _redirect("https://" + settings.BEAUTY_HOST + path + "?" + urlencode(params))
+                    return _redirect("https://" + settings.BEAUTY_HOST + entry + "?" + urlencode(params))
         return await call_next(request)
 
 

@@ -670,7 +670,7 @@ async def get_sport_management(
         payments_query = payments_query.where(False)
 
     bookings = (await db.execute(
-        bookings_query.order_by(SportBooking.created_at.desc(), SportBooking.id.desc()).limit(500)
+        bookings_query.order_by(SportBooking.created_at.desc(), SportBooking.id.desc())
     )).scalars().all()
     scoped_bookings = bookings_query.subquery()
     pending = scoped_bookings.c.status.in_(["pending", "new"])
@@ -2443,6 +2443,7 @@ async def _monthly_checkout_quote(db, club, plan_code, person_id=None, billing_p
     else:
         assignment = None
     if package:
+        base_lessons = rules.get("base_lessons", 12)
         if billing_period == "current_and_next" or (person_id or lessons is not None) and lessons not in variants:
             raise HTTPException(422, "Выберите количество занятий за текущий месяц")
         count = lessons or max(variants)

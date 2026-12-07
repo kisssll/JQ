@@ -2,6 +2,7 @@
 // Одна механика на оба канала: кнопка → POST <data-start-url> → deep link →
 // поллинг /tg-status до confirmed → ✓ (вторая кнопка гаснет — канал не важен).
 import { toastNetworkError } from './ui-feedback.js';
+import { postRegisterPhone } from './otp-code.js';
 
 (function () {
   var buttons = Array.from(document.querySelectorAll('.msgr-verify-btn'));
@@ -11,6 +12,7 @@ import { toastNetworkError } from './ui-feedback.js';
   var openLink = document.getElementById('msgrOpenLink');
   var verifyRequired = document.getElementById('verifyRequired');
   var requestIdInput = document.getElementById('request_id');
+  if (requestIdInput.form.dataset.registrationFlow) return;
   var phoneInput = document.getElementById('phone');
   var pollTimer = null;
   var messengerRequestId = null;
@@ -96,11 +98,7 @@ import { toastNetworkError } from './ui-feedback.js';
       buttons.forEach(function (b) { b.disabled = true; });
       btn.textContent = 'Открываем ' + btn.dataset.channel + '…';
       try {
-        var res = await fetch(btn.dataset.startUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ phone: phone })
-        });
+        var res = await postRegisterPhone(btn.dataset.startUrl, phone);
         var data = await res.json();
         if (!res.ok) {
           if (botTab) botTab.close();

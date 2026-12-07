@@ -14,7 +14,7 @@ import pytest
 JS_DIR = pathlib.Path(__file__).resolve().parents[1] / "static" / "src" / "js"
 
 LOCKED_PAGES = [
-    "/register",
+    "/register?form=classic",
     "/login",
     "/forgot-password",
     "/reset-password?token=whatever",
@@ -53,11 +53,12 @@ def test_submit_lock_respects_prevented_submit():
 
 
 async def test_phone_exists_offers_login_and_password_reset(client):
-    """Ошибка «номер занят» — не тупик: даёт вход и сброс пароля с номером."""
+    """Ошибка «номер занят» даёт вход и сброс пароля без номера в ссылках."""
     r = await client.get("/register?error=phone_exists&phone=%2B79993169620")
     assert r.status_code == 200
-    assert "/login?phone=%2B79993169620" in r.text
-    assert "/forgot-password?phone=%2B79993169620" in r.text
+    assert 'href="/login"' in r.text
+    assert 'href="/forgot-password"' in r.text
+    assert "phone=%2B79993169620" not in r.text
     # Подсказка про собственную повторную отправку — главная причина ошибки.
     assert "аккаунт уже создан" in r.text
 

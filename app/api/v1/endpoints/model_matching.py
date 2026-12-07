@@ -16,7 +16,7 @@ from app.api.deps import check_salon_permission, get_current_user, require_appro
 from app.db.session import get_db
 from app.models.models import (
     Booking, BookingStatus, Master, ModelMatch, ModelMatchStatus, ModelModerationStatus,
-    SalonSubscriptionStatus, Service, User,
+    Salon, SalonSubscriptionStatus, Service, User,
 )
 from app.services.booking_service import BookingService
 from app.services.model_matching_service import (
@@ -25,6 +25,7 @@ from app.services.model_matching_service import (
 )
 from app.services.notifications import notify_booking_cancelled, notify_booking_created, notify_model_match
 from app.services.uploads import UploadError, delete_stored, save_image
+from app.web.cities import RUSSIAN_CITIES
 
 router = APIRouter()
 
@@ -49,6 +50,7 @@ def _disable_legacy_model_billing(user: User) -> None:
 async def upsert_model_profile(
     bio: str = Form(""),
     looking_for: str = Form(""),
+    city: Optional[str] = Form(None),
     photo: Optional[UploadFile] = File(None),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -59,20 +61,31 @@ async def upsert_model_profile(
     Модерация (см. ModelModerationStatus) ставится в PENDING только при
     первом включении — повторные правки уже одобренной анкеты не отправляют
     её на повторную проверку (как и у салонов)."""
+    # Параллельная правка должна брать актуальную обложку: прежнюю можно
+    # убрать только после коммита, принявшего новую.
+    current_user = await db.scalar(
+        select(User).where(User.id == current_user.id)
+        .execution_options(populate_existing=True).with_for_update()
+    )
+    if city is not None:
+        city = city.strip()
+        if city and city != current_user.city and city not in RUSSIAN_CITIES:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Выберите город из списка.")
     was_model = current_user.is_model
+    old_photo = None
 
     if photo is not None and photo.filename:
         try:
             url = await save_image(photo, "models")
         except UploadError as e:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
-        old = current_user.model_photo_url
+        old_photo = current_user.model_photo_url
         current_user.model_photo_url = url
-        if old and old.startswith("/uploads/"):
-            delete_stored(old)
 
     current_user.is_model = True
     current_user.model_bio = bio or None
+    if city is not None:
+        current_user.city = city or None
     current_user.model_looking_for = looking_for or None
     _disable_legacy_model_billing(current_user)
     if not was_model:
@@ -83,6 +96,8 @@ async def upsert_model_profile(
         # редактироваться так же, как обычные анкеты моделей.
         current_user.model_moderation_status = ModelModerationStatus.PENDING
     await db.commit()
+    if old_photo and old_photo.startswith("/uploads/"):
+        delete_stored(old_photo)
     return {
         "status": "ok", "is_model": True, "model_photo_url": current_user.model_photo_url,
         "moderation_status": current_user.model_moderation_status.value,
@@ -184,7 +199,9 @@ async def accept_slot(
     # Мэтч мог случиться до того, как мастер ушёл из сервиса (решение 0016).
     from app.services.live_accounts import live_master
     if (await db.execute(
-        select(Master.id).where(Master.id == match.master_id, live_master())
+        select(Master.id).join(Salon, Salon.id == Master.salon_id)
+        .where(Master.id == match.master_id, live_master(), Salon.archived_at.is_(None))
+        .with_for_update(of=Salon, read=True)
     )).scalar_one_or_none() is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Мастер больше не принимает записи")
 

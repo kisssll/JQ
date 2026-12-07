@@ -729,6 +729,43 @@ def test_the_progress_counts_the_gates_of_the_first_group():
     )
 
 
+@pytest.mark.parametrize("mode,tab", [
+    (SalonPanelMode.TEAM, "edit"),
+    (SalonPanelMode.SOLO, "employees"),
+])
+async def test_archive_progress_leads_to_restore(client, db_session, mode, tab):
+    phone = "+79995550615"
+    salon_id = await _salon(db_session, phone, mode, cover=True, description=True,
+                            promo=True, evening=True, tier="business")
+    original, _ = _split_header(await _open(client, phone, salon_id))
+    assert panel_guide.check_progress(14, 14) in original
+    url = f"/business/dashboard?salon_id={salon_id}"
+    archive_api = f"/api/v1/business/my-salon/archive?salon_id={salon_id}"
+    response = await client.post(archive_api, json={"archived": True})
+    assert response.status_code == 200
+
+    page = await client.get(url)
+    assert page.status_code == 200
+    head, body = _split_header(page.text)
+    assert 'class="readiness readiness-bad growth"' in head
+    assert 'aria-valuemax="1" aria-valuenow="0"' in head
+    assert panel_guide.check_progress(0, 1) in head
+    assert "Новые записи закрыты" in body
+    assert "Чтобы выбирали вас" not in body
+    destination = f"{url}&tab={tab}#salon-archive"
+    assert f'class="readiness-action" href="{destination}"' in body
+
+    settings = await client.get(destination)
+    assert settings.status_code == 200
+    assert 'id="salon-archive"' in settings.text
+    assert 'id="salonArchiveBtn"' in settings.text and "Восстановить" in settings.text
+    response = await client.post(archive_api, json={"archived": False})
+    assert response.status_code == 200
+    restored, _ = _split_header((await client.get(url)).text)
+    assert "readiness-ok" in restored
+    assert panel_guide.check_progress(14, 14) in restored
+
+
 def _readiness(**kw):
     base = dict(
         solo=True, is_active=True, is_deleted=False, is_hidden=False,

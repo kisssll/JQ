@@ -2,6 +2,7 @@
 import html
 from urllib.parse import urlencode
 
+from app.services.auth_redirect import sport_guest_booking
 from app.web.components.styles import get_base_styles
 from app.web.components.ui import notice
 
@@ -21,6 +22,19 @@ def render_max_login(
     path = f"{login_path}/max"
     back = html.escape(login_url(login_path, target), quote=True)
     alert = notice(error, tone="danger") if error else ""
+    target_field = f'<input type="hidden" name="redirect" value="{html.escape(target, quote=True)}">'
+    register_path = "/sport/register" if sport else "/register"
+    register_href = html.escape(login_url(register_path, target), quote=True)
+    guest = sport_guest_booking(target) if sport else ""
+    guest_link = (
+        f'<a href="{html.escape(guest, quote=True)}">Записаться на пробное без аккаунта</a>'
+        if guest else ""
+    )
+    alternatives = f"""<div class="auth-links auth-alternatives">
+        <a href="{back}">Другие способы входа</a>
+        <a href="{register_href}">Создать аккаунт</a>
+        {guest_link}
+    </div>"""
     if code:
         command = f"/login {html.escape(code, quote=True)}"
         safe_bot_url = html.escape(bot_url, quote=True)
@@ -39,6 +53,7 @@ def render_max_login(
                 Нажмите «Продолжить вход» в течение 5 минут.</p>
             <form action="{path}/finish" method="post">
                 <input type="hidden" name="code" value="{html.escape(code, quote=True)}">
+                {target_field}
                 <button type="submit" class="btn-primary auth-btn">Продолжить вход</button>
                 <button type="submit" name="cancel" value="1" class="auth-btn-outline">Отменить вход</button>
             </form>
@@ -60,18 +75,16 @@ def render_max_login(
             </script>"""
     else:
         form = f"""
-            <p class="max-login-instructions">Укажите телефон вашего аккаунта Руми. Затем подтвердите
-                этот номер в MAX.</p>
+            <p class="max-login-instructions">Вход через MAX доступен с существующим аккаунтом Руми. Укажите его телефон и подтвердите номер в MAX.</p>
             <form action="{path}/start" method="post">
-                <input type="hidden" name="redirect" value="{html.escape(target, quote=True)}">
+                {target_field}
                 <div class="form-group">
                     <label for="max-login-phone">Телефон</label>
                     <input type="tel" id="max-login-phone" name="phone" class="phone-input"
                            value="+7" autocomplete="tel" required>
                 </div>
                 <button type="submit" class="btn-primary auth-btn">Получить команду для MAX</button>
-            </form>
-            <div class="auth-links"><a href="{back}">Другие способы входа</a></div>"""
+            </form>"""
     return f"""<!DOCTYPE html>
 <html lang="ru">
 <head>
@@ -87,6 +100,7 @@ def render_max_login(
         <h1 class="auth-title">Войти через MAX</h1>
         {alert}
         {form}
+        {alternatives}
     </main>
 </body>
 </html>"""

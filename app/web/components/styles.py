@@ -40,7 +40,7 @@ def _metrika_meta() -> str:
     return f'<meta name="ym-counter" content="{html.escape(counter, quote=True)}">'
 
 
-def get_base_styles() -> str:
+def get_base_styles(*, analytics: bool = True) -> str:
     """HTML-теги подключения собранного CSS/JS-бандла (с cache-busting по хэшу)
     + PWA-теги (manifest, тема, apple-touch) для установки на экран смартфона.
 
@@ -60,7 +60,7 @@ def get_base_styles() -> str:
     выглядит как чужая шапка."""
     return f"""
     <script>(function(){{try{{var t=localStorage.getItem('theme');if(t)document.documentElement.setAttribute('data-theme',t);}}catch(e){{}}}})();</script>
-    {_metrika_meta()}
+    {_metrika_meta() if analytics else ""}
     <link rel="preload" href="/static/dist/manrope-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="preload" href="/static/dist/playfair-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="/static/dist/main.css?v={_CSS_V}">
