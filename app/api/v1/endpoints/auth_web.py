@@ -29,6 +29,7 @@ from app.services.consent_service import add_consents
 from app.services import password_reset
 from app.services.auth_redirect import safe_redirect, safe_sport_redirect
 from app.web.registration import FLOW_HEADER, registration_context
+from app.web.auth import get_admin_onboarding_user
 
 router = APIRouter()
 
@@ -110,9 +111,93 @@ async def login_web(
         user.hashed_password = get_password_hash(password)
         await db.commit()
 
-    response = RedirectResponse(url=redirect, status_code=302)
+    destination = "/first-login" if user.admin_onboarding_step else redirect
+    response = RedirectResponse(url=destination, status_code=302)
     _set_auth_cookie(response, user.id)
     return response
+
+
+@router.post("/admin-onboarding/consent")
+async def accept_admin_onboarding_consents(
+    request: Request,
+    pd_consent: str = Form(""),
+    terms_accepted: str = Form(""),
+    business_offer: str = Form(""),
+    legal_version: str = Form(""),
+    business_offer_version: str = Form(""),
+    db: AsyncSession = Depends(get_db),
+):
+    user = await get_admin_onboarding_user(request, db)
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+    if user.admin_onboarding_step != "consent":
+        return RedirectResponse("/first-login", status_code=303)
+
+    from app.models.models import UserRole
+    from app.web.pages.legal import BUSINESS_OFFER_VERSION, LEGAL_VERSION
+
+    if legal_version != LEGAL_VERSION:
+        return RedirectResponse("/first-login?error=documents", status_code=303)
+    if pd_consent != "1" or terms_accepted != "1":
+        return RedirectResponse("/first-login?error=consent", status_code=303)
+    versions = [
+        (ConsentDocument.PD_CONSENT, LEGAL_VERSION),
+        (ConsentDocument.TERMS, LEGAL_VERSION),
+    ]
+    if user.has_role(UserRole.BUSINESS):
+        if business_offer_version != BUSINESS_OFFER_VERSION:
+            return RedirectResponse("/first-login?error=documents", status_code=303)
+        if business_offer != "1":
+            return RedirectResponse("/first-login?error=consent", status_code=303)
+        versions.append((ConsentDocument.OFFER, BUSINESS_OFFER_VERSION))
+
+    add_consents(
+        db, versions=versions, source="admin_onboarding",
+        user_id=user.id, phone=user.phone, request=request,
+    )
+    user.admin_onboarding_step = "password"
+    await db.commit()
+    return RedirectResponse("/first-login", status_code=303)
+
+
+@router.post("/admin-onboarding/password")
+async def change_admin_onboarding_password(
+    request: Request,
+    temporary_password: str = Form(...),
+    new_password: str = Form(...),
+    confirm_password: str = Form(...),
+    db: AsyncSession = Depends(get_db),
+):
+    user = await get_admin_onboarding_user(request, db)
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+    if user.admin_onboarding_step != "password":
+        return RedirectResponse("/first-login", status_code=303)
+    if not verify_password(temporary_password, user.hashed_password):
+        return RedirectResponse("/first-login?error=password", status_code=303)
+    if new_password != confirm_password:
+        return RedirectResponse("/first-login?error=password", status_code=303)
+    try:
+        validate_password_strength(new_password)
+    except ValueError:
+        return RedirectResponse("/first-login?error=password", status_code=303)
+
+    user.hashed_password = get_password_hash(new_password)
+    user.admin_onboarding_step = "messengers"
+    await db.commit()
+    return RedirectResponse("/first-login", status_code=303)
+
+
+@router.post("/admin-onboarding/finish")
+async def finish_admin_onboarding(request: Request, db: AsyncSession = Depends(get_db)):
+    user = await get_admin_onboarding_user(request, db)
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+    if user.admin_onboarding_step != "messengers":
+        return RedirectResponse("/first-login", status_code=303)
+    user.admin_onboarding_step = None
+    await db.commit()
+    return RedirectResponse("/profile", status_code=303)
 
 
 @router.post("/register-web")

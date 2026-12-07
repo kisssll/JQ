@@ -49,6 +49,12 @@ async def get_current_user(
     if user is None or not user.is_active:
         raise credentials_exception
 
+    if user.admin_onboarding_step:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Завершите первичную настройку аккаунта: /first-login",
+        )
+
     return user
 
 

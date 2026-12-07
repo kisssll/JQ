@@ -3,6 +3,7 @@
 каждое изменяющее действие пишется в admin_audit. Защиты: нельзя тронуть себя и
 нельзя оставить платформу без активного админа.
 """
+import html
 import logging
 import secrets
 from datetime import datetime, timezone
@@ -12,7 +13,7 @@ from urllib.parse import quote
 logger = logging.getLogger(__name__)
 
 from fastapi import HTTPException, APIRouter, Depends, Request, Form
-from fastapi.responses import RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import select, func, delete, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -35,6 +36,15 @@ router = APIRouter()
 # MODEL исключён — статус модели теперь аддитивный флаг User.is_model поверх
 # обычной роли (см. app/api/v1/endpoints/model_matching.py), не отдельная role.
 ASSIGNABLE_ROLES = {UserRole.CLIENT, UserRole.BUSINESS, UserRole.ADMIN}
+CREATABLE_ROLES = {"client", "model", "master", "business", "sport_representative"}
+
+
+def _temporary_password() -> str:
+    groups = "abcdefghjkmnpqrstuvwxyz", "ABCDEFGHJKMNPQRSTUVWXYZ", "23456789"
+    chars = [secrets.choice(group) for group in groups]
+    chars.extend(secrets.choice("abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789") for _ in range(13))
+    secrets.SystemRandom().shuffle(chars)
+    return "".join(chars)
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────
@@ -99,6 +109,78 @@ def _back(tab: str, ok: str = "", err: str = "", extra: str = "") -> RedirectRes
 
 
 # ── ПОЛЬЗОВАТЕЛИ ─────────────────────────────────────────────────────────────
+@router.post("/users/create")
+async def create_user(
+    request: Request,
+    full_name: str = Form(...),
+    phone: str = Form(...),
+    roles: List[str] = Form(default=[]),
+    db: AsyncSession = Depends(get_db),
+):
+    admin = await _get_senior_admin(request, db)
+    if not admin:
+        return RedirectResponse("/login?redirect=/admin", status_code=302)
+
+    from app.schemas.user import try_normalize_phone
+
+    name = " ".join(full_name.split())
+    normalized_phone = try_normalize_phone(phone)
+    if not normalized_phone:
+        return _back("users", err="Проверьте номер телефона")
+    if len(name) > 100 or len(name.split()) < 2:
+        return _back("users", err="Укажите фамилию и имя")
+
+    selected = {role.strip() for role in roles if role.strip() in CREATABLE_ROLES}
+    is_sport_representative = "sport_representative" in selected
+    selected.discard("sport_representative")
+    if is_sport_representative:
+        selected.add("business")
+    if not selected:
+        return _back("users", err="Выберите хотя бы одну роль")
+    if (await db.execute(select(User.id).where(User.phone == normalized_phone))).scalar_one_or_none():
+        return _back("users", err="Аккаунт с таким телефоном уже существует")
+
+    primary = next(role for role in ("business", "master", "model", "client") if role in selected)
+    temporary_password = _temporary_password()
+    user = User(
+        phone=normalized_phone,
+        full_name=name,
+        hashed_password=get_password_hash(temporary_password),
+        role=UserRole(primary),
+        additional_roles=sorted(selected - {primary}),
+        is_model="model" in selected,
+        admin_onboarding_step="consent",
+    )
+    db.add(user)
+    try:
+        await db.flush()
+    except IntegrityError:
+        await db.rollback()
+        return _back("users", err="Аккаунт с таким телефоном уже существует")
+
+    roles_label = ", ".join(sorted(selected))
+    _audit(
+        db, admin.id, "create_user", "user", user.id,
+        f"{normalized_phone}: роли → {roles_label}; требуется первичная настройка",
+    )
+    await db.commit()
+    return HTMLResponse(
+        content=f"""<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Аккаунт создан — Руми</title>
+<body style="font:16px system-ui;max-width:38rem;margin:10vh auto;padding:1.5rem">
+    <h1>Аккаунт создан</h1>
+    <p>Передайте временный пароль пользователю по безопасному каналу.
+       При первом входе ему нужно будет принять документы и сменить пароль.</p>
+    <p><strong>Телефон:</strong> {html.escape(normalized_phone)}</p>
+    <p><strong>Временный пароль:</strong>
+       <code>{html.escape(temporary_password)}</code></p>
+    <p><a href="/admin?tab=users">Вернуться к пользователям</a></p>
+</body></html>""",
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+    )
+
+
 @router.post("/users/{uid}/role")
 async def change_role(uid: int, request: Request, role: str = Form(...), db: AsyncSession = Depends(get_db)):
     admin = await _get_senior_admin(request, db)

@@ -30,6 +30,8 @@ async def get_current_user_from_cookie(request: Request, db: AsyncSession = Depe
     # cookie мог остаться на другом устройстве (ср. deps.get_current_user).
     if user is not None and not user.is_active:
         return None
+    if user is not None and user.admin_onboarding_step:
+        return None
     if user is not None:
         # role="business" не всегда синхронизирован с реальным членством в
         # SalonMember (напр. салон подключён владельцу иным путём, без
@@ -67,4 +69,25 @@ async def get_current_user_from_cookie(request: Request, db: AsyncSession = Depe
             )
         )
         user.has_sport_access = bool(has_sport.scalar() or has_sport_coach.scalar())
+    return user
+
+
+async def get_admin_onboarding_user(request: Request, db: AsyncSession):
+    """Authenticate a provisioned account only for its restricted onboarding flow."""
+    token = request.cookies.get("access_token")
+    if not token:
+        return None
+    payload = await session_claims(token)
+    if payload is None:
+        return None
+    try:
+        user_id = int(payload.get("sub", ""))
+    except (TypeError, ValueError):
+        return None
+    result = await db.execute(
+        select(User).where(User.id == user_id).with_for_update()
+    )
+    user = result.scalar_one_or_none()
+    if user is None or not user.is_active or not user.admin_onboarding_step:
+        return None
     return user

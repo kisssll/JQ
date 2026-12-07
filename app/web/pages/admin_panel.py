@@ -457,9 +457,34 @@ def _users_tab(users, me_id, master_by_uid=None, self_deleted=None):
                 </div>
             </td>
         </tr>"""
+    create_form = """
+        <details class="r-card adm-app">
+            <summary>Создать аккаунт</summary>
+            <form method="post" action="/api/v1/admin/users/create" class="adm-form">
+                <label>ФИО<input name="full_name" required maxlength="100" autocomplete="name"></label>
+                <label>Номер телефона<input name="phone" type="tel" required
+                    placeholder="+7 999 123-45-67" autocomplete="tel"></label>
+                <fieldset>
+                    <legend>Роли</legend>
+                    <label><input type="checkbox" name="roles" value="client" checked> Клиент</label>
+                    <label><input type="checkbox" name="roles" value="model"> Модель</label>
+                    <label><input type="checkbox" name="roles" value="master"> Мастер</label>
+                    <label><input type="checkbox" name="roles" value="business"> Бизнес / салон</label>
+                    <label><input type="checkbox" name="roles" value="sport_representative">
+                        Представитель спорт-клуба (роль «Бизнес»; членство назначается отдельно)</label>
+                </fieldset>
+                <p class="adm-small">Будет создан временный пароль. При первом входе пользователь
+                    примет документы и задаст постоянный пароль. Роль администратора этой формой
+                    не выдаётся. Для мастера нужен профиль, а для бизнеса/спорт-клуба — членство
+                    в организации; их можно назначить отдельно.</p>
+                <button class="r-btn r-btn--sm r-btn--primary" type="submit">Создать аккаунт</button>
+            </form>
+        </details>
+    """
     return f"""
     <div class="tab-content" id="tab-users">
         <h2 class="adm-tab-title">Пользователи ({len(users)})</h2>
+        {create_form}
         <div class="adm-toolbar">
             <input id="userFilter" type="search" class="r-input adm-search" oninput="filterTable('userFilter','usersTable')"
                    placeholder="Поиск по телефону или имени…" aria-label="Поиск пользователя">

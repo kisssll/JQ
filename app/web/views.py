@@ -52,6 +52,26 @@ async def sport_home_page(request: Request, db: AsyncSession = Depends(get_db)):
     return HTMLResponse(content=render_sport_home_page(user))
 
 
+@router.get("/first-login", response_class=HTMLResponse, include_in_schema=False)
+async def first_login_page(request: Request, db: AsyncSession = Depends(get_db)):
+    from app.web.auth import get_admin_onboarding_user
+
+    user = await get_admin_onboarding_user(request, db)
+    if not user:
+        return RedirectResponse(url="/login", status_code=302)
+    if user.admin_onboarding_step == "messengers" and (user.tg_chat_id or user.max_chat_id):
+        user.admin_onboarding_step = None
+        await db.commit()
+        return RedirectResponse(url="/profile", status_code=302)
+    from app.web.pages.first_login import render_first_login_page
+
+    response = HTMLResponse(
+        content=render_first_login_page(user, request.query_params.get("error", "")),
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "same-origin"},
+    )
+    return response
+
+
 @router.get("/sport/login", response_class=HTMLResponse, include_in_schema=False)
 async def sport_login_page(request: Request):
     return HTMLResponse(content=render_login_page(request))

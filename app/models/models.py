@@ -238,6 +238,8 @@ class User(Base):
     # войти нельзя; при регистрации этим номером аккаунт «забирается»
     # (is_guest=False + пароль). Не блокирует регистрацию.
     is_guest: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
+    # One-time onboarding for accounts provisioned by a senior admin.
+    admin_onboarding_step: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
 
     role: Mapped[UserRole] = mapped_column(Enum(UserRole), default=UserRole.CLIENT, nullable=False)
     # Дополнительные роли (позволяют совмещать, например: модератор + владелец бизнеса)

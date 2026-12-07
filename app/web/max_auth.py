@@ -129,7 +129,10 @@ async def finish(
         return _page(path, target, url, code=code, error="Подтвердите номер в чате с ботом MAX.")
     else:
         user, error = await _find_account(db, record["phone"], record["chat_id"])
-        destination = target if user else login_url(path, target, error)
+        destination = (
+            "/first-login" if user and user.admin_onboarding_step
+            else target if user else login_url(path, target, error)
+        )
         response = RedirectResponse(destination, 303, headers=_HEADERS)
         if user:
             _set_auth_cookie(response, user.id)

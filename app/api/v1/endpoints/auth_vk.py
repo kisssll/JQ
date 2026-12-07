@@ -286,6 +286,8 @@ async def vk_callback(
         )
 
     target = redirect or await pop_for_oauth("vk", state)
+    if user.admin_onboarding_step:
+        target = "/first-login"
     response = RedirectResponse(url=target, status_code=302)
     vk_oauth_id = None
     if settings.EXTERNAL_CATALOG_ENABLED and _CLAIM_PATH.fullmatch(target):

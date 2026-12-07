@@ -192,6 +192,7 @@ async def yandex_callback(
         )
 
     from app.services.auth_redirect import pop_for_oauth
-    response = RedirectResponse(url=await pop_for_oauth("yandex", state), status_code=302)
+    destination = "/first-login" if user.admin_onboarding_step else await pop_for_oauth("yandex", state)
+    response = RedirectResponse(url=destination, status_code=302)
     _set_auth_cookie(response, user.id)
     return response
