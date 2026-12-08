@@ -37,7 +37,7 @@ def _declared(block: str) -> dict[str, str]:
 
 def _theme_blocks() -> tuple[dict[str, str], dict[str, str]]:
     """Светлая палитра и тёмная (тёмная наследует светлую и переопределяет часть)."""
-    text = TOKENS.read_text()
+    text = TOKENS.read_text(encoding="utf-8")
     light_src = text.split(':root[data-theme="dark"]')[0]
     dark_src = text.split(':root[data-theme="dark"]')[1]
     light = _declared(light_src)
@@ -198,7 +198,7 @@ def test_dark_theme_overrides_every_colour_that_needs_it():
     тёмно-зелёный «успех» на тёмном фоне.
     """
     light, dark = _theme_blocks()
-    text = TOKENS.read_text()
+    text = TOKENS.read_text(encoding="utf-8")
     dark_src = text.split(':root[data-theme="dark"]')[1]
     overridden = set(_declared(dark_src))
     must = [k for k in light
@@ -308,7 +308,7 @@ def test_fonts_are_served_by_us_and_not_by_a_foreign_cdn():
     Политике написано, что трансграничной передачи нет (152-ФЗ).
     Проверяем не только fonts.css: ссылка на чужой CDN могла бы сидеть в
     любом файле, который отдаёт браузеру страница."""
-    css = FONTS_CSS.read_text()
+    css = FONTS_CSS.read_text(encoding="utf-8")
     # Ищем именно подключение, а не упоминание: в комментарии рядом с
     # @font-face записано, почему мы этот CDN не используем.
     for m in re.finditer(r"url\(([^)]+)\)", css):
@@ -343,7 +343,7 @@ def test_the_serif_is_only_used_large():
     for p in (ROOT / "static" / "src" / "css").rglob("*.css"):
         if p.name == "design-tokens.css":
             continue
-        text = p.read_text()
+        text = p.read_text(encoding="utf-8")
         for m in re.finditer(r"([^{}/;]+)\{([^{}]*)\}", text):
             body = m.group(2)
             if "var(--font-heading)" not in body:
@@ -364,8 +364,8 @@ def test_the_serif_weight_comes_from_the_token():
     light, _ = _theme_blocks()
     assert light["--weight-heading"] == "600"
     # переменный файл покрывает этот вес — иначе браузер рисует подделку
-    assert '"Playfair Display"' in FONTS_CSS.read_text()
-    assert "font-weight: 400 900" in FONTS_CSS.read_text()
+    assert '"Playfair Display"' in FONTS_CSS.read_text(encoding="utf-8")
+    assert "font-weight: 400 900" in FONTS_CSS.read_text(encoding="utf-8")
     wrong = []
     for p in _source_files():
         for m in re.finditer(r"([^{}/;]+)\{([^{}]*)\}", p.read_text(errors="replace")):
@@ -376,7 +376,7 @@ def test_the_serif_weight_comes_from_the_token():
             if fw and fw.group(1).strip() != "var(--weight-heading)":
                 wrong.append(f"{p.name}: {' '.join(m.group(1).split())[:40]} = {fw.group(1).strip()}")
     assert not wrong, "вес антиквы мимо токена: " + "; ".join(wrong)
-    assert "font-synthesis-weight: none" in GLOBAL_CSS.read_text()
+    assert "font-synthesis-weight: none" in GLOBAL_CSS.read_text(encoding="utf-8")
 
 
 # ----------------------------------------------------------------- движение
@@ -392,7 +392,7 @@ def test_reduced_motion_is_switched_off_in_exactly_one_place():
     """
     blanket = []
     for p in (ROOT / "static" / "src" / "css").rglob("*.css"):
-        text = p.read_text()
+        text = p.read_text(encoding="utf-8")
         for m in re.finditer(r"@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{",
                              text):
             # тело блока до парной скобки
@@ -409,10 +409,10 @@ def test_reduced_motion_is_switched_off_in_exactly_one_place():
 def test_motion_module_is_the_only_one_deciding_motion_policy():
     """Новый слой спрашивает систему через motion.js, а не сам: иначе пресеты
     пружин и правило reduced-motion разъедутся по вызовам."""
-    assert "prefers-reduced-motion" in MOTION_JS.read_text()
+    assert "prefers-reduced-motion" in MOTION_JS.read_text(encoding="utf-8")
     js = ROOT / "static" / "src" / "js"
     for name in ("ui-feedback.js", "guest-booking.js"):
-        src = (js / name).read_text()
+        src = (js / name).read_text(encoding="utf-8")
         assert "matchMedia" not in src, f"{name} спрашивает систему мимо motion.js"
         assert "./motion.js" in src, f"{name} двигает что-то не через motion.js"
 
@@ -420,7 +420,7 @@ def test_motion_module_is_the_only_one_deciding_motion_policy():
 def test_spring_presets_match_the_apple_values():
     """Перемещение 1.0/0.4, лист снизу 0.8/0.3, поворот 0.8/0.4.
     bounce = 1 − демпфирование, visualDuration = отклик."""
-    src = MOTION_JS.read_text()
+    src = MOTION_JS.read_text(encoding="utf-8")
     for name, duration, bounce in (("move", "0.4", "0"),
                                    ("sheet", "0.3", "0.2"),
                                    ("turn", "0.4", "0.2")):
@@ -434,7 +434,7 @@ def test_spring_presets_match_the_apple_values():
 def test_frontend_dependencies_are_explicit():
     """Keep the legacy UI dependencies and the sport app's React runtime explicit."""
     import json
-    deps = json.loads((ROOT / "package.json").read_text())["dependencies"]
+    deps = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["dependencies"]
     assert set(deps) == {"choices.js", "flatpickr", "motion", "react", "react-dom"}
 
 
@@ -451,7 +451,7 @@ def test_no_hardcoded_white_label_on_an_accent_fill():
     white = re.compile(r"color\s*:\s*(#fff(?:fff)?|white)\s*(?:!important)?\s*;", re.I)
     bad = []
     for p in sorted((ROOT / "static" / "src" / "css").rglob("*.css")):
-        for m in re.finditer(r"([^{}/;]+)\{([^{}]*)\}", p.read_text()):
+        for m in re.finditer(r"([^{}/;]+)\{([^{}]*)\}", p.read_text(encoding="utf-8")):
             body = m.group(2)
             if accent.search(body) and white.search(body):
                 bad.append(f"{p.name}: {' '.join(m.group(1).split())[:50]}")

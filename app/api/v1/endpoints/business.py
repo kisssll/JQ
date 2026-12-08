@@ -838,20 +838,30 @@ async def set_evening_deal(
     from datetime import time as _time
     await check_salon_permission(db, current_user, salon_id, "manage_salon")
 
-    def _parse_hm(v: str) -> _time:
+    def _invalid_body(field: str, message: str) -> HTTPException:
+        return HTTPException(
+            status_code=422,
+            detail=[{
+                "loc": ["body", field],
+                "msg": message,
+                "type": "value_error",
+            }],
+        )
+
+    def _parse_hm(v: str, field: str) -> _time:
         try:
             hh, mm = v.split(":")
             return _time(int(hh), int(mm))
-        except Exception:
-            raise HTTPException(status_code=422, detail="Некорректное время (нужно ЧЧ:ММ)")
+        except (ValueError, TypeError):
+            raise _invalid_body(field, "Некорректное время (нужно ЧЧ:ММ)") from None
 
-    ev_from = _parse_hm(body.evening_from)
-    ev_to = _parse_hm(body.evening_to)
+    ev_from = _parse_hm(body.evening_from, "evening_from")
+    ev_to = _parse_hm(body.evening_to, "evening_to")
     if body.enabled:
         if not (1 <= body.discount_percent <= 99):
-            raise HTTPException(status_code=422, detail="Скидка должна быть от 1 до 99%")
+            raise _invalid_body("discount_percent", "Скидка должна быть от 1 до 99%")
         if ev_from >= ev_to:
-            raise HTTPException(status_code=422, detail="Начало вечера должно быть раньше конца")
+            raise _invalid_body("evening_from", "Начало вечера должно быть раньше конца")
     weekdays = sorted({d for d in body.weekdays if 0 <= d <= 6})
     # Услуги — только активные услуги мастеров этого салона.
     valid_ids = set((await db.execute(

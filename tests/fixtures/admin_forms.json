@@ -713,6 +713,55 @@
  ],
  [
   "tab-users",
+  "/api/v{id}/admin/users/create",
+  "post",
+  [
+   [
+    "input",
+    "full_name",
+    "",
+    ""
+   ],
+   [
+    "input",
+    "phone",
+    "tel",
+    ""
+   ],
+   [
+    "input",
+    "roles",
+    "checkbox",
+    ""
+   ],
+   [
+    "input",
+    "roles",
+    "checkbox",
+    ""
+   ],
+   [
+    "input",
+    "roles",
+    "checkbox",
+    ""
+   ],
+   [
+    "input",
+    "roles",
+    "checkbox",
+    ""
+   ],
+   [
+    "input",
+    "roles",
+    "checkbox",
+    ""
+   ]
+  ]
+ ],
+ [
+  "tab-users",
   "/api/v{id}/admin/users/{id}/delete",
   "post",
   []

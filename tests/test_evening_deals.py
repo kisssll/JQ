@@ -116,6 +116,13 @@ async def test_set_evening_deal_validation(client, db_session):
         "enabled": True, "discount_percent": 20, "evening_from": "21:00", "evening_to": "18:00"})
     assert r.status_code == 422
 
+    r = await client.post(f"/api/v1/business/my-salon/evening-deal?salon_id={sid}", json={
+        "enabled": True, "discount_percent": 20, "evening_from": "25:90", "evening_to": "21:00"})
+    assert r.status_code == 422
+    error = r.json()["detail"][0]
+    assert error["loc"] == ["body", "evening_from"]
+    assert {"msg", "type"} <= error.keys()
+
 
 async def test_set_evening_deal_requires_permission(client, db_session):
     ctx = await _mk_salon_deal(db_session, owner_phone="+79995554012")
