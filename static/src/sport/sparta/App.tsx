@@ -48,6 +48,7 @@ type Payment = {
   id: string;
   name: string;
   participantName?: string | null;
+  canAdjustAmount?: boolean;
   plan: string;
   planType?: "gift" | "monthly" | "single" | "individual" | null;
   amount: number;
@@ -79,7 +80,7 @@ type Payment = {
 };
 type Assignment = { coachId: number; coach: string; venueId: number; gym: string };
 type PaymentPart = {
-  discount?: string; originalAmount?: string; promotion?: { name: string };
+  discount?: string; originalAmount?: string; promotion?: { name: string }; manualAdjustment?: boolean;
   lessons?: number; assignment?: Assignment;
   month: string; amount: string; startsOn: string; endsOn: string | null;
   basePrice?: string;
@@ -1577,6 +1578,7 @@ function PriceSummary({ amount, parts, endsOn, checkout = false }: { amount: num
 }
 
 function priceExplanation(part: PaymentPart, combined: boolean) {
+  if (part.manualAdjustment) return "Итоговую сумму согласовал администратор клуба.";
   if (part.kind === "package") return `Цена базового пакета × выбранное число занятий ÷ ${part.baseLessons ?? 12}.`;
   if (part.kind === "single") return "Стоимость абонемента по тарифу клуба. Срок действия уточнит клуб.";
   if (part.kind === "full") return "Тариф оплачивается за календарный месяц по полной цене.";
@@ -1671,6 +1673,7 @@ function BankTransferDetails({ payment, settings, heading = true }: { payment: P
 }
 
 function onlinePaymentUrl(settings?: ClubPaymentInstructions, payment?: Payment) {
+  if (payment?.parts?.some((part) => part.manualAdjustment)) return;
   const allowsLink = settings?.methods ? settings.methods.includes("link") : settings?.method === "link";
   if (allowsLink && payment?.status === "pending" && !payment.overdue && !payment.reviewRequestedAt) {
     return settings?.payment_url;
@@ -1680,7 +1683,7 @@ function onlinePaymentUrl(settings?: ClubPaymentInstructions, payment?: Payment)
 function membershipPaymentMethods(settings: ClubPaymentInstructions | undefined, payment: Payment) {
   const methods = settings?.methods ?? (settings?.method === "qr" ? ["qr"] : settings?.method === "link" ? ["link"] : ["cash"]);
   return [
-    { id: "qr", label: "QR-код", available: methods.includes("qr") && settings?.qr_url },
+    { id: "qr", label: "QR-код", available: !payment.parts?.some((part) => part.manualAdjustment) && methods.includes("qr") && settings?.qr_url },
     { id: "link", label: "Платёжная ссылка", available: onlinePaymentUrl(settings, payment) },
     { id: "transfer", label: "Банковский перевод", available: methods.includes("transfer") && settings?.transfer_recipient && settings?.transfer_details && payment.orderNumber },
     { id: "club", label: "Оплата в клубе", available: methods.includes("cash") || methods.includes("card") },
@@ -2430,8 +2433,8 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
       <PriceSummary amount={activeMembership.payment.amount} parts={activeMembership.payment.parts} endsOn={activeMembership.endsOn} />
       {activeMembership.payment.overdue ? <div className="sport-payment-actions">
         <p>Срок оплаты счёта истёк. Если перевод уже сделан, сообщите клубу об оплате этого счёта.</p>
-        {activeMembership.planCode ? <a className="btn btn-black" href={`${APP_BASE_PATH}/buy?${new URLSearchParams({ tariff: activeMembership.planCode, refresh: activeMembership.payment.id })}`}>Обновить расчёт</a>
-          : <p>Для нового расчёта по этому тарифу обратитесь в клуб.</p>}
+        {activeMembership.planCode && !activeMembership.payment.parts?.some((part) => part.manualAdjustment) ? <a className="btn btn-black" href={`${APP_BASE_PATH}/buy?${new URLSearchParams({ tariff: activeMembership.planCode, refresh: activeMembership.payment.id })}`}>Обновить расчёт</a>
+          : <p>Для обновления счёта обратитесь к администратору клуба.</p>}
       </div> : <>
       {paymentMethods.length > 1 && <fieldset className="sport-billing-period">
         <legend>Способ оплаты</legend>
@@ -2451,7 +2454,8 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
       </>}
       <div className="sport-payment-actions">
         {(activeMembership.payment.overdue || (paymentMethod && paymentMethod !== "club")) && <button className="btn btn-red" disabled={busy || !!activeMembership.payment.reviewRequestedAt} onClick={() => void perform(async () => {
-          const result = await sportRequest<{ payment: Payment }>(GYM_SLUG, `/account/payments/${activeMembership.payment!.id}/review`, { method: "POST" });
+          const payment = activeMembership.payment!;
+          const result = await sportRequest<{ payment: Payment }>(GYM_SLUG, `/account/payments/${payment.id}/review?expected_amount=${payment.amount.toFixed(2)}`, { method: "POST" });
           setReviewedPayment(result.payment);
           void refresh().then(() => {
             setReviewedPayment((current) => current?.id === result.payment.id ? undefined : current);
@@ -3254,6 +3258,9 @@ function Admin({
   const [paymentPage, setPaymentPage] = useState(1);
   const [deletingPayment, setDeletingPayment] = useState<string>();
   const [paymentRevision, refreshPayments] = useState(0);
+  const [adjustingPayment, setAdjustingPayment] = useState<Payment>();
+  const [adjustmentBusy, setAdjustmentBusy] = useState(false);
+  const [adjustmentError, setAdjustmentError] = useState("");
   const [journal, setJournal] = useState<{ payments: Payment[]; total: number; summary: {
     received: number; paidForMonth: number; pending: number; reviewCount: number; monthCount: number;
   } }>();
@@ -3347,6 +3354,7 @@ function Admin({
     try {
       await send<{ payment: Payment }>(`/payments/${encodeURIComponent(confirmingPayment.id)}/status`, "POST", new URLSearchParams({
         status: "paid", method: String(fields.get("method")), paid_on: String(fields.get("paid_on")),
+        expected_amount: confirmingPayment.amount.toFixed(2),
       }));
       refreshPayments((value) => value + 1);
       setConfirmingPayment(undefined);
@@ -3960,7 +3968,8 @@ function Admin({
                       </>}
                     </span>
                     <span>
-                      <b>{rub(p.amount)}</b>
+                      <b>{priceRub(p.amount)}</b>
+                      {p.parts?.some((part) => part.manualAdjustment) && <small>Сумма скорректирована клубом</small>}
                       {p.parts?.map((part) => <small key={part.month}>{paymentPartLabel(part)} · {rub(Number(part.amount))}</small>)}
                     </span>
                     <span>
@@ -3973,6 +3982,9 @@ function Admin({
                       {p.status === "paid" && <small>Дата поступления: {p.paidAt ? fmtDate(p.paidAt) : "не указана"}</small>}
                     </span>
                     <span className="acts">
+                      {p.canAdjustAmount && <button type="button" onClick={() => {
+                        setAdjustmentError(""); setAdjustingPayment(p);
+                      }}>Скорректировать сумму</button>}
                       {canConfirmPayments && !p.bookingId && p.planType !== "gift" && <button type="button" onClick={() => {
                         setPaymentAssignmentError(""); setAssigningPayment(p);
                       }}>{p.gym && p.coach ? "Изменить зал и тренера" : "Указать зал и тренера"}</button>}
@@ -4029,6 +4041,41 @@ function Admin({
           <button type="submit" className="btn btn-black" disabled={savingPaymentAssignment}>Сохранить</button>
         </form>
       </AdminDialog>}
+      {adjustingPayment && <Modal centered label="Скорректировать сумму" onClose={() => {
+        if (!adjustmentBusy) setAdjustingPayment(undefined);
+      }}>
+        <h2 className="m-title">Скорректировать сумму</h2>
+        <p>{adjustingPayment.participantName || adjustingPayment.name} · {adjustingPayment.plan} · {adjustingPayment.month}</p>
+        <p>Сейчас к оплате: <strong>{priceRub(adjustingPayment.amount)}</strong></p>
+        <form className="form" onSubmit={async (event) => {
+          event.preventDefault();
+          if (adjustmentBusy) return;
+          const fields = new FormData(event.currentTarget);
+          setAdjustmentBusy(true); setAdjustmentError("");
+          try {
+            await send(`/manage/payments/${encodeURIComponent(adjustingPayment.id)}/amount`, "PUT", {
+              amount: String(fields.get("amount")), expected_amount: adjustingPayment.amount.toFixed(2),
+              reason: String(fields.get("reason")).trim(), due_date: fields.get("due_date") || null,
+            });
+            refreshPayments((value) => value + 1);
+            setAdjustingPayment(undefined);
+          } catch (error) {
+            setAdjustmentError(error instanceof Error ? error.message : "Не удалось изменить сумму");
+          } finally { setAdjustmentBusy(false); }
+        }}>
+          <label>Новая сумма, ₽<input name="amount" type="number" step=".01" min=".01" max="999999999999.99"
+            required defaultValue={adjustingPayment.amount} disabled={adjustmentBusy} /></label>
+          <label>Причина (только для клуба)<input name="reason" maxLength={200} required disabled={adjustmentBusy}
+            placeholder="Например, перерасчёт по договорённости" /></label>
+          <p>Не указывайте данные о здоровье.</p>
+          <label>Оплатить до<input name="due_date" type="date" min={current} max={adjustingPayment.validUntil || undefined}
+            required={!!adjustingPayment.overdue} defaultValue={adjustingPayment.overdue ? current : adjustingPayment.dueDate || ""}
+            disabled={adjustmentBusy} /></label>
+          <p>Родитель увидит новую сумму. Даты занятий и тариф не изменятся.</p>
+          {adjustmentError && <p role="alert">{adjustmentError}</p>}
+          <button type="submit" className="btn btn-red wide" disabled={adjustmentBusy}>{adjustmentBusy ? "Сохраняем…" : "Сохранить сумму"}</button>
+        </form>
+      </Modal>}
       {confirmingPayment && <Modal centered label="Подтвердить оплату" onClose={() => { if (!confirmationBusy) setConfirmingPayment(undefined); }}>
         <h2 className="m-title">Подтвердить оплату</h2>
         <p>{confirmingPayment.name} · {confirmingPayment.plan}</p>

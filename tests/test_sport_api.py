@@ -2639,3 +2639,92 @@ async def test_sparta_certificate_requires_paid_order_and_hides_sender(client, d
     verified = await client.get(f"{base}/certificates/{issued['certificateCode']}")
     assert verified.json() == {"status": "Действителен"}
     assert (await client.get(path + "/card.pdf")).status_code == 401
+
+
+@pytest.mark.parametrize("next_month", [False, True])
+async def test_sparta_admin_adjusts_only_unpaid_monthly_invoice(client, db_session, next_month):
+    import json
+    from decimal import Decimal
+    from app.models.models import AdminAudit
+
+    base, club_id = await _sport_owner_panel(client, db_session, slug="sparta")
+    owner_token = client.cookies.get("access_token")
+    today = datetime.now(ZoneInfo("Asia/Novosibirsk")).date()
+    first = today.replace(day=1)
+    if next_month:
+        first = (first + timedelta(days=32)).replace(day=1)
+    month = first.strftime("%Y-%m")
+    end = (first + timedelta(days=32)).replace(day=1) - timedelta(days=1)
+    async with db_session() as db:
+        parent = User(phone="+79990001805", full_name="Родитель", hashed_password="unused", role=UserRole.CLIENT)
+        admin = User(phone="+79990001806", full_name="Администратор", hashed_password="unused", role=UserRole.CLIENT)
+        plan = SportMembershipPlan(organization_id=club_id, code="adjustment-test", name="Абонемент",
+                                   price=4000, monthly=True, checkout_settings={"assignment": False})
+        db.add_all([parent, admin, plan])
+        await db.flush()
+        db.add(SportGymMember(organization_id=club_id, user_id=admin.id, role="admin",
+                              permissions={"view_finances": True, "confirm_payments": True}))
+        child = SportParticipant(user_id=parent.id, organization_id=club_id, kind="child", name="Анна", age=10, identity_key="anna-test")
+        db.add(child)
+        await db.flush()
+        membership = SportClientMembership(participant_id=child.id, plan_id=plan.id, plan_name=plan.name,
+                                          starts_on=first, ends_on=end)
+        db.add(membership)
+        await db.flush()
+        payment = SportPayment(organization_id=club_id, client_id=parent.id, membership_id=membership.id,
+            plan_id=plan.id, member_name=child.name, plan_name=plan.name, amount=4000, payment_date=today,
+            month=month, status="pending", due_date=end, valid_until=end,
+            period_parts={month: {"amount": "4000.00", "basePrice": "4000.00", "kind": "full",
+                "startsOn": first.isoformat(), "endsOn": end.isoformat(), "dueDate": end.isoformat()}})
+        db.add(payment)
+        await db.commit()
+        payment_id, admin_id, parent_id, plan_id = payment.id, admin.id, parent.id, plan.id
+        child_id = child.id
+
+    endpoint = f"{base}/manage/payments/{payment_id}/amount"
+    payload = {"expected_amount": "4000", "amount": "3000.25", "reason": "Перерасчёт по договорённости"}
+    client.cookies.set("access_token", create_access_token(parent_id))
+    assert (await client.put(endpoint, json=payload)).status_code == 403
+    client.cookies.set("access_token", create_access_token(admin_id))
+    journal = f"{base}/manage/payment-journal?month={first.isoformat()}"
+    assert (await client.get(journal)).json()["payments"][0]["canAdjustAmount"] is True
+    assert (await client.put(endpoint, json={**payload, "amount": "1.001"})).status_code == 422
+    assert (await client.put(endpoint, json={**payload, "reason": "  "})).status_code == 422
+    changed = await client.put(endpoint, json=payload)
+    assert changed.status_code == 200, changed.text
+    value = changed.json()["payment"]
+    assert value["amount"] == 3000.25 and value["parts"][0]["amount"] == "3000.25"
+    assert value["parts"][0]["manualAdjustment"] is True
+    assert (await client.get(journal)).json()["summary"]["pending"] == 3000.25
+    assert (await client.put(endpoint, json=payload)).status_code == 409
+
+    async with db_session() as db:
+        audit = await db.scalar(select(AdminAudit).where(AdminAudit.target_id == payment_id,
+                                                         AdminAudit.action == "sport_payment_amount_adjusted"))
+        assert audit.actor_id == admin_id
+        detail = json.loads(audit.detail)
+        assert [detail[key] for key in ("month", "old_amount", "new_amount", "reason")] == [
+            month, "4000.00", "3000.25", payload["reason"],
+        ]
+        assert (await db.get(SportMembershipPlan, plan_id)).price == Decimal("4000")
+
+    client.cookies.set("access_token", create_access_token(parent_id))
+    account = await client.get(f"{base}/account")
+    assert account.json()["memberships"][0]["payment"]["amount"] == 3000.25
+    assert payload["reason"] not in account.text
+    refresh = await client.get(f"{base}/membership-quote/adjustment-test",
+        params={"participant_id": child_id, "refresh_payment_id": payment_id})
+    assert refresh.status_code == 409 and "Сумма согласована клубом" in refresh.text
+    review = f"{base}/account/payments/{payment_id}/review"
+    assert (await client.post(f"{review}?expected_amount=4000")).status_code == 409
+    assert (await client.post(f"{review}?expected_amount=3000.25")).status_code == 200
+
+    client.cookies.set("access_token", owner_token)
+    fresh_payload = {**payload, "expected_amount": "3000.25", "amount": "2900"}
+    assert (await client.put(endpoint, json=fresh_payload)).status_code == 409
+    confirm = f"{base}/payments/{payment_id}/status"
+    assert (await client.post(confirm, data={"status": "paid", "method": "Наличные", "expected_amount": "4000"})).status_code == 409
+    paid = await client.post(confirm, data={"status": "paid", "method": "Наличные", "expected_amount": "3000.25"})
+    assert paid.status_code == 200, paid.text
+    assert (await client.put(endpoint, json=fresh_payload)).status_code == 409
+    assert (await client.get(journal)).json()["payments"][0]["canAdjustAmount"] is False
