@@ -267,6 +267,16 @@
     font-size: 1.25rem;
 }
 
+.form-group .registration-no-patronymic {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.registration-no-patronymic input {
+    width: auto;
+}
+
 .registration-step {
     margin: 0 0 0.25rem;
     color: var(--color-muted);

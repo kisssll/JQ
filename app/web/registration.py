@@ -1,6 +1,7 @@
 """Привязка подтверждения телефона к вкладке регистрации и браузеру."""
 import re
 import secrets
+from collections.abc import Mapping
 from hashlib import sha256
 
 from fastapi import HTTPException, Request
@@ -18,9 +19,13 @@ def _cookie_name() -> str:
     return ("__Host-" if settings.COOKIE_SECURE else "") + "rumi-register"
 
 
-def page_response(request: Request) -> HTMLResponse:
+def page_response(
+    request: Request, *, values: Mapping[str, str] | None = None, sport_route: bool = False,
+    status_code: int = 200,
+) -> HTMLResponse:
     response = HTMLResponse(
-        render_register_page(request), headers={"Cache-Control": "no-store", "Referrer-Policy": "same-origin"},
+        render_register_page(request, values=values, sport_route=sport_route), status_code=status_code,
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "same-origin"},
     )
     if not _TOKEN.fullmatch(request.cookies.get(_cookie_name(), "")):
         response.set_cookie(

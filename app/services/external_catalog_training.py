@@ -1,4 +1,4 @@
-"""Личный учебный черновик в Redis, отдельно от карточек, ролей и очереди."""
+"""Личные учебные карточки в Redis, отдельно от реального каталога и ролей."""
 
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -16,6 +16,7 @@ from app.services import external_catalog_telegram as tg
 
 CITIES = {"tomsk": "Томск", "novosibirsk": "Новосибирск"}
 NAME = "Учебная студия «Бумажные локоны»"
+CARD_NAMES = {1: NAME, 2: "Учебная студия «Картонные кудри»"}
 DESCRIPTION = "Вымышленная студия стрижек и укладок для тренировки модераторов."
 REASONS = {"consent": "Учебное согласие владельца", "agreement": "Учебная договорённость с представителем"}
 CLOSED = "Учебный режим закрыт."
@@ -38,8 +39,10 @@ def _digest(purpose, data):
     return hmac.digest(settings.SECRET_KEY.encode(), f"external-training:{purpose}:{data}".encode(), "sha256").hex()
 
 
-def _key(sender):
-    return "external-training:" + _digest("key", f"{settings.EXTERNAL_CATALOG_TRAINING_UNTIL}:{sender}")
+def _key(sender, number):
+    window = f"{settings.EXTERNAL_CATALOG_TRAINING_UNTIL}:{sender}"
+    # Первый слот остаётся под прежним ключом вместе с уже опубликованным результатом.
+    return "external-training:" + _digest("key", window if number == 1 else f"{window}:{number}")
 
 
 @dataclass
@@ -50,18 +53,31 @@ class Session:
     gallery: bool = False
     status: str = "draft"
     basis: str = ""
+    number: int = 1
+
+    @property
+    def name(self):
+        return CARD_NAMES[self.number]
 
     @classmethod
-    def new(cls):
-        return cls(secrets.token_urlsafe(12))
+    def new(cls, number=1):
+        return cls(secrets.token_urlsafe(12), number=number)
 
     def action(self, name):
         return f"learn:{name}:{self.nonce}:{self.revision}"
 
 
-async def get(sender):
-    raw = await get_redis().get(_key(sender))
+async def get(sender, number=1):
+    raw = await get_redis().get(_key(sender, number))
     return Session(**json.loads(raw)) if raw else None
+
+
+async def by_nonce(sender, nonce):
+    for number in CARD_NAMES:
+        session = await get(sender, number)
+        if session and session.nonce == nonce:
+            return session
+    return None
 
 
 async def save(sender, session):
@@ -69,7 +85,7 @@ async def save(sender, session):
     if not ttl:
         raise HTTPException(403, CLOSED)
     # Запись сериализована блокировкой курсора поллера. Mini App читает состояние.
-    await get_redis().set(_key(sender), json.dumps(asdict(session), ensure_ascii=False), ex=ttl)
+    await get_redis().set(_key(sender, session.number), json.dumps(asdict(session), ensure_ascii=False), ex=ttl)
 
 
 def mini_url(sender, session, screen):
@@ -94,8 +110,8 @@ async def verify_mini(grant, sender):
         and hmac.compare_digest(signature, _digest("url", f"{sender}:{'.'.join(parts[:-1])}"))
     ):
         raise HTTPException(403, STALE)
-    session = await get(sender)
-    if not session or (session.nonce, str(session.revision)) != (nonce, revision) or session.status == "removed":
+    session = await by_nonce(sender, nonce)
+    if not session or str(session.revision) != revision or session.status == "removed":
         raise HTTPException(409, STALE)
     if screen == "result" and session.status != "published":
         raise HTTPException(409, STALE)

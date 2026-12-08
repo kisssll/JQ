@@ -28,7 +28,7 @@ from app.services import otp
 from app.services.consent_service import add_consents
 from app.services import password_reset
 from app.services.auth_redirect import safe_redirect, safe_sport_redirect
-from app.web.registration import FLOW_HEADER, registration_context
+from app.web.registration import FLOW_HEADER, page_response, registration_context
 from app.web.auth import get_admin_onboarding_user
 
 router = APIRouter()
@@ -239,12 +239,19 @@ async def register_web(
         redirect = safe_redirect(redirect) or "/"
     sparta_signup = sport_flow and redirect.startswith("/sport/sparta/")
     name_parts = (last_name.strip(), first_name.strip(), "" if no_patronymic else patronymic.strip())
-    if sparta_signup and structured_name:
+    if structured_name:
         full_name = " ".join(part for part in name_parts if part)
 
     def error(reason: str, status_code: int = 422):
         if context:
             return JSONResponse({"error": reason}, status_code, headers={"Cache-Control": "no-store"})
+        if classic and structured_name:
+            # Вернуть введённое в теле страницы, чтобы ФИО и телефон не попали в URL.
+            return page_response(request, values={
+                "form": "classic", "error": reason, "redirect": redirect, "phone": phone,
+                "last_name": last_name, "first_name": first_name, "patronymic": patronymic,
+                "no_patronymic": "1" if no_patronymic else "0",
+            }, sport_route=sport_flow, status_code=status_code)
         suffix = "&form=classic" if classic else ""
         if redirect:
             suffix += f"&redirect={quote(redirect, safe='')}"
@@ -252,6 +259,8 @@ async def register_web(
 
     if norm_phone is None:
         return error("bad_phone")
+    if structured_name and len(full_name) > 100:
+        return error("bad_full_name")
     if sparta_signup and (
         len(full_name.split()) < 2 or len(full_name.strip()) > 100
         or structured_name and (not all(name_parts[:2]) or not (name_parts[2] or no_patronymic))

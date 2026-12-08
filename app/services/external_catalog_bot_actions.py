@@ -135,6 +135,8 @@ async def card_reply(db, user, card, *, notice=""):
         ).order_by(ExternalRequest.id).limit(10))
         buttons.extend(callback(f"{TICKET_LABELS[t.kind]} №{t.id}", f"ticket:{card.id}:{card.version}:{t.id}")
                        for t in tickets)
+    if card.status == "published":
+        buttons.append(callback("К очереди", "queue"))
     buttons.append(callback("Продолжить", f"next:{card.id}"))
     return Reply(summary(card, notice), keyboard(*buttons), photo=await photos.profile_photo(db, card))
 
@@ -235,6 +237,8 @@ async def handle_callback(db, user, query, pending):
         card = await catalog.get_card(db, pending.card_id)
         await db.delete(pending)
         return await card_reply(db, user, card, notice="Ввод отменён.")
+    if command == "queue":
+        return Reply(await digest(db), start_markup())
     if command in {"start", "continue", "next"}:
         if pending:
             await db.delete(pending)
@@ -374,8 +378,8 @@ TRAINING_GUIDE = (
     "В «Учебном режиме» откройте вымышленный источник и предпросмотр карточки. "
     "Измените город, проверьте учебное фото в галерее и при желании допустите его. "
     "Выберите основание, опубликуйте карточку и откройте результат. "
-    "Затем снимите карточку. Карточку и результат видите только вы, "
-    "учебная публикация в каталог не попадёт."
+    "Вернитесь в личную очередь, чтобы открыть другую карточку. Свои публикации можно "
+    "посмотреть или снять позже. Учебные карточки видите только вы."
 )
 
 
@@ -385,13 +389,16 @@ def training_button(label, sender, session, screen):
 
 def training_card(sender, session, action=None):
     back_button = callback("К карточке", session.action("card"))
-    headline = f"Учебная карточка · {session.city}\n{training.NAME}\n\n"
+    queue_button = callback("К очереди", session.action("queue"))
+    headline = f"Учебная карточка №{session.number} · {session.city}\n{session.name}\n\n"
     if session.status == "removed":
-        return Reply(headline + "Карточка снята.", keyboard(callback("Начать заново", session.action("again"))))
+        return Reply(headline + "Карточка снята.", keyboard(
+            queue_button, callback("Начать заново", session.action("again")),
+        ))
     if session.status == "published":
         return Reply(headline + f"Опубликовано в учебном режиме.\nОснование: {session.basis}", keyboard(
             training_button("Открыть результат", sender, session, "result"),
-            callback("Снять учебную карточку", session.action("remove")),
+            queue_button, callback("Снять учебную карточку", session.action("remove")),
         ))
     if action == "edit":
         return Reply(headline + "Выберите город для вымышленной студии.", keyboard(
@@ -414,24 +421,50 @@ def training_card(sender, session, action=None):
         callback("Изменить город", session.action("edit")),
         callback("Галерея объявления", session.action("gallery")),
         callback("Опубликовать в учебном режиме", session.action("publish")),
+        queue_button,
     ))
 
 
-async def training_callback(sender, data):
+async def training_queue(sender, *, moderator):
+    status_labels = {"draft": "Черновик", "published": "Опубликовано", "removed": "Снята"}
+    buttons = []
+    summary = ["Личная учебная очередь"]
+    for number in training.CARD_NAMES:
+        session = await training.get(sender, number)
+        if session is None:
+            session = training.Session.new(number)
+            await training.save(sender, session)
+        status = status_labels[session.status]
+        summary.append(f"№{number} · {session.name} · {status}")
+        buttons.append(callback(f"№{number} · {status}", session.action("card")))
+    if moderator:
+        buttons.append(callback("К общей очереди", "queue"))
+    return Reply("\n".join(summary), keyboard(*buttons))
+
+
+async def training_callback(db, sender, data):
     if not training.seconds_left():
         return Reply(training.CLOSED, keyboard(), unauthorized=True)
-    session = await training.get(sender)
     if data == "learn:start":
+        session = await training.get(sender)
         if session is None:
             session = training.Session.new()
             await training.save(sender, session)
         return training_card(sender, session)
     parts = data.split(":")
-    if len(parts) != 4 or session is None or parts[2:] != [session.nonce, str(session.revision)]:
+    if len(parts) != 4:
         return Reply(training.STALE, keyboard(), unauthorized=True)
-    action = parts[1]
+    _, action, nonce, revision = parts
+    session = await training.by_nonce(sender, nonce)
+    if not session or revision != str(session.revision):
+        return Reply(training.STALE, keyboard(), unauthorized=True)
+    if action == "queue":
+        moderator = await catalog.telegram_moderator(db, sender, sender)
+        return await training_queue(sender, moderator=moderator is not None)
+    if action == "card":
+        return training_card(sender, session)
     if session.status == "draft":
-        if action in {"card", "edit", "gallery", "publish"}:
+        if action in {"edit", "gallery", "publish"}:
             return training_card(sender, session, action)
         if action in training.CITIES:
             session.city = training.CITIES[action]
@@ -445,7 +478,7 @@ async def training_callback(sender, data):
     elif session.status == "published" and action == "remove":
         session.status = "removed"
     elif session.status == "removed" and action == "again":
-        session = training.Session.new()
+        session = training.Session.new(session.number)
     else:
         return Reply(training.STALE, keyboard(), unauthorized=True)
     session.revision += 1
@@ -466,7 +499,7 @@ async def prepare_reply(db, update, load_photo=None):
         if not own_chat:
             return Reply("Откройте личный чат с ботом.", keyboard(), unauthorized=True)
         try:
-            return await training_callback(sender.id, query.data)
+            return await training_callback(db, sender.id, query.data)
         except (HTTPException, RedisError):
             return Reply("Учебный режим временно недоступен.", keyboard(), unauthorized=True)
     if not private:

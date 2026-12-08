@@ -4,7 +4,8 @@ const VERIFY_URL = '/api/v1/auth/register/verify-web';
 const RETRY = 'Не удалось связаться с Руми. Попробуйте ещё раз.';
 const EXPIRED = 'Подтверждение истекло. Запросите новое.';
 const EXISTING = 'Аккаунт с таким телефоном уже есть. Войдите или восстановите пароль.';
-const NAME = 'Укажите фамилию, имя и отчество или отметьте «Нет отчества».';
+const NAME_LENGTH = 'Суммарная длина фамилии, имени и отчества — до 100 символов.';
+const NAME_REQUIRED = 'Укажите фамилию, имя и отчество или отметьте «Нет отчества».';
 
 function init(form) {
   const panels = [...form.querySelectorAll('[data-register-step]')];
@@ -15,6 +16,7 @@ function init(form) {
   const confirmation = form.elements.password_confirmation;
   const patronymic = form.elements.patronymic;
   const noPatronymic = form.elements.no_patronymic;
+  const nameFields = [form.elements.last_name, form.elements.first_name, patronymic];
   const status = form.querySelector('[data-register-status]');
   const cancel = form.querySelector('[data-cancel-verification]');
   const resume = form.querySelector('[data-resume-verification]');
@@ -202,13 +204,10 @@ function init(form) {
   }
 
   function showPhone() {
-    const names = [...panels[0].querySelectorAll('input:not([type="hidden"])')];
-    if (names.some(input => !input.reportValidity())) return;
-    if (patronymic) {
-      const full = [form.elements.last_name, form.elements.first_name, patronymic]
-        .filter(input => !input.disabled).map(input => input.value.trim());
-      if (full.some(part => !part) || full.join(' ').length > 100) { error(NAME); return; }
-    }
+    if (nameFields.some(input => !input.reportValidity())) return;
+    const parts = nameFields.filter(input => !input.disabled).map(input => input.value.trim());
+    if (noPatronymic && parts.some(part => !part)) { error(NAME_REQUIRED); return; }
+    if (parts.filter(Boolean).join(' ').length > 100) { error(NAME_LENGTH); return; }
     show(1);
   }
 
@@ -216,7 +215,7 @@ function init(form) {
   form.querySelectorAll('[data-register-back]').forEach(button => {
     button.addEventListener('click', () => { if (!submitting) show(step - 1); });
   });
-  if (patronymic) {
+  if (noPatronymic) {
     const change = () => {
       patronymic.disabled = noPatronymic.checked;
       patronymic.required = !noPatronymic.checked;
@@ -272,7 +271,7 @@ function init(form) {
         error(data.error === 'phone_exists' ? EXISTING : EXPIRED, data.error === 'phone_exists');
       } else if (data.error === 'bad_full_name') {
         show(0);
-        error(NAME);
+        error(noPatronymic ? NAME_REQUIRED + ' Всего до 100 символов.' : NAME_LENGTH);
       } else {
         error({
           weak_password: 'Выберите другой пароль. Нужны не менее 8 символов, большая и маленькая буквы и цифра.',
