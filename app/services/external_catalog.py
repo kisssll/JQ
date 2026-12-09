@@ -6,17 +6,20 @@ from typing import Annotated, Literal
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import exists, or_, select, update
+from sqlalchemy import and_, exists, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from app.core.config import settings
 from app.models.external_catalog import ExternalCard, ExternalEvent, ExternalGalleryPhoto, ExternalRequest
 from app.models.models import Salon, SalonMember, SalonRole, User
 from app.web.cities import normalize_city
+from app.web.service_categories import SERVICE_CATEGORY_GROUPS
 
 HAIR_CATEGORIES = {
     "strizhki", "okrashivanie", "ukladka", "narashchivanie_volos", "boroda",
 }
+REVIEW_CATEGORIES = {slug for slug, _, _ in SERVICE_CATEGORY_GROUPS}
+REVIEW_PLACEHOLDER = "Описание и перечень услуг уточняются перед публикацией."
 STATUS_LABELS = {
     "draft": "Черновик", "published": "Опубликован", "skipped": "Пропущен",
     "hidden": "Скрыт", "removed": "Снят",
@@ -34,12 +37,14 @@ class CardCopy(BaseModel):
 
     name: str = Field(min_length=2, max_length=120)
     city: str = Field(min_length=2, max_length=100)
-    category: Literal["strizhki", "okrashivanie", "ukladka", "narashchivanie_volos", "boroda"]
+    category: str = Field(min_length=1, max_length=40)
     announced_on: date
     description: str = Field(min_length=12, max_length=420)
 
     @model_validator(mode="after")
     def normalize(self):
+        if self.category not in REVIEW_CATEGORIES | {"unclassified"}:
+            raise ValueError("Проверьте специализацию")
         city = normalize_city(self.city)
         if not city:
             raise ValueError("Город должен быть в справочнике Руми")
@@ -53,11 +58,15 @@ class Candidate(CardCopy):
     kind: Literal["person", "organization"]
     vk_id: Annotated[int, Field(gt=0, le=2**63 - 1, strict=True)]
     synthetic: bool
+    lead_finder_review: bool = False
+    lead_finder_touched: bool = False
     vk_kind: Literal["personal", "community"] | None = None
     source_post: str | None = Field(default=None, pattern=r"^wall-?[1-9][0-9]{0,18}_[1-9][0-9]{0,18}$")
 
     @model_validator(mode="after")
     def synthetic_source(self):
+        if not self.lead_finder_review and (self.lead_finder_touched or self.category not in HAIR_CATEGORIES):
+            raise ValueError("Категория или приоритет не подходят обычному импорту")
         if self.vk_kind is None:
             self.vk_kind = "community" if self.kind == "organization" else "personal"
         if self.kind == "organization" and self.vk_kind != "community":
@@ -91,6 +100,27 @@ def in_pilot(card):
 
 def is_moderator(user):
     return bool(user and user.is_active and user.id in settings.EXTERNAL_CATALOG_MODERATORS.values())
+
+
+def is_review_operator(user):
+    return bool(user and user.is_active and user.id in settings.EXTERNAL_CATALOG_REVIEW_OPERATORS.values())
+
+
+def require_card_editor(user, card):
+    if card.lead_finder_review and card.status == "draft":
+        gate()
+        if not is_review_operator(user):
+            raise HTTPException(403, "Требуется роль оператора дневного обзора")
+    else:
+        require_moderator(user)
+
+
+async def telegram_review_operator(db, sender_id, chat_id):
+    actor_id = settings.EXTERNAL_CATALOG_REVIEW_OPERATORS.get(sender_id)
+    if not settings.EXTERNAL_CATALOG_ENABLED or sender_id != chat_id or not actor_id:
+        return None
+    user = await db.get(User, actor_id)
+    return user if is_review_operator(user) else None
 
 
 def require_moderator(user):
@@ -147,10 +177,22 @@ async def import_candidates(db, candidates):
         card = await db.scalar(select(ExternalCard).where(
             ExternalCard.vk_kind == candidate.vk_kind, ExternalCard.vk_id == candidate.vk_id,
         ).with_for_update().execution_options(populate_existing=True))
-        if card.kind != candidate.kind:
+        if card.kind != candidate.kind and not candidate.lead_finder_review:
             raise HTTPException(409, "Категория владельца уже зафиксирована для этого VK-профиля")
         if card.synthetic != candidate.synthetic:
             raise HTTPException(409, "Источник уже есть в другом режиме пилота")
+        if candidate.lead_finder_review or card.lead_finder_review:
+            if card.status == "draft" and candidate.lead_finder_review:
+                promoted = not card.lead_finder_review or (
+                    candidate.lead_finder_touched and not card.lead_finder_touched)
+                if promoted:
+                    card.lead_finder_review = True
+                    card.lead_finder_touched = card.lead_finder_touched or candidate.lead_finder_touched
+                    changed(db, card, "import", None, "Карточка добавлена в дневной обзор", "import")
+                    results.append((card, "updated"))
+                    continue
+            results.append((card, "unchanged"))
+            continue
         if card.status in {"draft", "skipped"} and any(getattr(card, k) != v for k, v in values.items()):
             if card.source_url != candidate.source_url:
                 await revoke_gallery(db, card)
@@ -170,7 +212,8 @@ def pending_request():
 
 
 def queue_query():
-    stmt = select(ExternalCard).where(or_(ExternalCard.status == "draft", pending_request()))
+    stmt = select(ExternalCard).where(or_(and_(ExternalCard.status == "draft", ~ExternalCard.lead_finder_review),
+                                        pending_request()))
     if not settings.EXTERNAL_CATALOG_ALLOW_REAL:
         stmt = stmt.where(ExternalCard.synthetic.is_(True))
     return stmt.order_by(pending_request().desc(), ExternalCard.announced_on.desc(), ExternalCard.id)
@@ -178,6 +221,8 @@ def queue_query():
 
 async def available_actions(db, card):
     actions = [key for key, (statuses, _, _) in TRANSITIONS.items() if card.status in statuses]
+    if card.lead_finder_review:
+        actions = [action for action in actions if action not in {"publish", "reopen", "skip"}]
     if card.status == "hidden" and "publish" in actions:
         removal_open = await db.scalar(select(exists().where(
             ExternalRequest.card_id == card.id, ExternalRequest.kind == "removal",
@@ -222,7 +267,7 @@ async def revoke_gallery(db, card):
     # Записи о снятии сохраняются, чтобы повторный импорт не вернул те же кадры.
     await db.execute(update(ExternalGalleryPhoto).where(
         ExternalGalleryPhoto.card_id == card.id, ExternalGalleryPhoto.state != "removed",
-    ).values(state="removed", jpeg=None))
+    ).values(state="removed", jpeg=None, vk_image_url=None, vk_target_url=None))
 
 
 async def remove_card(db, card, actor_id, basis, *, action="remove", channel="web"):

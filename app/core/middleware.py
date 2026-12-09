@@ -12,6 +12,7 @@ JSON-API использует Authorization: Bearer (без ambient cookie) — 
 """
 from __future__ import annotations
 
+import re
 from urllib.parse import urlparse
 
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -47,8 +48,15 @@ def _img_src_extra() -> str:
 _METRIKA_HOSTS = "https://mc.yandex.ru https://mc.yandex.com"
 
 
-def _csp() -> str:
+# На остальных страницах CDN VK не нужен; connect-src остаётся прежней.
+_VK_GALLERY_PAGE = re.compile(r"/external/(?:[0-9]+|moderation/[0-9]+/preview)")
+_VK_GALLERY_IMG = "https://*.userapi.com https://*.vkuserphoto.ru https://*.vk-cdn.net"
+
+
+def _csp(*, vk_gallery: bool = False) -> str:
     img = f"'self' data:{_img_src_extra()}"
+    if vk_gallery:
+        img += f" {_VK_GALLERY_IMG}"
     script = "'self' 'unsafe-inline'"
     connect = "'self'"
     if settings.YANDEX_METRIKA_ID:
@@ -64,6 +72,7 @@ def _csp() -> str:
 
 # CSP собираем один раз на старте: img-src = 'self' data: + публичный S3 (если задан).
 _CSP = _csp()
+_CSP_VK_GALLERY = _csp(vk_gallery=True)
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
@@ -79,7 +88,8 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         headers.setdefault("Permissions-Policy", "geolocation=(self), microphone=(), camera=()")
         # CSP базовый — inline-стили в шаблонах разрешаем, скрипты только со своего origin;
         # img-src расширяется публичным S3-хостом, когда фото хранятся в бакете
-        headers.setdefault("Content-Security-Policy", _CSP)
+        csp = _CSP_VK_GALLERY if _VK_GALLERY_PAGE.fullmatch(request.url.path) else _CSP
+        headers.setdefault("Content-Security-Policy", csp)
         if settings.ENVIRONMENT == "production":
             headers.setdefault(
                 "Strict-Transport-Security", "max-age=31536000; includeSubDomains"

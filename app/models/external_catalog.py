@@ -17,6 +17,8 @@ class ExternalCard(Base):
                         name="ck_external_card_vk_kind"),
         CheckConstraint("status IN ('draft','published','skipped','hidden','removed')", name="ck_external_card_status"),
         Index("ix_external_cards_catalog", "city", "category", postgresql_where=text("status = 'published'")),
+        Index("ix_external_cards_lead_review", "lead_finder_touched", "announced_on", "id",
+              postgresql_where=text("lead_finder_review AND status = 'draft'")),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -30,6 +32,8 @@ class ExternalCard(Base):
     announced_on: Mapped[date]
     description: Mapped[str] = mapped_column(String(420))
     synthetic: Mapped[bool]
+    lead_finder_review: Mapped[bool] = mapped_column(server_default=text("false"))
+    lead_finder_touched: Mapped[bool] = mapped_column(server_default=text("false"))
     status: Mapped[str] = mapped_column(String(12), server_default="draft")
     version: Mapped[int] = mapped_column(server_default="1")
     owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
@@ -119,12 +123,19 @@ class ExternalCardPhoto(Base):
     jpeg: Mapped[bytes | None] = mapped_column(LargeBinary)
 
 
+EXTERNAL_GALLERY_STATE = (
+    "(state = 'removed' AND jpeg IS NULL AND vk_image_url IS NULL AND vk_target_url IS NULL) OR "
+    "(state IN ('candidate','approved') AND ((jpeg IS NOT NULL AND vk_image_url IS NULL "
+    "AND vk_target_url IS NULL) OR (jpeg IS NULL AND vk_image_url IS NOT NULL AND vk_target_url IS NOT NULL)))"
+)
+
+
 class ExternalGalleryPhoto(Base):
     __tablename__ = "external_gallery_photos"
     __table_args__ = (
         UniqueConstraint("card_id", "source_url", "position", name="uq_external_gallery_position"),
         CheckConstraint("position BETWEEN 1 AND 8", name="ck_external_gallery_position"),
-        CheckConstraint("state IN ('candidate','approved','removed') AND (jpeg IS NULL) = (state = 'removed')",
+        CheckConstraint(EXTERNAL_GALLERY_STATE,
                         name="ck_external_gallery_state"),
     )
 
@@ -134,3 +145,24 @@ class ExternalGalleryPhoto(Base):
     position: Mapped[int]
     state: Mapped[str] = mapped_column(String(9))
     jpeg: Mapped[bytes | None] = mapped_column(LargeBinary)
+
+    vk_image_url: Mapped[str | None] = mapped_column(Text)
+    vk_target_url: Mapped[str | None] = mapped_column(String(160))
+
+
+class ExternalOperatorReview(Base):
+    """Пачка и результат сохраняются независимо от даты и перезапуска бота."""
+
+    __tablename__ = "external_operator_reviews"
+    __table_args__ = (
+        UniqueConstraint("actor_id", "batch", "position", name="uq_external_operator_batch_position"),
+        CheckConstraint("batch > 0 AND position BETWEEN 1 AND 50", name="ck_external_operator_position"),
+        CheckConstraint("state IN ('review','notify','notified','skipped','closed')",
+                        name="ck_external_operator_state"),
+    )
+
+    card_id: Mapped[int] = mapped_column(ForeignKey("external_cards.id", ondelete="CASCADE"), primary_key=True)
+    actor_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    batch: Mapped[int]
+    position: Mapped[int]
+    state: Mapped[str] = mapped_column(String(8), server_default="review")

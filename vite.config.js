@@ -22,6 +22,7 @@ export default defineConfig({
       // Точки входа legacy-фронтенда и React-каталога спорта.
       input: {
         main: path.resolve(__dirname, 'static/src/js/main.js'),
+        'external-capture': path.resolve(__dirname, 'static/src/js/external-capture.js'),
         'sport-sparta': path.resolve(__dirname, 'static/src/sport/sparta/main.tsx'),
       },
       output: {

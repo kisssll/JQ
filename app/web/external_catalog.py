@@ -19,6 +19,9 @@ from app.models.models import Master, Salon, User
 from app.services import external_catalog as catalog
 from app.services import external_catalog_gallery as gallery
 from app.services import external_catalog_photos as photos
+from app.services import external_catalog_operator as op_review
+from app.services import external_catalog_operator_notice as op_notice
+from app.services import external_catalog_telegram as tg
 from app.services.booking_readiness import collect
 from app.services.live_accounts import live_master
 from app.services.web_session import session_claims
@@ -152,8 +155,11 @@ def copy_fields(card):
                       f'name="{key}" value="{value}" maxlength="{limit}" required></label>')
     options = "".join(
         f'<option value="{slug}" {"selected" if slug == card.category else ""}>{escape(label)}</option>'
-        for slug, label, _ in SERVICE_CATEGORY_GROUPS if slug in catalog.HAIR_CATEGORIES
+        for slug, label, _ in SERVICE_CATEGORY_GROUPS
+        if slug in (catalog.REVIEW_CATEGORIES if card.lead_finder_review else catalog.HAIR_CATEGORIES)
     )
+    if card.category == "unclassified":
+        options = '<option value="" selected disabled>Укажите специализацию</option>' + options
     fields.append(f'<label class="r-field">Специализация<select name="category" class="r-input">{options}</select></label>')
     fields.append(textarea("description", "Краткое описание своими словами", card.description, max_length=420))
     return "".join(fields)
@@ -162,6 +168,9 @@ def copy_fields(card):
 def read_copy(fields, card):
     try:
         data = {key: fields.get(key) for key in catalog.CardCopy.model_fields if key != "announced_on"}
+        allowed = catalog.REVIEW_CATEGORIES if card.lead_finder_review else catalog.HAIR_CATEGORIES
+        if data.get("category") not in allowed:
+            raise HTTPException(422, "Выберите специализацию")
         return catalog.CardCopy.model_validate(data | {"announced_on": card.announced_on})
     except ValidationError:
         raise HTTPException(422, "Проверьте поля профиля") from None
@@ -364,8 +373,10 @@ async def public_photo(card_id: int, db=Depends(get_db)):
 
 @router.get(QUEUE + "/{card_id:int}/photo")
 async def moderator_photo(card_id: int, request: Request, db=Depends(get_db)):
-    catalog.require_moderator(await signed_in(request, db))
-    return photo_response(await photos.profile_photo(db, await catalog.get_card(db, card_id)))
+    user = await signed_in(request, db)
+    card = await catalog.get_card(db, card_id)
+    await preview_access(db, user, card)
+    return photo_response(await photos.profile_photo(db, card))
 
 
 @router.get("/external/{card_id:int}/gallery/{photo_id:int}")
@@ -375,8 +386,24 @@ async def public_gallery_photo(card_id: int, photo_id: int, db=Depends(get_db)):
 
 @router.get(QUEUE + "/{card_id:int}/gallery/{photo_id:int}")
 async def moderator_gallery_photo(card_id: int, photo_id: int, request: Request, db=Depends(get_db)):
-    catalog.require_moderator(await signed_in(request, db))
+    user = await signed_in(request, db)
+    await preview_access(db, user, await catalog.get_card(db, card_id))
     return photo_response(await gallery.gallery_image(db, card_id, photo_id, moderator=True))
+
+
+async def preview_access(db, user, card):
+    if card.lead_finder_review and card.status == "draft":
+        await op_review.assigned(db, user, card.id, state="review")
+    else:
+        catalog.require_moderator(user)
+
+
+def preview_editor(card):
+    path = mod_url(card.id) + "/preview/edit"
+    return ('<section id="preview-edit"><h2 class="r-h2">Правка карточки</h2>'
+            + form(path, copy_fields(card) + source_checked()
+                   + textarea("basis", "Основание правки") + button("Сохранить правку"), version=card.version)
+            + "</section>")
 
 
 async def profile_response(db, card, user, row, *, preview):
@@ -385,15 +412,17 @@ async def profile_response(db, card, user, row, *, preview):
     return HTMLResponse(render_external_profile(
         card, user, entries, has_cover=has_cover and card.status != "removed",
         linked_salon_id=row["linked_salon_id"] if row else None, preview=preview,
+        preview_tools=preview_editor(card) if preview and card.lead_finder_review and card.status == "draft" else "",
     ), headers=PRIVATE)
 
 
 @router.get(QUEUE + "/{card_id:int}/preview")
 async def preview_page(card_id: int, request: Request, db=Depends(get_db)):
-    user = await operator(request, db)
+    user = await signed_in(request, db)
     if not user:
         return login(mod_url(card_id) + "/preview")
     card = await catalog.get_card(db, card_id)
+    await preview_access(db, user, card)
     if await photos.ensure_vk_photo(db, card):
         await db.commit()
     if await gallery.ensure_vk_gallery(db, card):
@@ -402,12 +431,42 @@ async def preview_page(card_id: int, request: Request, db=Depends(get_db)):
     return await profile_response(db, card, user, rows[0] if rows else None, preview=True)
 
 
+@router.post(QUEUE + "/{card_id:int}/preview/edit")
+async def review_preview_edit(card_id: int, request: Request, db=Depends(get_db)):
+    user = await signed_in(request, db)
+    _, card = await op_review.assigned(db, user, card_id, state="review", lock=True)
+    async with request.form() as fields:
+        catalog.check_version(card, number(fields.get("version")))
+        if fields.get("source_checked") != "1":
+            raise HTTPException(422, "Подтвердите проверку источника")
+        basis = catalog.require_basis(str(fields.get("basis", "")))
+        copy = read_copy(fields, card).model_dump()
+        for field in ("name", "description"):
+            tg.no_contacts(copy[field])
+        for field, value in copy.items():
+            setattr(card, field, value)
+        catalog.changed(db, card, "edit", user.id, basis)
+    await db.commit()
+    return redirect(mod_url(card_id) + "/preview#preview-edit")
+
+
+@router.get("/external/{card_id:int}/share-image")
+async def review_share_image(card_id: int, request: Request, db=Depends(get_db)):
+    user = await signed_in(request, db)
+    if not user:
+        return login(card_url(card_id) + "/share-image")
+    _, card = await op_review.assigned(db, user, card_id, state="notify")
+    return op_notice.render_notice_capture(card)
+
+
 @router.get(QUEUE + "/{card_id:int}")
 async def review_page(card_id: int, request: Request, db=Depends(get_db)):
     user = await operator(request, db)
     if not user:
         return login(mod_url(card_id))
     card = await catalog.get_card(db, card_id)
+    if card.lead_finder_review and card.status == "draft":
+        raise HTTPException(403, "Карточка находится в дневном обзоре")
     if await photos.ensure_vk_photo(db, card):
         await db.commit()
     return await review_view(db, user, card)
@@ -430,6 +489,7 @@ EVENT_LABELS = {
     "gallery_remove": "Фото галереи снято",
     "photo_auto": "Фото из VK", "photo_replace": "Фото заменено", "photo_remove": "Фото снято",
     "owner_edit": "Правка владельца", "edit": "Правка модератора", "comment": "Комментарий",
+    "notified": "Отмечено ручное уведомление", "review_retract": "Возврат на обзор без уведомления",
 }
 
 
@@ -520,6 +580,8 @@ async def review_action(card_id: int, action: str, request: Request, db=Depends(
                 await catalog.moderate(db, user, card_id, number(fields.get("version")), action, basis=basis)
             else:
                 card = await catalog.get_card(db, card_id, lock=True)
+                if card.lead_finder_review and card.status == "draft":
+                    raise HTTPException(403, "Карточка находится в дневном обзоре")
                 if action != "comment":
                     catalog.check_version(card, number(fields.get("version")))
                 if action == "comment":

@@ -17,7 +17,8 @@ from app.services import external_catalog as catalog
 from app.services import external_catalog_gallery as gallery
 from app.services import external_catalog_telegram as tg
 from app.services import external_catalog_training as training
-from app.services.external_catalog_bot_actions import card_reply, open_ticket
+from app.services import external_catalog_operator as op_review
+from app.services.external_catalog_bot_actions import card_reply, daily_card, open_ticket
 from app.services.external_catalog_bot_media import edit_card_message
 from app.web.components.salon_profile import profile_about, profile_gallery, profile_identity
 from app.web.service_categories import slug_to_label
@@ -205,7 +206,10 @@ async def refresh_name_message(db, user, card, sender, message_id):
     """Отредактировать только исходное сообщение в личном чате модератора."""
     if not message_id:
         return False
-    reply = await card_reply(db, user, card, notice="Публичное имя сохранено.")
+    if card.lead_finder_review and catalog.is_review_operator(user):
+        reply = await daily_card(db, user, notice="Публичное имя сохранено.")
+    else:
+        reply = await card_reply(db, user, card, notice="Публичное имя сохранено.")
     try:
         async with Bot(settings.EXTERNAL_CATALOG_BOT_TOKEN,
                        session=AiohttpSession(proxy=settings.TG_PROXY_URL or None, timeout=8)) as bot:
@@ -268,14 +272,22 @@ async def mini_data(request: Request, db=Depends(get_db)):
         except RedisError:
             raise HTTPException(503, "Учебный режим временно недоступен") from None
         return JSONResponse(render_training(session, screen), headers=PRIVATE)
-    user = await catalog.telegram_moderator(db, sender, sender)
-    catalog.require_moderator(user)
+    reviewer = await catalog.telegram_review_operator(db, sender, sender)
+    user = reviewer or await catalog.telegram_moderator(db, sender, sender)
+    if not reviewer:
+        catalog.require_moderator(user)
     purpose, card_id, version, argument = tg.verify_launch(data["grant"], user.id)
+    if reviewer:
+        if purpose not in {"source", "name"}:
+            raise HTTPException(403, "Экран не относится к дневному обзору")
+        await op_review.assigned(db, user, card_id, state="review")
     value = data.get("value")
     if value is not None and purpose != "name":
         raise HTTPException(403, "Этот экран открыт для просмотра")
     pending = await tg.get_input(db, user.id, lock=True) if purpose == "name" else None
     card = await catalog.get_card(db, card_id, lock=value is not None)
+    if card.lead_finder_review and card.status == "draft" and not reviewer:
+        raise HTTPException(403, "Карточка находится в дневном обзоре")
     catalog.check_version(card, version)
     if card.status == "removed":
         raise HTTPException(409, "Карточка снята")

@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 import re
 
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
+from aiogram.types import CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 from fastapi import HTTPException
 from redis.exceptions import RedisError
 from sqlalchemy import func, select
@@ -14,6 +14,8 @@ from app.models.external_catalog import ExternalBotDesk, ExternalCard, ExternalR
 from app.services import external_catalog as catalog
 from app.services import external_catalog_gallery as gallery
 from app.services import external_catalog_photos as photos
+from app.services import external_catalog_operator as op_review
+from app.services import external_catalog_operator_notice as op_notice
 from app.services import external_catalog_telegram as tg
 from app.services import external_catalog_training as training
 from app.web.service_categories import slug_to_label
@@ -63,6 +65,7 @@ class Reply:
     actor_id: int | None = None
     prompt_nonce: str | None = None
     photo: bytes | None = None
+    allow_copy: bool = False
 
 
 async def digest(db):
@@ -159,6 +162,8 @@ async def accept_input(db, user, message, pending, load_photo):
     if command == "/card":
         card_id = positive_int(raw.split(maxsplit=1)[1])
         card = await catalog.get_card(db, card_id)
+        if card.lead_finder_review and card.status == "draft":
+            raise HTTPException(403, "Карточка находится в дневном обзоре")
         if pending:
             await db.delete(pending)
         await set_desk(db, user, card)
@@ -250,6 +255,8 @@ async def handle_callback(db, user, query, pending):
         return Reply("В очереди пока нет следующей карточки.", start_markup())
 
     card = await catalog.get_card(db, positive_int(parts[1]), lock=command not in {"refresh", "gallery"})
+    if card.lead_finder_review and card.status == "draft":
+        raise HTTPException(403, "Карточка находится в дневном обзоре")
     if command == "refresh":
         await photos.ensure_vk_photo(db, card)
         return await card_reply(db, user, card)
@@ -486,6 +493,153 @@ async def training_callback(db, sender, data):
     return training_card(sender, session, "gallery" if action == "photo" else None)
 
 
+def daily_menu():
+    return keyboard(callback("Начать дневной обзор / Продолжить", "daily"))
+
+
+async def daily_card(db, user, pair=None, *, notice=""):
+    pair = pair or await op_review.current(db, user)
+    if not pair:
+        return Reply(notice or "Нет открытой пачки. Можно взять следующие 50 кандидатов.", daily_menu())
+    review, card = pair
+    stamp = f"{card.id}:{card.version}"
+    position = f"Пачка №{review.batch} · карточка {review.position}/50"
+    if review.state == "notify":
+        draft = op_notice.notice_text(card)
+        buttons = []
+        if target := op_notice.contact_url(card):
+            buttons.append(InlineKeyboardButton(text="Кому написать в VK", url=target))
+        buttons.append(InlineKeyboardButton(text="Снимок опубликованной анкеты", url=op_notice.screenshot_url(card)))
+        if len(draft) <= 256:
+            buttons.append(InlineKeyboardButton(text="Скопировать текст", copy_text=CopyTextButton(text=draft)))
+        buttons.append(callback("Написал", f"daily_written:{stamp}"))
+        buttons.append(callback("Не удалось уведомить · снять профиль", f"daily_retract:{stamp}"))
+        status = "Опубликовано. Уведомление отправьте вручную."
+        return Reply(summary(card, f"{position}\n{status}\n{notice}\n\n{draft}"),
+                     keyboard(*buttons), allow_copy=True)
+    buttons = [
+        mini_button("Профиль / сообщество в VK", card, user, "source"),
+        InlineKeyboardButton(text="Предпросмотр на Руми",
+                             url=catalog.absolute_url(f"/external/moderation/{card.id}/preview")),
+        callback("Фото объявления", f"daily_photos:{stamp}"),
+        callback("Изменить", f"daily_edit:{stamp}"),
+        callback("Опубликовать", f"daily_publish:{stamp}"),
+        callback("Забраковать", f"daily_skip:{stamp}"),
+    ]
+    if not card.synthetic and card.source_url.startswith("https://vk.com/wall"):
+        buttons.insert(1, InlineKeyboardButton(text="Последний найденный пост в VK", url=card.source_url))
+    return Reply(summary(card, f"{position}\n{notice}"), keyboard(*buttons))
+
+
+async def daily_input(db, user, message, pending):
+    raw = (message.text or "").strip()
+    if raw.split(maxsplit=1)[:1] == ["/start"] or raw.split(maxsplit=1)[:1] == ["/status"]:
+        return await daily_card(db, user)
+    if not pending or pending.kind == "name" or not raw or raw.startswith("/"):
+        return None
+    original = message.reply_to_message
+    if not original or original.message_id != pending.prompt_message_id:
+        return Reply("Ответьте на исходный запрос ввода.", daily_menu())
+    state = "notify" if pending.kind == "daily_retract" else "review"
+    pair = await op_review.assigned(db, user, pending.card_id, state=state, lock=True)
+    _, card = pair
+    try:
+        if not tg.prompt_active(pending):
+            raise HTTPException(409, "Время ввода истекло")
+        catalog.check_version(card, pending.version)
+        if pending.kind in tg.FIELDS:
+            tg.edit_field(db, user, card, pending.kind, raw)
+        elif pending.kind.startswith("gallery:"):
+            position = positive_int(pending.kind.partition(":")[2])
+            await gallery.decide_photo(db, user, card, position, approve=True, basis=tg.short_basis(raw))
+        elif pending.kind == "daily_publish":
+            await op_review.transition(db, user, card.id, pending.version, "publish",
+                                       tg.short_basis(raw), notice_possible=True)
+        elif pending.kind in {"daily_skip", "daily_retract"}:
+            action = "skip" if pending.kind == "daily_skip" else "retract"
+            await op_review.transition(db, user, card.id, pending.version, action, tg.short_basis(raw))
+        else:
+            raise HTTPException(409, "Ввод недоступен")
+    except HTTPException as error:
+        if error.status_code == 422:
+            return Reply(f"{error.detail}. Ответьте на исходный запрос ещё раз.", keyboard(cancel(pending)))
+        await db.delete(pending)
+        return await daily_card(db, user, notice=str(error.detail))
+    await db.delete(pending)
+    return await daily_card(db, user, notice="Сохранено.")
+
+
+async def daily_callback(db, user, query, pending):
+    command, *args = (query.data or "").split(":")
+    if command == "daily":
+        if pending:
+            await db.delete(pending)
+        return await daily_card(db, user, await op_review.start_batch(db, user))
+    if command == "cancel":
+        if pending and args == [pending.nonce]:
+            await db.delete(pending)
+        return await daily_card(db, user)
+    if command == "refresh":
+        return await daily_card(db, user)
+    if not command.startswith("daily_") or len(args) < 2:
+        return await daily_card(db, user)
+    card_id, version = map(positive_int, args[:2])
+    if command == "daily_written":
+        await op_review.transition(db, user, card_id, version, "written")
+        return await daily_card(db, user, notice="Уведомление отмечено.")
+    state = "notify" if command == "daily_retract" else "review"
+    _, card = await op_review.assigned(db, user, card_id, state=state, lock=True)
+    catalog.check_version(card, version)
+    if command == "daily_retract":
+        return await show_input(db, user, card, "daily_retract", query.message.message_id,
+                                prompt="Укажите причину. Профиль снимется и вернётся в текущий обзор.")
+    stamp = f"{card_id}:{version}"
+    back_button = callback("К карточке", f"refresh:{card_id}")
+    if command == "daily_edit":
+        buttons = [callback(label, f"daily_field:{stamp}:{field}") for field, label in tg.FIELDS.items()]
+        return Reply(summary(card, "Выберите поле."), keyboard(*buttons, back_button))
+    if command == "daily_field" and len(args) == 3 and args[2] in tg.FIELDS:
+        field = args[2]
+        prompt = PROMPTS.get(field)
+        if field == "category":
+            prompt = ("Введите специализацию или выберите её в веб-редакторе. Подойдут название или код услуги.")
+        return await show_input(db, user, card, field, query.message.message_id, prompt=prompt)
+    if command == "daily_photos":
+        await gallery.ensure_vk_gallery(db, card)
+        buttons = [InlineKeyboardButton(text="Смотреть фото в предпросмотре Руми",
+                   url=catalog.absolute_url(f"/external/moderation/{card.id}/preview#gallery"))]
+        for entry in await gallery.gallery_entries(db, card):
+            if gallery.is_vk_target(entry.vk_target_url):
+                buttons.append(InlineKeyboardButton(text=f"Фото №{entry.position} в VK", url=entry.vk_target_url))
+            if entry.state == "candidate" and gallery.is_vk_target(entry.vk_target_url):
+                buttons.append(callback(f"Допустить фото №{entry.position}", f"daily_photo:{stamp}:{entry.position}"))
+            if gallery.is_vk_target(entry.vk_target_url):
+                buttons.append(callback(f"Снять фото №{entry.position}", f"daily_unphoto:{stamp}:{entry.position}"))
+        return Reply(summary(card, "Проверьте фото в источнике. В публичной анкете видны только допущенные."),
+                     keyboard(*buttons, back_button))
+    if command in {"daily_photo", "daily_unphoto"} and len(args) == 3:
+        position = positive_int(args[2])
+        entries = await gallery.gallery_entries(db, card)
+        if not any(e.position == position and gallery.is_vk_target(e.vk_target_url) for e in entries):
+            raise HTTPException(409, "Фото из VK недоступно")
+        if command == "daily_photo":
+            return await show_input(db, user, card, f"gallery:{position}", query.message.message_id,
+                                    prompt="Укажите проверенное основание для показа этого фото.")
+        await gallery.decide_photo(db, user, card, position, approve=False, basis="Оператор снял фото")
+        return await daily_card(db, user, notice="Фото снято.")
+    if command == "daily_publish":
+        return Reply(summary(card, "Проверьте основание для публикации и возможность уведомить владельца в VK."),
+                     keyboard(callback("Могу уведомить · указать основание", f"daily_can_notify:{stamp}"),
+                              callback("Не могу уведомить · забраковать", f"daily_skip:{stamp}"), back_button))
+    if command == "daily_can_notify":
+        return await show_input(db, user, card, "daily_publish", query.message.message_id,
+                                prompt="Напишите основание и комментарий к публикации.")
+    if command == "daily_skip":
+        return await show_input(db, user, card, "daily_skip", query.message.message_id,
+                                prompt="Напишите, почему карточка не подходит. Профиль не будет опубликован.")
+    return await daily_card(db, user)
+
+
 async def prepare_reply(db, update, load_photo=None):
     query = update.callback_query
     message = query.message if query else update.message
@@ -504,6 +658,15 @@ async def prepare_reply(db, update, load_photo=None):
             return Reply("Учебный режим временно недоступен.", keyboard(), unauthorized=True)
     if not private:
         return None
+    reviewer = await catalog.telegram_review_operator(db, sender.id, message.chat.id)
+    if reviewer:
+        pending = await tg.get_input(db, reviewer.id, lock=True)
+        try:
+            if query:
+                return await daily_callback(db, reviewer, query, pending)
+            return await daily_input(db, reviewer, message, pending)
+        except (HTTPException, ValueError, IndexError):
+            return await daily_card(db, reviewer, notice="Действие больше недоступно. Проверьте текущую карточку.")
     user = await catalog.telegram_moderator(db, sender.id, message.chat.id)
     command = (message.text or "").strip().partition(" ")[0].split("@")[0] if not query else ""
     if own_chat and command == "/start":

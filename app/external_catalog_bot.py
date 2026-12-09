@@ -132,7 +132,7 @@ async def polling(bot):
 
 async def main():
     token = settings.EXTERNAL_CATALOG_BOT_TOKEN
-    can_poll = settings.EXTERNAL_CATALOG_MODERATORS or training.seconds_left()
+    can_poll = settings.EXTERNAL_CATALOG_MODERATORS or settings.EXTERNAL_CATALOG_REVIEW_OPERATORS or training.seconds_left()
     if not settings.EXTERNAL_CATALOG_ENABLED or not token or not can_poll:
         log.info("Поллер внешнего каталога выключен")
         await asyncio.Event().wait()

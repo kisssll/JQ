@@ -1,5 +1,6 @@
 """Публичное представление внешней карточки и его защищённый предпросмотр."""
 
+from app.services.external_catalog_gallery import is_vk_target, public_image_url
 from app.web.components import ui
 from app.web.components.escaping import e
 from app.web.components.footer import render_footer
@@ -10,18 +11,35 @@ from app.web.components.styles import get_base_styles
 from app.web.service_categories import slug_to_label
 
 
-def photo_section(media_root, entries, title, *, group, numbered=False):
+def photo_section(media_root, entries, title, *, group, numbered=False, legacy_vk_target=None):
     shots = []
     for entry in entries:
         alt = f"Фото работы №{entry.position}"
-        shot = profile_photo_tile(f"{media_root}/gallery/{entry.id}", alt, group, linked=True)
+        local_image = f"{media_root}/gallery/{entry.id}"
+        if entry.vk_image_url or entry.vk_target_url:
+            image = public_image_url(entry.vk_image_url)
+            target = entry.vk_target_url
+            if not image or not is_vk_target(target):
+                continue
+        else:
+            image, target = local_image, legacy_vk_target
+        if target:
+            shot = (
+                f'<a class="external-profile__shot" href="{e(target)}" '
+                'target="_blank" rel="noopener noreferrer">'
+                f'<img src="{e(image)}" alt="{e(alt)} (открыть в VK)" loading="lazy" decoding="async" '
+                'referrerpolicy="no-referrer"></a>'
+            )
+        else:
+            shot = profile_photo_tile(local_image, alt, group, linked=True)
         if numbered:
             shot = f'<figure class="external-profile__frame">{shot}<figcaption>№{entry.position}</figcaption></figure>'
         shots.append(shot)
     return profile_gallery(title, "".join(shots))
 
 
-def render_external_profile(card, user, entries, *, has_cover, linked_salon_id=None, preview=False):
+def render_external_profile(card, user, entries, *, has_cover, linked_salon_id=None, preview=False,
+                            preview_tools=""):
     public_root = f"/external/{card.id}"
     media_root = f"/external/moderation/{card.id}" if preview else public_root
     organization = card.kind == "organization"
@@ -53,12 +71,19 @@ def render_external_profile(card, user, entries, *, has_cover, linked_salon_id=N
     status = (f'<div class="salon-marks">{ui.status("Профиль не подтверждён", "neutral")}</div>'
               if not card.owner_id else "")
     header_action = primary if card.status != "removed" else ""
+    # Если оператору достался ранее созданный черновик с локальными фото,
+    # не скачиваем их повторно и ведём на уже проверенный исходный пост.
+    legacy_vk_target = None
+    if getattr(card, "lead_finder_review", False) and is_vk_target(card.source_url):
+        legacy_vk_target = card.source_url
     approved = photo_section(media_root, [p for p in entries if p.state == "approved"],
-                             "Фото работ", group=f"external-{card.id}", numbered=preview)
+                             "Фото работ", group=f"external-{card.id}", numbered=preview,
+                             legacy_vk_target=legacy_vk_target)
     candidates = ""
     if preview:
         candidates = photo_section(media_root, [p for p in entries if p.state == "candidate"],
-                                   "Фото объявления на проверке", group=f"external-candidates-{card.id}", numbered=True)
+                                   "Фото объявления на проверке", group=f"external-candidates-{card.id}", numbered=True,
+                                   legacy_vk_target=legacy_vk_target)
     gallery = f'<div id="gallery">{approved}{candidates}</div>' if approved or candidates else ""
     aside = f"""
         <aside class="salon-aside external-profile__aside">
@@ -88,6 +113,7 @@ def render_external_profile(card, user, entries, *, has_cover, linked_salon_id=N
                         <header class="salon-head">{identity}{status}</header>
                         {profile_about("О салоне" if organization else "О мастере", card.description)}
                         {gallery}
+                        {preview_tools if preview else ""}
                     </div>
                     {aside}
                 </div>

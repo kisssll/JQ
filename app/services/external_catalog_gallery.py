@@ -2,6 +2,7 @@
 
 import asyncio
 import re
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
 from fastapi import HTTPException
@@ -17,6 +18,10 @@ MAX_PHOTOS = 8
 VK_WALL = "https://api.vk.com/method/wall.getById"
 # Личная стена может быть доступна токену, но не обычному посетителю.
 PUBLIC_WALL_POST = re.compile(r"https://vk\.com/wall(-[1-9][0-9]{0,18})_([1-9][0-9]{0,18})")
+_PUBLIC_PHOTO = re.compile(r"https://vk\.com/photo-?[1-9][0-9]{0,18}_[1-9][0-9]{0,18}")
+_CDN_RESIZE = {"as", "cs", "quality", "size", "type"}
+_SAFE_CDN_VALUE = re.compile(r"[a-zA-Z0-9_,x.-]{1,256}")
+_SAFE_CDN_HOST = re.compile(r"[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+")
 PRIVATE_POST_FIELDS = (
     "access_key", "is_deleted", "deleted_reason", "is_archived", "is_hidden",
     "is_private", "friends_only", "is_friends_only", "is_donut",
@@ -36,12 +41,12 @@ def first_object(items):
     return items[0] if isinstance(items, list) and len(items) == 1 and isinstance(items[0], dict) else {}
 
 
-def photo_urls(post):
-    links = []
+def _photo_sizes(post):
     attachments = post.get("attachments")
     for item in attachments if isinstance(attachments, list) else ():
         photo = item.get("photo") if isinstance(item, dict) and item.get("type") == "photo" else None
-        if not isinstance(photo, dict) or photo.get("access_key") or photo.get("is_private"):
+        if (not isinstance(photo, dict) or photo.get("can_view") in (False, 0)
+                or any(photo.get(field) for field in PRIVATE_POST_FIELDS)):
             continue
         sizes = photo.get("sizes")
         if not isinstance(sizes, list):
@@ -51,18 +56,64 @@ def photo_urls(post):
             and type(size.get("width")) is int and size["width"] > 0 and allowed_cdn(size.get("url"))
         ]
         if choices:
-            url = max(choices, key=lambda size: size["width"])["url"]
-            if url not in links:
-                links.append(url)
-                if len(links) == MAX_PHOTOS:
-                    break
+            yield photo, sorted(choices, key=lambda size: size["width"], reverse=True)
+
+
+def photo_urls(post):
+    links = []
+    for _, choices in _photo_sizes(post):
+        url = choices[0]["url"]
+        if url not in links:
+            links.append(url)
+            if len(links) == MAX_PHOTOS:
+                break
     return links
 
 
-async def vk_gallery(http, source_url, vk_kind, vk_id, token):
+def public_image_url(url):
+    """Публичный адрес ресурса VK, без параметров доступа и аналитики."""
+    if not allowed_cdn(url) or len(url) > 4096 or not url.isascii() or any(
+        ord(char) <= 32 or ord(char) == 127 or char == "\\" for char in url
+    ):
+        return None
+    parsed = urlsplit(url)
+    if not _SAFE_CDN_HOST.fullmatch(parsed.hostname) or not parsed.path.startswith("/") or parsed.path.startswith("//"):
+        return None
+    query = [(key, value) for key, value in parse_qsl(parsed.query) if
+             key in _CDN_RESIZE and _SAFE_CDN_VALUE.fullmatch(value)]
+    return urlunsplit(("https", parsed.hostname, parsed.path, urlencode(query), ""))
+
+
+def is_vk_target(url):
+    return isinstance(url, str) and bool(_PUBLIC_PHOTO.fullmatch(url) or PUBLIC_WALL_POST.fullmatch(url))
+
+
+def photo_references(post, source_url):
+    """Предпросмотр из CDN, переход на фотографию или исходный пост VK."""
+    if not isinstance(source_url, str) or not PUBLIC_WALL_POST.fullmatch(source_url):
+        return []
+    references, seen = [], set()
+    for photo, choices in _photo_sizes(post):
+        image = next((url for size in choices if (url := public_image_url(size["url"]))), None)
+        if not image or image in seen:
+            continue
+        target = source_url
+        owner_id, photo_id = photo.get("owner_id"), photo.get("id")
+        if type(owner_id) is int and type(photo_id) is int:
+            individual = f"https://vk.com/photo{owner_id}_{photo_id}"
+            if _PUBLIC_PHOTO.fullmatch(individual):
+                target = individual
+        seen.add(image)
+        references.append((image, target))
+        if len(references) == MAX_PHOTOS:
+            break
+    return references
+
+
+async def _verified_vk_post(http, source_url, vk_kind, vk_id, token):
     match = PUBLIC_WALL_POST.fullmatch(source_url)
     if not match:
-        return []
+        return None
     wall_id, post_id = map(int, match.groups())
     try:
         # Используем публичность стены и связь автора записи с профилем.
@@ -70,27 +121,39 @@ async def vk_gallery(http, source_url, vk_kind, vk_id, token):
         group = first_object(groups.get("groups") if isinstance(groups, dict) else groups)
         closed = group.get("is_closed")
         if group.get("id") != -wall_id or type(closed) is not int or closed != 0 or group.get("deactivated"):
-            return []
+            return None
         posts = await vk_response(http, VK_WALL, token, posts=f"{wall_id}_{post_id}", copy_history_depth="0")
         post = first_object(posts.get("items") if isinstance(posts, dict) else posts)
         if (post.get("owner_id") != wall_id or post.get("id") != post_id
                 or post.get("post_type") != "post" or post.get("can_view") in (False, 0)
                 or any(post.get(field) for field in PRIVATE_POST_FIELDS)):
-            return []
+            return None
         if post.get("donut"):
             donut = post["donut"]
             if not isinstance(donut, dict) or donut.get("is_donut") not in (False, 0):
-                return []
+                return None
         author_id = vk_id if vk_kind == "personal" else -vk_id
         author = post.get("from_id")
         if author != author_id and not (
             vk_kind == "personal" and author == wall_id and post.get("signer_id") == author_id
         ):
-            return []
-        images = await asyncio.gather(*(download_vk_image(http, url) for url in photo_urls(post)))
-        return list(dict.fromkeys(image for image in images if image))
+            return None
+        return post
     except (httpx.HTTPError, ValueError):
+        return None
+
+
+async def vk_gallery(http, source_url, vk_kind, vk_id, token):
+    post = await _verified_vk_post(http, source_url, vk_kind, vk_id, token)
+    if not post:
         return []
+    images = await asyncio.gather(*(download_vk_image(http, url) for url in photo_urls(post)))
+    return list(dict.fromkeys(image for image in images if image))
+
+
+async def vk_gallery_references(http, source_url, vk_kind, vk_id, token):
+    post = await _verified_vk_post(http, source_url, vk_kind, vk_id, token)
+    return photo_references(post, source_url) if post else []
 
 
 def photo_entries(card):
@@ -105,40 +168,47 @@ async def gallery_entries(db, card):
     return (await db.execute(
         photo_entries(card).with_only_columns(
             ExternalGalleryPhoto.id, ExternalGalleryPhoto.position, ExternalGalleryPhoto.state,
+            ExternalGalleryPhoto.vk_image_url, ExternalGalleryPhoto.vk_target_url,
         ).where(ExternalGalleryPhoto.state != "removed").order_by(ExternalGalleryPhoto.position),
     )).all()
 
 
 async def ensure_vk_gallery(db, card):
-    """Кэшируем кадры без допуска к публикации. Решения по одной версии источника неизменны."""
+    """Сохраняем кандидатов без допуска; в новой очереди храним только ссылки VK."""
     token = settings.EXTERNAL_CATALOG_VK_WALL_TOKEN
     if not token or card.synthetic or card.status not in {"draft", "published"}:
         return False
     if not PUBLIC_WALL_POST.fullmatch(card.source_url) or await db.scalar(select(photo_entries(card).exists())):
         return False
     source, version = card.source_url, card.version
+    references_only = card.lead_finder_review
+    fetch = vk_gallery_references if references_only else vk_gallery
     try:
         async with asyncio.timeout(7), httpx.AsyncClient(timeout=3, follow_redirects=False) as http:
-            downloaded = await vk_gallery(http, source, card.vk_kind, card.vk_id, token)
+            candidates = await fetch(http, source, card.vk_kind, card.vk_id, token)
     except TimeoutError:
         return False
-    if not downloaded:
+    if not candidates:
         return False
     current = await catalog.get_card(db, card.id, lock=True)
-    if (current.source_url != source or current.version != version
+    if (current.source_url != source or current.version != version or current.lead_finder_review != references_only
             or await db.scalar(select(photo_entries(current).exists()))):
         return False
+    if references_only:
+        rows = ({"vk_image_url": image, "vk_target_url": target} for image, target in candidates)
+    else:
+        rows = ({"jpeg": image} for image in candidates)
     db.add_all(
-        ExternalGalleryPhoto(card_id=current.id, source_url=source, position=position, state="candidate", jpeg=image)
-        for position, image in enumerate(downloaded, 1)
+        ExternalGalleryPhoto(card_id=current.id, source_url=source, position=position, state="candidate", **media)
+        for position, media in enumerate(rows, 1)
     )
-    catalog.audit(db, current, "gallery_import", None, f"Фото открытого объявления: {len(downloaded)}", "import")
+    catalog.audit(db, current, "gallery_import", None, f"Фото открытого объявления: {len(candidates)}", "import")
     await db.flush()
     return True
 
 
 async def decide_photo(db, user, card, position, *, approve, basis):
-    catalog.require_moderator(user)
+    catalog.require_card_editor(user, card)
     if card.status not in {"draft", "published"}:
         raise HTTPException(409, "Галерея недоступна для изменения")
     states = ("candidate",) if approve else ("candidate", "approved")
@@ -150,7 +220,7 @@ async def decide_photo(db, user, card, position, *, approve, basis):
     basis = catalog.require_basis(basis)
     photo.state = "approved" if approve else "removed"
     if not approve:
-        photo.jpeg = None
+        photo.jpeg = photo.vk_image_url = photo.vk_target_url = None
     catalog.changed(db, card, "gallery_approve" if approve else "gallery_remove",
                     user.id, f"Фото №{position} (запись {photo.id}): {basis}", "telegram")
     await db.flush()

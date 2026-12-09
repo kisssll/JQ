@@ -26,7 +26,7 @@ FIELDS = {
 }
 CATEGORY_NAMES = {
     label.casefold(): slug
-    for slug, label, _ in SERVICE_CATEGORY_GROUPS if slug in catalog.HAIR_CATEGORIES
+    for slug, label, _ in SERVICE_CATEGORY_GROUPS if slug in catalog.REVIEW_CATEGORIES
 }
 CONTACT_DETAILS = re.compile(r"https?://|www\.|(?:vk\.com|t\.me)/|[\w.+-]+@[\w.-]+\.[a-zа-я]{2,}|"
                              r"(?<!\d)\+?\d(?:[ ()-]*\d){8,}", re.IGNORECASE)
@@ -72,12 +72,15 @@ def short_basis(value):
 
 
 def edit_field(db, user, card, field, value):
-    catalog.require_moderator(user)
+    catalog.require_card_editor(user, card)
     if field not in FIELDS or card.status == "removed":
         raise HTTPException(409, "Правка недоступна")
     value = value.strip()
     if field == "category":
         value = CATEGORY_NAMES.get(value.casefold(), value.casefold())
+        categories = catalog.REVIEW_CATEGORIES if card.lead_finder_review else catalog.HAIR_CATEGORIES
+        if value not in categories:
+            raise HTTPException(422, "Выберите специализацию из списка")
     if field in {"name", "description"}:
         value = no_contacts(value)
     try:

@@ -118,6 +118,7 @@ class Settings(BaseSettings):
     EXTERNAL_CATALOG_VK_WALL_TOKEN: str = ""
     # Отдельные привязки Telegram ID → Rumi user ID, без общих аккаунтов.
     EXTERNAL_CATALOG_MODERATORS: dict[int, int] = {}
+    EXTERNAL_CATALOG_REVIEW_OPERATORS: dict[int, int] = {}
     EXTERNAL_CATALOG_BOT_TOKEN: str = ""
     EXTERNAL_CATALOG_DIGEST_HOUR: int = 9
     EXTERNAL_CATALOG_TRAINING_STAGE: bool = False
