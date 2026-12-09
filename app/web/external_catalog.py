@@ -3,6 +3,7 @@
 import hmac
 from html import escape
 from time import time
+from types import SimpleNamespace
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -132,10 +133,11 @@ def button(text, *, href=None, kind="primary"):
     return ui.button(text, href=href, kind=kind, type_="submit")
 
 
-def textarea(name, label, value="", *, required=True, max_length=1500):
+def textarea(name, label, value="", *, required=True, max_length=1500, min_length=None):
     needed = " required" if required else ""
+    minimum = f' minlength="{min_length}"' if min_length is not None else ""
     return (f'<label class="r-field">{escape(label)}'
-            f'<textarea class="r-input" name="{name}" rows="3" maxlength="{max_length}"{needed}>'
+            f'<textarea class="r-input" name="{name}" rows="3" maxlength="{max_length}"{minimum}{needed}>'
             f'{escape(value)}</textarea></label>')
 
 
@@ -398,11 +400,22 @@ async def preview_access(db, user, card):
         catalog.require_moderator(user)
 
 
-def preview_editor(card):
+def preview_editor(card, *, fields=None, error=""):
     path = mod_url(card.id) + "/preview/edit"
+    shown = card
+    if fields is not None:
+        shown = SimpleNamespace(lead_finder_review=card.lead_finder_review, **{
+            key: str(fields.get(key, getattr(card, key)))[:limit]
+            for key, limit in (("name", 120), ("city", 100), ("category", 40), ("description", 420))
+        })
+    basis = str(fields.get("basis", ""))[:1500] if fields is not None else ""
+    checked = fields is not None and fields.get("source_checked") == "1"
+    warning = f'<p role="alert">{escape(error)}</p>' if error else ""
     return ('<section id="preview-edit"><h2 class="r-h2">Правка карточки</h2>'
-            + form(path, copy_fields(card) + source_checked()
-                   + textarea("basis", "Основание правки") + button("Сохранить правку"), version=card.version)
+            + warning
+            + form(path, copy_fields(shown) + source_checked(checked=checked)
+                   + textarea("basis", "Основание правки (от 3 до 1500 знаков)", basis, min_length=3)
+                   + button("Сохранить правку"), version=card.version)
             + "</section>")
 
 
@@ -437,12 +450,19 @@ async def review_preview_edit(card_id: int, request: Request, db=Depends(get_db)
     _, card = await op_review.assigned(db, user, card_id, state="review", lock=True)
     async with request.form() as fields:
         catalog.check_version(card, number(fields.get("version")))
-        if fields.get("source_checked") != "1":
-            raise HTTPException(422, "Подтвердите проверку источника")
-        basis = catalog.require_basis(str(fields.get("basis", "")))
-        copy = read_copy(fields, card).model_dump()
-        for field in ("name", "description"):
-            tg.no_contacts(copy[field])
+        try:
+            if fields.get("source_checked") != "1":
+                raise HTTPException(422, "Подтвердите проверку источника")
+            basis = catalog.require_basis(str(fields.get("basis", "")))
+            copy = read_copy(fields, card).model_dump()
+            for field in ("name", "description"):
+                tg.no_contacts(copy[field])
+        except HTTPException as error:
+            if error.status_code != 422:
+                raise
+            content = preview_editor(card, fields=fields, error=str(error.detail))
+            content += button("Вернуться к предпросмотру", href=mod_url(card.id) + "/preview", kind="secondary")
+            return page("Не удалось сохранить правку", content, user, status=422)
         for field, value in copy.items():
             setattr(card, field, value)
         catalog.changed(db, card, "edit", user.id, basis)
@@ -472,8 +492,9 @@ async def review_page(card_id: int, request: Request, db=Depends(get_db)):
     return await review_view(db, user, card)
 
 
-def source_checked():
-    return ('<label><input type="checkbox" name="source_checked" value="1" required> '
+def source_checked(*, checked=False):
+    selected = " checked" if checked else ""
+    return (f'<label><input type="checkbox" name="source_checked" value="1" required{selected}> '
             'Я открыл источник и проверил основание</label>')
 
 

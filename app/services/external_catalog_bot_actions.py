@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from app.core.config import settings
-from app.models.external_catalog import ExternalBotDesk, ExternalCard, ExternalRequest
+from app.models.external_catalog import ExternalBotDesk, ExternalCard, ExternalRequest, ExternalOperatorReview
 from app.services import external_catalog as catalog
 from app.services import external_catalog_gallery as gallery
 from app.services import external_catalog_photos as photos
@@ -503,7 +503,10 @@ async def daily_card(db, user, pair=None, *, notice=""):
         return Reply(notice or "Нет открытой пачки. Можно взять следующие 50 кандидатов.", daily_menu())
     review, card = pair
     stamp = f"{card.id}:{card.version}"
-    position = f"Пачка №{review.batch} · карточка {review.position}/50"
+    batch_size = await db.scalar(select(func.count()).select_from(ExternalOperatorReview).where(
+        ExternalOperatorReview.actor_id == review.actor_id, ExternalOperatorReview.batch == review.batch,
+    ))
+    position = f"Пачка №{review.batch} · карточка {review.position}/{batch_size}"
     if review.state == "notify":
         draft = op_notice.notice_text(card)
         buttons = []

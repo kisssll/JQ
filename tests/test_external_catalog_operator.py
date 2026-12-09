@@ -77,6 +77,7 @@ async def test_bot_publish_then_wait_for_written(db_session, operator_settings, 
     assert "Нет открытой пачки" in bot.sent[-1][1]
     await process_update(bot, update(2, 8182, "daily"), sessions)
     assert f"daily_publish:{first}:1" in callback_values(bot.edited[-1][2]["reply_markup"])
+    assert "карточка 1/2" in bot.edited[-1][1]
     async with sessions() as db:
         user, mod = await db.get(User, uid), await db.get(User, mid)
         card = await catalog.get_card(db, first)
@@ -96,7 +97,23 @@ async def test_bot_publish_then_wait_for_written(db_session, operator_settings, 
                    "name": "Вымышленная студия Линия", "city": "Томск", "category": "strizhki",
                    "description": "Уточнили описание по открытому объявлению."}
 
+        @asynccontextmanager
+        async def missing_basis():
+            async with form() as fields:
+                fields["basis"] = "  "
+                yield fields
+
         monkeypatch.setattr(web, "signed_in", signed_in)
+        invalid = await web.review_preview_edit(first, SimpleNamespace(form=missing_basis), db)
+        assert invalid.status_code == 422
+        assert invalid.headers["content-type"] == "text/html; charset=utf-8"
+        assert invalid.headers["cache-control"] == "private, no-store"
+        body = invalid.body.decode()
+        assert 'role="alert">Укажите основание' in body
+        assert 'Уточнили описание по открытому объявлению.' in body
+        assert 'minlength="3"' in body
+        assert 'name="source_checked" value="1" required checked' in body
+        assert (await catalog.get_card(db, first)).version == 1
         result = await web.review_preview_edit(first, SimpleNamespace(form=form), db)
         assert result.status_code == 303
     await process_update(bot, update(3, 8182, f"daily_publish:{first}:1"), sessions)
@@ -113,6 +130,7 @@ async def test_bot_publish_then_wait_for_written(db_session, operator_settings, 
     assert f"daily_written:{first}:3" in callback_values(bot.edited[-1][2]["reply_markup"])
     await process_update(bot, update(8, 8182, f"daily_written:{first}:3"), sessions)
     assert f"daily_publish:{second}:1" in callback_values(bot.edited[-1][2]["reply_markup"])
+    assert "карточка 2/2" in bot.edited[-1][1]
     await process_update(bot, update(9, 8182, f"daily_skip:{second}:1"), sessions)
     await process_update(bot, update(10, 8182, "Владелец недоступен для уведомления", command=True,
                                      reply_to=bot.prompt_id), sessions)
