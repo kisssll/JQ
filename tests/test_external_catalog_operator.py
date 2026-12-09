@@ -163,3 +163,17 @@ async def test_failed_notification_retracts_but_keeps_current_card(db_session, o
         await op_review.transition(db, user, card.id, card.version, "retract", "VK не дал отправить сообщение")
         assert item.state == "review" and card.status == "draft"
         assert (await op_review.current(db, user))[1].id == card.id
+
+
+def test_telegram_link_uses_dedicated_signing_key(monkeypatch):
+    from app.services import external_catalog_telegram as tg
+
+    monkeypatch.setattr(settings, "SECRET_KEY", "web-secret-one")
+    monkeypatch.setattr(settings, "EXTERNAL_CATALOG_SIGNING_KEY", "")
+    default = tg._link_signature("source.1.1.0", 1)
+    monkeypatch.setattr(settings, "EXTERNAL_CATALOG_SIGNING_KEY", "catalog-only-test-key")
+    scoped = tg._link_signature("source.1.1.0", 1)
+    monkeypatch.setattr(settings, "SECRET_KEY", "web-secret-two")
+    assert scoped != default
+    assert scoped == tg._link_signature("source.1.1.0", 1)
+    assert scoped != tg._link_signature("source.1.1.0", 2)

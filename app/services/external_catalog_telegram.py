@@ -96,7 +96,8 @@ def edit_field(db, user, card, field, value):
 
 
 def _link_signature(payload, actor_id):
-    return hmac.digest(settings.SECRET_KEY.encode(), f"external-tg:{actor_id}:{payload}".encode(), "sha256").hex()
+    key = settings.EXTERNAL_CATALOG_SIGNING_KEY or settings.SECRET_KEY
+    return hmac.digest(key.encode(), f"external-tg:{actor_id}:{payload}".encode(), "sha256").hex()
 
 
 def mini_url(card, actor_id, purpose, argument="0"):

@@ -5,11 +5,11 @@ from sqlalchemy import exists, func, select
 
 from app.core.config import settings
 from app.models.external_catalog import ExternalCard, ExternalOperatorReview
-from app.models.models import User
 from app.services import external_catalog as catalog
 
 ACTIVE = ("review", "notify")
 BATCH_SIZE = 50
+REVIEW_LOCK_NAMESPACE = 791435613
 
 
 def require_operator(user):
@@ -44,10 +44,15 @@ async def current(db, user):
     return None
 
 
+async def lock_operator(db, actor_id):
+    # Позволяем поллеру читать только id/is_active, без права UPDATE на users.
+    await db.execute(select(func.pg_advisory_xact_lock(REVIEW_LOCK_NAMESPACE, actor_id)))
+
+
 async def start_batch(db, user):
     require_operator(user)
     # Две команды одного оператора не открывают две пачки одновременно.
-    await db.scalar(select(User.id).where(User.id == user.id).with_for_update())
+    await lock_operator(db, user.id)
     pair = await current(db, user)
     if pair:
         return pair
@@ -68,7 +73,7 @@ async def start_batch(db, user):
 async def assigned(db, user, card_id, *, state=None, lock=False):
     require_operator(user)
     if lock:
-        await db.scalar(select(User.id).where(User.id == user.id).with_for_update())
+        await lock_operator(db, user.id)
     pair = await current(db, user)
     if not pair or pair[1].id != card_id or (state and pair[0].state != state):
         raise HTTPException(409, "Откройте текущую карточку дневного обзора")

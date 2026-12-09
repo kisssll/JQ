@@ -9,6 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import and_, exists, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 
+from sqlalchemy.orm import load_only
+
 from app.core.config import settings
 from app.models.external_catalog import ExternalCard, ExternalEvent, ExternalGalleryPhoto, ExternalRequest
 from app.models.models import Salon, SalonMember, SalonRole, User
@@ -119,7 +121,7 @@ async def telegram_review_operator(db, sender_id, chat_id):
     actor_id = settings.EXTERNAL_CATALOG_REVIEW_OPERATORS.get(sender_id)
     if not settings.EXTERNAL_CATALOG_ENABLED or sender_id != chat_id or not actor_id:
         return None
-    user = await db.get(User, actor_id)
+    user = await db.get(User, actor_id, options=(load_only(User.id, User.is_active),))
     return user if is_review_operator(user) else None
 
 
