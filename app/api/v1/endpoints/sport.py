@@ -1,6 +1,7 @@
 import csv
 from html import escape
 import io
+import json
 import secrets
 import re
 from calendar import monthrange
@@ -258,6 +259,22 @@ def _sport_payment_settings(organization: SportOrganization) -> dict:
     if organization.slug == "sparta":
         config.setdefault("due_day", 5)
     return config
+
+
+def _can_adjust_sport_payment(member: SportGymMember | None, club: SportOrganization) -> bool:
+    return bool(club.slug == "sparta" and member and (member.is_creator or member.role in {"owner", "admin"})
+                and _can_sport(member, "view_finances") and _can_sport(member, "confirm_payments"))
+
+
+def _sport_payment_adjustment_part(payment: SportPayment, plan: SportMembershipPlan | None) -> dict | None:
+    parts = payment.period_parts or {}
+    part = parts.get(payment.month)
+    if (payment.status != "pending" or payment.review_requested_at is not None
+            or payment.paid_at is not None or not payment.membership_id or payment.booking_id
+            or not plan or not _sport_plan_monthly(plan) or _sport_plan_kind(plan) != "group"
+            or len(parts) != 1 or not part or part.get("promotion")):
+        return None
+    return part
 
 
 def _sport_payment_card(payment: SportPayment, organization: SportOrganization) -> dict:
@@ -2417,6 +2434,8 @@ async def _monthly_checkout_quote(db, club, plan_code, person_id=None, billing_p
             .with_for_update(of=SportPayment))
         if original is None:
             raise HTTPException(404, "Счёт не найден")
+        if any(part.get("manualAdjustment") for part in (original.period_parts or {}).values()):
+            raise HTTPException(409, "Сумма согласована клубом. Для обновления счёта обратитесь к администратору")
         if original.status != "pending" or original.review_requested_at is not None or not original.due_date or original.due_date >= today:
             raise HTTPException(409, "Счёт уже обновлён, оплачен или передан на проверку")
     include_next = None if billing_period is None else billing_period == "current_and_next"
@@ -2706,7 +2725,9 @@ async def review_sport_gift(request: Request, slug: str, payment_id: int,
 
 
 @router.post("/organizations/{slug}/account/payments/{payment_id}/review")
-async def request_sport_payment_review(request: Request, slug: str, payment_id: int, db: AsyncSession = Depends(get_db)):
+async def request_sport_payment_review(request: Request, slug: str, payment_id: int,
+                                       expected_amount: Decimal | None = Query(None, ge=0),
+                                       db: AsyncSession = Depends(get_db)):
     club, user = await _checkout_club(request, db, slug)
     payment = await db.scalar(select(SportPayment).join(
         SportClientMembership, SportClientMembership.id == SportPayment.membership_id,
@@ -2716,6 +2737,9 @@ async def request_sport_payment_review(request: Request, slug: str, payment_id: 
     if payment is None:
         raise HTTPException(404, "Оплата не найдена")
     if payment.status == "pending" and payment.review_requested_at is None:
+        if ((expected_amount is not None or any(part.get("manualAdjustment") for part in (payment.period_parts or {}).values()))
+                and expected_amount != Decimal(str(payment.amount))):
+            raise HTTPException(409, "Сумма счёта изменилась. Обновите страницу и проверьте сумму")
         payment.review_requested_at = datetime.now(timezone.utc)
         await db.commit()
     return {"payment": _sport_payment_card(payment, club)}
@@ -2989,6 +3013,7 @@ async def update_sport_payment_status(
     status_value: str = Form(..., alias="status"),
     method: str = Form(""),
     paid_on: date | None = Form(None),
+    expected_amount: Decimal | None = Form(None, ge=0),
     db: AsyncSession = Depends(get_db),
 ):
     if status_value not in {"paid", "pending"}:
@@ -3010,6 +3035,9 @@ async def update_sport_payment_status(
     if status_value == "paid" and payment.status == "paid":
         return {"ok": True, "status": payment.status, "payment": _sport_payment_card(payment, organization)}
     first_part = (payment.period_parts or {}).get(payment.month, {})
+    if (status_value == "paid" and (expected_amount is not None or first_part.get("manualAdjustment"))
+            and expected_amount != Decimal(str(payment.amount))):
+        raise HTTPException(409, "Сумма счёта изменилась. Откройте счёт заново")
     reserve_end = payment.due_date or payment.valid_until
     if (status_value == "paid" and first_part.get("promotion") and reserve_end
             and reserve_end < datetime.now(sport_club_timezone(organization)).date()):
@@ -3283,6 +3311,9 @@ async def sport_payment_journal(
         "payments": [{**_sport_payment_card(item, club), "startsOn": start, "representative": contact, "phone": phone,
                       "participantId": person_id, "bookingId": booking_id, "allGyms": bool(clubwide), "gym": address or None, "coach": coach,
                       "reportAssignment": item.report_assignment, "participantName": current_name,
+                      "canAdjustAmount": bool(not gift and person_id and _can_adjust_sport_payment(membership, club)
+                                              and _sport_payment_adjustment_part(item, plan)
+                                              and (not item.valid_until or item.valid_until >= datetime.now(zone).date())),
                       "planType": "gift" if gift else "individual" if booking_id else ("monthly" if _sport_plan_monthly(plan) else "single") if plan else None,
                       **({"buyerName": gift.buyer_name, "buyerPhone": gift.buyer_phone,
                           "giverName": gift.giver_name, "anonymous": gift.anonymous} if gift else {})}
@@ -3301,6 +3332,67 @@ def _sport_payment_assignment():
         func.coalesce(SportPayment.report_assignment["coach"].astext, purchased["coach"].astext,
                       func.nullif(SportTraining.coach, ""), SportCoach.name),
     )
+
+
+class SportPaymentAdjustmentInput(BaseModel):
+    amount: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
+    expected_amount: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
+    reason: str = Field(min_length=1, max_length=200)
+    due_date: date | None = None
+
+
+@router.put("/organizations/{slug}/manage/payments/{payment_id:int}/amount")
+async def adjust_sport_payment_amount(
+    request: Request, slug: str, payment_id: int, data: SportPaymentAdjustmentInput,
+    db: AsyncSession = Depends(get_db),
+):
+    club = await _organization(db, slug, published_only=False)
+    if club is None:
+        raise HTTPException(404, "Клуб не найден")
+    actor, member, _ = await _gym_access(request, db, club.id)
+    if not _can_adjust_sport_payment(member, club):
+        raise HTTPException(403, "Изменять сумму может только администратор клуба с доступом к оплатам")
+    row = (await db.execute(select(SportPayment, SportMembershipPlan)
+        .join(SportMembershipPlan, (SportMembershipPlan.id == SportPayment.plan_id)
+              & (SportMembershipPlan.organization_id == club.id))
+        .join(SportClientMembership, SportClientMembership.id == SportPayment.membership_id)
+        .join(SportParticipant, (SportParticipant.id == SportClientMembership.participant_id)
+              & (SportParticipant.organization_id == club.id))
+        .where(SportPayment.id == payment_id, SportPayment.organization_id == club.id,
+               ~exists(select(SportGiftOrder.id).where(SportGiftOrder.payment_id == SportPayment.id)))
+        .with_for_update(of=SportPayment))).one_or_none()
+    if row is None:
+        raise HTTPException(404, "Счёт за абонемент не найден")
+    payment, plan = row
+    part = _sport_payment_adjustment_part(payment, plan)
+    if part is None:
+        raise HTTPException(409, "Доступен только неоплаченный счёт за один месяц без акции и без отметки о переводе")
+    today = datetime.now(sport_club_timezone(club)).date()
+    if payment.valid_until and payment.valid_until < today:
+        raise HTTPException(409, "Период абонемента уже завершился")
+    current = Decimal(str(payment.amount))
+    if current != data.expected_amount:
+        raise HTTPException(409, "Сумма уже изменилась. Откройте счёт заново")
+    reason = data.reason.strip()
+    if not reason:
+        raise HTTPException(422, "Укажите причину корректировки")
+    due_date = data.due_date or payment.due_date
+    if due_date and (due_date < today or (payment.valid_until and due_date > payment.valid_until)):
+        raise HTTPException(422, "Укажите срок оплаты от сегодня до конца абонемента")
+    if current == data.amount and due_date == payment.due_date:
+        raise HTTPException(422, "Укажите новую сумму или новый срок оплаты")
+    db.add(AdminAudit(actor_id=actor.id, action="sport_payment_amount_adjusted", target_type="sport_payment",
+        target_id=payment.id, detail=json.dumps({
+            "club_id": club.id, "month": payment.month, "old_amount": f"{current:.2f}", "new_amount": f"{data.amount:.2f}",
+            "old_due_date": payment.due_date.isoformat() if payment.due_date else None,
+            "new_due_date": due_date.isoformat() if due_date else None, "reason": reason,
+        }, ensure_ascii=False)))
+    payment.amount = data.amount
+    payment.due_date = due_date
+    payment.period_parts = {payment.month: {**part, "amount": f"{data.amount:.2f}",
+        "dueDate": due_date.isoformat() if due_date else None, "manualAdjustment": True}}
+    await db.commit()
+    return {"payment": _sport_payment_card(payment, club)}
 
 
 @router.put("/organizations/{slug}/manage/payments/{payment_id:int}/assignment")
