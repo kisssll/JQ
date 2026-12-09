@@ -112,3 +112,39 @@ async def test_gallery_csp_adds_vk_image_domains_only_on_profile_pages():
                            if d.strip().startswith("img-src "))
             assert ("https://*.userapi.com" in img_src) == (index < 2)
             assert "connect-src 'self'" in res.headers["content-security-policy"]
+
+
+@pytest.mark.asyncio
+async def test_vk_access_key_requires_anonymous_image_and_never_relaxes_other_private_flags():
+    checks = []
+    items = [attachment(index=17, image=IMAGE + "&access_key=hidden"),
+             attachment(index=18, image="https://sun.example.userapi.com/missing.jpg"),
+             attachment(index=19, image="https://sun.example.userapi.com/redirect.jpg"),
+             attachment(index=20, private=True, image="https://sun.example.userapi.com/private.jpg")]
+    for item in items:
+        item["photo"]["access_key"] = "never-forward-this"
+    post = {"owner_id": -234, "id": 7, "from_id": 101, "post_type": "post", "attachments": items}
+
+    def handle(request):
+        if request.url.path.endswith("groups.getById"):
+            return httpx.Response(200, json={"response": {"groups": [{"id": 234, "is_closed": 0}]}})
+        if request.url.path.endswith("wall.getById"):
+            return httpx.Response(200, json={"response": {"items": [post]}})
+        checks.append(request.url.path)
+        assert request.method == "GET" and request.headers["range"] == "bytes=0-31"
+        assert not {"authorization", "cookie", "referer"}.intersection(request.headers)
+        assert "access_key" not in request.url.params
+        if request.url.path == "/work.jpg":
+            return httpx.Response(206, headers={"content-type": "image/jpeg"})
+        if request.url.path == "/redirect.jpg":
+            return httpx.Response(302, headers={"location": "https://outside.invalid/private"})
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle),
+                                 cookies={"session": "never-send"}) as http:
+        assert await gallery.vk_gallery_references(http, SOURCE, "personal", 101, "test") == [(IMAGE, TARGET)]
+        assert set(checks) == {"/work.jpg", "/missing.jpg", "/redirect.jpg"}
+        checks.clear()
+        post["access_key"] = "private-post"
+        assert await gallery.vk_gallery_references(http, SOURCE, "personal", 101, "test") == []
+        assert not checks

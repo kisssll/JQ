@@ -41,12 +41,15 @@ def first_object(items):
     return items[0] if isinstance(items, list) and len(items) == 1 and isinstance(items[0], dict) else {}
 
 
-def _photo_sizes(post):
+def _photo_sizes(post, *, include_keyed=False):
+    private_fields = PRIVATE_POST_FIELDS if not include_keyed else tuple(
+        field for field in PRIVATE_POST_FIELDS if field != "access_key"
+    )
     attachments = post.get("attachments")
     for item in attachments if isinstance(attachments, list) else ():
         photo = item.get("photo") if isinstance(item, dict) and item.get("type") == "photo" else None
         if (not isinstance(photo, dict) or photo.get("can_view") in (False, 0)
-                or any(photo.get(field) for field in PRIVATE_POST_FIELDS)):
+                or any(photo.get(field) for field in private_fields)):
             continue
         sizes = photo.get("sizes")
         if not isinstance(sizes, list):
@@ -88,13 +91,15 @@ def is_vk_target(url):
     return isinstance(url, str) and bool(_PUBLIC_PHOTO.fullmatch(url) or PUBLIC_WALL_POST.fullmatch(url))
 
 
-def photo_references(post, source_url):
+def photo_references(post, source_url, *, public_keyed_images=frozenset()):
     """Предпросмотр из CDN, переход на фотографию или исходный пост VK."""
     if not isinstance(source_url, str) or not PUBLIC_WALL_POST.fullmatch(source_url):
         return []
     references, seen = [], set()
-    for photo, choices in _photo_sizes(post):
-        image = next((url for size in choices if (url := public_image_url(size["url"]))), None)
+    for photo, choices in _photo_sizes(post, include_keyed=bool(public_keyed_images)):
+        keyed = bool(photo.get("access_key"))
+        image = next((url for size in choices if (url := public_image_url(size["url"]))
+                      and (not keyed or url in public_keyed_images)), None)
         if not image or image in seen:
             continue
         target = source_url
@@ -151,9 +156,43 @@ async def vk_gallery(http, source_url, vk_kind, vk_id, token):
     return list(dict.fromkeys(image for image in images if image))
 
 
+async def public_cdn_preview(http, image):
+    """Проверяем анонимные заголовки CDN; не используем ключ и не читаем тело."""
+    if not image or public_image_url(image) != image:
+        return False
+    try:
+        # Не наследуем cookies, авторизацию или Referer клиента API.
+        request = httpx.Request("GET", image, headers={"Range": "bytes=0-31"})
+        response = await http.send(request, stream=True, auth=None, follow_redirects=False)
+        try:
+            content_type = response.headers.get("content-type", "").partition(";")[0].strip().lower()
+            return response.status_code in {200, 206} and content_type in {
+                "image/jpeg", "image/png", "image/webp", "image/gif", "image/avif",
+            }
+        finally:
+            await response.aclose()
+    except (httpx.HTTPError, ValueError):
+        return False
+
+
+async def checked_photo_references(http, post, source_url):
+    probes = []
+    for photo, choices in _photo_sizes(post, include_keyed=True):
+        if not photo.get("access_key"):
+            continue
+        image = next((url for size in choices if (url := public_image_url(size["url"]))), None)
+        if image and image not in probes:
+            probes.append(image)
+        if len(probes) == MAX_PHOTOS:
+            break
+    checks = await asyncio.gather(*(public_cdn_preview(http, image) for image in probes))
+    accepted = {image for image, ok in zip(probes, checks) if ok}
+    return photo_references(post, source_url, public_keyed_images=accepted)
+
+
 async def vk_gallery_references(http, source_url, vk_kind, vk_id, token):
     post = await _verified_vk_post(http, source_url, vk_kind, vk_id, token)
-    return photo_references(post, source_url) if post else []
+    return await checked_photo_references(http, post, source_url) if post else []
 
 
 def photo_entries(card):
