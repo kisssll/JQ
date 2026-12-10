@@ -193,11 +193,17 @@ async def test_filter_city_allocates_only_matching_and_preserves_active_batch(db
     await process_update(bot, update(1, 8188, "/start", command=True), db_session)
     assert "daily_filter" in callback_values(bot.sent[-1][2]["reply_markup"])
     await process_update(bot, update(2, 8188, "daily_filter"), db_session)
-    assert "/city Томск" in bot.edited[-1][1]
-    await process_update(bot, update(3, 8188, "/city тОМСК", command=True), db_session)
+    assert {"daily_filter_city", "daily_filter_public"} <= callback_values(bot.edited[-1][2]["reply_markup"])
+    await process_update(bot, update(3, 8188, "daily_filter_city"), db_session)
+    assert bot.sent[-1][2]["reply_markup"].force_reply is True
+    from aiogram.types import Update
+    event = update(4, 8188, "тОМСК", command=True, reply_to=bot.prompt_id).model_dump(by_alias=True)
+    event["message"]["reply_to_message"]["text"] = bot.sent[-1][1]
+    event["message"]["reply_to_message"]["from"] = {"id": bot.id, "is_bot": True, "first_name": "Витрина"}
+    await process_update(bot, Update.model_validate(event), db_session)
     assert "карточка 1/1" in bot.sent[-1][1]
     assert "Томск" in bot.sent[-1][1]
-    await process_update(bot, update(4, 8188, "/city Новосибирск", command=True), db_session)
+    await process_update(bot, update(5, 8188, "/city Новосибирск", command=True), db_session)
     assert "Доступно по фильтру: 1." in bot.sent[-1][1]
     assert "Томск" in bot.sent[-1][1]
     async with db_session() as db:

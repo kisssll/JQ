@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 import re
 
-from aiogram.types import CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
+from aiogram.types import CopyTextButton, ForceReply, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 from fastapi import HTTPException
 from redis.exceptions import RedisError
 from sqlalchemy import func, select
@@ -61,7 +61,7 @@ def start_markup():
 @dataclass
 class Reply:
     text: str
-    markup: InlineKeyboardMarkup
+    markup: InlineKeyboardMarkup | ForceReply
     unauthorized: bool = False
     actor_id: int | None = None
     prompt_nonce: str | None = None
@@ -499,14 +499,18 @@ def daily_menu():
                     callback("Фильтр очереди", "daily_filter"))
 
 
-def daily_filter_reply():
-    return Reply("Фильтр готовой очереди.\n"
-                 "По городу: /city Томск\n"
-                 "По паблику: /public https://vk.ru/public123 (или ссылка на его пост).\n"
-                 "Без открытой пачки бот возьмёт до 50 совпадений. "
-                 "Если обзор не завершён, покажет число доступных совпадений и сохранит вашу пачку.",
-                 keyboard(callback("Назад", "refresh")))
+FILTER_PROMPTS = {
+    "/city": "Ответьте на это сообщение названием города, например Томск.",
+    "/public": "Ответьте на это сообщение ссылкой на паблик ВК или на пост из него.",
+}
 
+
+def daily_filter_reply():
+    return Reply("Фильтр готовой очереди. Выберите, что хотите отобрать. "
+                 "Если обзор не завершён, бот покажет число доступных совпадений и сохранит вашу пачку.",
+                 keyboard(callback("По городу", "daily_filter_city"),
+                          callback("По паблику ВК", "daily_filter_public"),
+                          callback("Назад", "refresh")))
 
 async def apply_daily_filter(db, user, command, argument):
     if not argument:
@@ -564,7 +568,7 @@ async def daily_card(db, user, pair=None, *, notice=""):
     return Reply(summary(card, f"{position}\n{notice}"), keyboard(*buttons))
 
 
-async def daily_input(db, user, message, pending):
+async def daily_input(db, user, message, pending, *, bot_id=None):
     raw = (message.text or "").strip()
     parts = raw.split(maxsplit=1)
     command = parts[0].lower().split("@", 1)[0] if parts else ""
@@ -572,6 +576,12 @@ async def daily_input(db, user, message, pending):
         return await apply_daily_filter(db, user, command, parts[1] if len(parts) == 2 else "")
     if command in {"/start", "/status"}:
         return await daily_card(db, user)
+    original = message.reply_to_message
+    author = original.from_user if original else None
+    if bot_id is not None and author and author.is_bot and author.id == bot_id:
+        for filter_command, prompt in FILTER_PROMPTS.items():
+            if original.text == prompt:
+                return await apply_daily_filter(db, user, filter_command, raw)
     if not pending or pending.kind == "name" or not raw or raw.startswith("/"):
         return None
     original = message.reply_to_message
@@ -610,6 +620,10 @@ async def daily_callback(db, user, query, pending):
     command, *args = (query.data or "").split(":")
     if command == "daily_filter":
         return daily_filter_reply()
+    if command in {"daily_filter_city", "daily_filter_public"} and not args:
+        key = "/city" if command.endswith("_city") else "/public"
+        placeholder = "Название города" if key == "/city" else "Ссылка ВКонтакте"
+        return Reply(FILTER_PROMPTS[key], ForceReply(force_reply=True, input_field_placeholder=placeholder))
     if command == "daily":
         if pending:
             await db.delete(pending)
@@ -679,7 +693,7 @@ async def daily_callback(db, user, query, pending):
     return await daily_card(db, user)
 
 
-async def prepare_reply(db, update, load_photo=None):
+async def prepare_reply(db, update, load_photo=None, *, bot_id=None):
     query = update.callback_query
     message = query.message if query else update.message
     sender = query.from_user if query else getattr(message, "from_user", None)
@@ -703,7 +717,7 @@ async def prepare_reply(db, update, load_photo=None):
         try:
             if query:
                 return await daily_callback(db, reviewer, query, pending)
-            return await daily_input(db, reviewer, message, pending)
+            return await daily_input(db, reviewer, message, pending, bot_id=bot_id)
         except (HTTPException, ValueError, IndexError):
             return await daily_card(db, reviewer, notice="Действие больше недоступно. Проверьте текущую карточку.")
     user = await catalog.telegram_moderator(db, sender.id, message.chat.id)

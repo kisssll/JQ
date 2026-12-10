@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 
 from aiogram import Bot
 from aiogram.client.session.aiohttp import AiohttpSession
+from aiogram.types import ForceReply
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
 from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import insert
@@ -30,7 +31,7 @@ async def process_update(bot, update, sessions=AsyncSessionLocal):
         cursor = await db.get(ExternalBotCursor, bot.id, with_for_update=True)
         if update.update_id < cursor.offset:
             return
-        reply = await prepare_reply(db, update, lambda attachment: receive_photo(bot, attachment))
+        reply = await prepare_reply(db, update, lambda attachment: receive_photo(bot, attachment), bot_id=bot.id)
         cursor.offset = update.update_id + 1
         await db.commit()
     cq = update.callback_query
@@ -44,7 +45,7 @@ async def process_update(bot, update, sessions=AsyncSessionLocal):
     if not reply or reply.unauthorized:
         return
     chat_id = cq.message.chat.id if cq else update.message.chat.id
-    if cq and not reply.prompt_nonce:
+    if cq and not reply.prompt_nonce and not isinstance(reply.markup, ForceReply):
         try:
             await edit_card_message(bot, reply, chat_id, cq.message.message_id)
             return
