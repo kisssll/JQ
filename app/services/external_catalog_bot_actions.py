@@ -16,6 +16,7 @@ from app.services import external_catalog_gallery as gallery
 from app.services import external_catalog_photos as photos
 from app.services import external_catalog_operator as op_review
 from app.services import external_catalog_operator_notice as op_notice
+from app.services import external_catalog_queue_filter as queue_filter
 from app.services import external_catalog_telegram as tg
 from app.services import external_catalog_training as training
 from app.web.service_categories import slug_to_label
@@ -494,7 +495,35 @@ async def training_callback(db, sender, data):
 
 
 def daily_menu():
-    return keyboard(callback("Начать дневной обзор / Продолжить", "daily"))
+    return keyboard(callback("Начать дневной обзор / Продолжить", "daily"),
+                    callback("Фильтр очереди", "daily_filter"))
+
+
+def daily_filter_reply():
+    return Reply("Фильтр готовой очереди.\n"
+                 "По городу: /city Томск\n"
+                 "По паблику: /public https://vk.ru/public123 (или ссылка на его пост).\n"
+                 "Без открытой пачки бот возьмёт до 50 совпадений. "
+                 "Если обзор не завершён, покажет число доступных совпадений и сохранит вашу пачку.",
+                 keyboard(callback("Назад", "refresh")))
+
+
+async def apply_daily_filter(db, user, command, argument):
+    if not argument:
+        return daily_filter_reply()
+    kind = "city" if command == "/city" else "public"
+    try:
+        key = queue_filter.city_key(argument) if kind == "city" else await queue_filter.public_id(argument)
+    except HTTPException as error:
+        return Reply(str(error.detail), daily_menu())
+    pair, available = await op_review.filtered_batch(db, user, queue_filter.criterion(kind, key))
+    if available is not None:
+        return await daily_card(db, user, pair, notice=(
+            f"Доступно по фильтру: {available}. Текущая пачка сохранена. "
+            "Чтобы взять пачку по фильтру, завершите обзор и повторите команду."))
+    if not pair:
+        return Reply("По этому фильтру нет свободных черновиков.", daily_menu())
+    return await daily_card(db, user, pair, notice="Пачка из готовой очереди по фильтру.")
 
 
 async def daily_card(db, user, pair=None, *, notice=""):
@@ -528,6 +557,7 @@ async def daily_card(db, user, pair=None, *, notice=""):
         callback("Изменить", f"daily_edit:{stamp}"),
         callback("Опубликовать", f"daily_publish:{stamp}"),
         callback("Забраковать", f"daily_skip:{stamp}"),
+        callback("Фильтр очереди", "daily_filter"),
     ]
     if not card.synthetic and card.source_url.startswith("https://vk.com/wall"):
         buttons.insert(1, InlineKeyboardButton(text="Последний найденный пост в VK", url=card.source_url))
@@ -536,7 +566,11 @@ async def daily_card(db, user, pair=None, *, notice=""):
 
 async def daily_input(db, user, message, pending):
     raw = (message.text or "").strip()
-    if raw.split(maxsplit=1)[:1] == ["/start"] or raw.split(maxsplit=1)[:1] == ["/status"]:
+    parts = raw.split(maxsplit=1)
+    command = parts[0].lower().split("@", 1)[0] if parts else ""
+    if command in {"/city", "/public"}:
+        return await apply_daily_filter(db, user, command, parts[1] if len(parts) == 2 else "")
+    if command in {"/start", "/status"}:
         return await daily_card(db, user)
     if not pending or pending.kind == "name" or not raw or raw.startswith("/"):
         return None
@@ -574,6 +608,8 @@ async def daily_input(db, user, message, pending):
 
 async def daily_callback(db, user, query, pending):
     command, *args = (query.data or "").split(":")
+    if command == "daily_filter":
+        return daily_filter_reply()
     if command == "daily":
         if pending:
             await db.delete(pending)

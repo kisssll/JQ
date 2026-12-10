@@ -49,6 +49,17 @@ async def lock_operator(db, actor_id):
     await db.execute(select(func.pg_advisory_xact_lock(REVIEW_LOCK_NAMESPACE, actor_id)))
 
 
+async def filtered_batch(db, user, criterion):
+    require_operator(user)
+    await lock_operator(db, user.id)
+    pair = await current(db, user)
+    candidates = open_cards().where(criterion)
+    if pair:
+        count = await db.scalar(select(func.count()).select_from(candidates.order_by(None).subquery()))
+        return pair, count
+    return await allocate_batch(db, user, candidates), None
+
+
 async def start_batch(db, user):
     require_operator(user)
     # Две команды одного оператора не открывают две пачки одновременно.
@@ -56,7 +67,11 @@ async def start_batch(db, user):
     pair = await current(db, user)
     if pair:
         return pair
-    cards = (await db.scalars(open_cards().order_by(
+    return await allocate_batch(db, user, open_cards())
+
+
+async def allocate_batch(db, user, candidates):
+    cards = (await db.scalars(candidates.order_by(
         ExternalCard.lead_finder_touched.desc(), ExternalCard.announced_on.desc(), ExternalCard.id,
     ).limit(BATCH_SIZE).with_for_update(skip_locked=True))).all()
     if not cards:

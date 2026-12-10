@@ -177,3 +177,76 @@ def test_telegram_link_uses_dedicated_signing_key(monkeypatch):
     assert scoped != default
     assert scoped == tg._link_signature("source.1.1.0", 1)
     assert scoped != tg._link_signature("source.1.1.0", 2)
+
+async def test_filter_city_allocates_only_matching_and_preserves_active_batch(db_session, operator_settings, monkeypatch):
+    async with db_session() as db:
+        user = User(phone="+79992570129", hashed_password="synthetic", full_name="Вымышленный оператор")
+        db.add(user)
+        await db.flush()
+        monkeypatch.setattr(settings, "EXTERNAL_CATALOG_REVIEW_OPERATORS", {8188: user.id})
+        await catalog.import_candidates(db, [catalog.Candidate.model_validate(candidate(
+            FIRST_VK + 8100 + i, lead_finder_review=True, city=city,
+        )) for i, city in enumerate(("Томск", "Новосибирск"))])
+        await db.commit()
+    bot = TelegramAPI()
+    bot.id = 788
+    await process_update(bot, update(1, 8188, "/start", command=True), db_session)
+    assert "daily_filter" in callback_values(bot.sent[-1][2]["reply_markup"])
+    await process_update(bot, update(2, 8188, "daily_filter"), db_session)
+    assert "/city Томск" in bot.edited[-1][1]
+    await process_update(bot, update(3, 8188, "/city тОМСК", command=True), db_session)
+    assert "карточка 1/1" in bot.sent[-1][1]
+    assert "Томск" in bot.sent[-1][1]
+    await process_update(bot, update(4, 8188, "/city Новосибирск", command=True), db_session)
+    assert "Доступно по фильтру: 1." in bot.sent[-1][1]
+    assert "Томск" in bot.sent[-1][1]
+    async with db_session() as db:
+        assignments = (await db.scalars(select(ExternalOperatorReview))).all()
+        assert len(assignments) == 1
+        assert (await db.get(ExternalCard, assignments[0].card_id)).city == "Томск"
+
+
+async def test_filter_source_public_not_candidate_id(db_session, operator_settings, monkeypatch):
+    async with db_session() as db:
+        user = User(phone="+79992570128", hashed_password="synthetic", full_name="Вымышленный оператор")
+        db.add(user)
+        await db.flush()
+        monkeypatch.setattr(settings, "EXTERNAL_CATALOG_REVIEW_OPERATORS", {8187: user.id})
+        cards = await catalog.import_candidates(db, [catalog.Candidate.model_validate(candidate(
+            FIRST_VK + 8200 + i, lead_finder_review=True,
+        )) for i in range(3)])
+        for row, url in zip(cards, ("https://vk.com/wall-123_10", "https://vk.com/wall-1234_10",
+                                    "https://vk.com/wall-123a10")):
+            (await db.get(ExternalCard, row["id"])).source_url = url
+        await db.commit()
+    bot = TelegramAPI()
+    bot.id = 789
+    await process_update(bot, update(1, 8187, "/public https://vk.ru/wall-123_99", command=True), db_session)
+    assert "карточка 1/1" in bot.sent[-1][1]
+    async with db_session() as db:
+        assignments = (await db.scalars(select(ExternalOperatorReview))).all()
+        assert [row.card_id for row in assignments] == [cards[0]["id"]]
+
+
+async def test_public_filter_resolves_only_vk_alias(monkeypatch):
+    from app.services import external_catalog_queue_filter as queue_filter
+    monkeypatch.setattr(settings, "EXTERNAL_CATALOG_VK_TOKEN", "test-token")
+    seen = []
+
+    class Client:
+        def __init__(self, **options):
+            assert options["follow_redirects"] is False
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *_):
+            pass
+        async def post(self, url, data):
+            seen.append((url, data["group_id"]))
+            from httpx import Response, Request
+            return Response(200, request=Request("POST", url), json={"response": {"groups": [{"id": 913}]}})
+
+    monkeypatch.setattr(queue_filter.httpx, "AsyncClient", Client)
+    with pytest.raises(HTTPException):
+        await queue_filter.public_id("https://vk.ru.example.org/beauty")
+    assert await queue_filter.public_id("vk.ru/beauty") == 913
+    assert seen == [("https://api.vk.com/method/groups.getById", "beauty")]
