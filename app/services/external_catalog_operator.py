@@ -1,10 +1,11 @@
 """Пачки и переходы дневного обзора; уведомления отправляет человек."""
 
 from fastapi import HTTPException
-from sqlalchemy import exists, func, select
+from sqlalchemy import case, exists, func, select
+from sqlalchemy.dialects.postgresql import insert
 
 from app.core.config import settings
-from app.models.external_catalog import ExternalCard, ExternalOperatorReview
+from app.models.external_catalog import ExternalBotDesk, ExternalCard, ExternalOperatorReview
 from app.services import external_catalog as catalog
 
 ACTIVE = ("review", "notify")
@@ -29,35 +30,96 @@ def open_cards():
     return stmt
 
 
-async def current(db, user):
-    require_operator(user)
-    rows = (await db.execute(select(ExternalOperatorReview, ExternalCard).join(ExternalCard).where(
+def live_reviews(user):
+    return select(ExternalOperatorReview, ExternalCard).join(ExternalCard).where(
         ExternalOperatorReview.actor_id == user.id,
         ExternalOperatorReview.state.in_(ACTIVE),
-    ).order_by(ExternalOperatorReview.batch, ExternalOperatorReview.position))).all()
+    )
+
+
+async def current(db, user):
+    require_operator(user)
+    # Указатель хранится в БД: при перезапуске не теряем выбранную пачку.
+    anchor = (select(ExternalOperatorReview.batch).join(
+        ExternalBotDesk, ExternalBotDesk.card_id == ExternalOperatorReview.card_id,
+    ).where(ExternalBotDesk.actor_id == user.id, ExternalOperatorReview.actor_id == user.id)
+        .correlate(None).scalar_subquery())
+    rows = (await db.execute(live_reviews(user).order_by(
+        case((ExternalOperatorReview.state == "notify", 0), else_=1),
+        case((ExternalOperatorReview.batch == anchor, 0), else_=1),
+        ExternalOperatorReview.batch, ExternalOperatorReview.position,
+    ))).all()
     for review, card in rows:
         wanted = "draft" if review.state == "review" else "published"
         if catalog.in_pilot(card) and card.status == wanted:
             return review, card
-        if card.status != wanted:
-            review.state = "closed"
     return None
 
 
 async def lock_operator(db, actor_id):
     # Позволяем поллеру читать только id/is_active, без права UPDATE на users.
-    await db.execute(select(func.pg_advisory_xact_lock(REVIEW_LOCK_NAMESPACE, actor_id)))
+    await db.scalar(select(func.pg_advisory_xact_lock(REVIEW_LOCK_NAMESPACE, actor_id)))
 
 
-async def filtered_batch(db, user, criterion):
+def ordered_candidates(stmt):
+    return stmt.order_by(ExternalCard.lead_finder_touched.desc(), ExternalCard.announced_on.desc(), ExternalCard.id)
+
+
+async def queue_preview(db, user, criterion=None, page=0, size=10):
+    require_operator(user)
+    stmt = open_cards()
+    if criterion is not None:
+        stmt = stmt.where(criterion)
+    count = await db.scalar(select(func.count()).select_from(stmt.subquery()))
+    page = min(page, max(0, (min(count, BATCH_SIZE) - 1) // size))
+    cards = (await db.scalars(ordered_candidates(stmt).offset(page * size).limit(size))).all()
+    return count, cards, page
+
+
+async def unfinished_batches(db, user):
+    require_operator(user)
+    rows = (await db.execute(live_reviews(user).order_by(
+        ExternalOperatorReview.batch, ExternalOperatorReview.position,
+    ))).all()
+    batches = {}
+    for review, card in rows:
+        if not catalog.in_pilot(card) or card.status != ("draft" if review.state == "review" else "published"):
+            continue
+        if review.batch not in batches:
+            batches[review.batch] = [review, card, 0]
+        batches[review.batch][2] += 1
+    return batches
+
+
+async def select_batch(db, user, pair):
+    row = insert(ExternalBotDesk).values(actor_id=user.id, card_id=pair[1].id)
+    await db.execute(row.on_conflict_do_update(
+        index_elements=[ExternalBotDesk.actor_id], set_={"card_id": row.excluded.card_id},
+    ))
+
+
+async def switch_batch(db, user, expected, *, criterion=None, batch=None):
     require_operator(user)
     await lock_operator(db, user.id)
-    pair = await current(db, user)
-    candidates = open_cards().where(criterion)
-    if pair:
-        count = await db.scalar(select(func.count()).select_from(candidates.order_by(None).subquery()))
-        return pair, count
-    return await allocate_batch(db, user, candidates), None
+    previous = await current(db, user)
+    if (previous[0].batch if previous else 0) != expected:
+        return None, "Текущая пачка изменилась. Откройте очередь заново."
+    if previous and previous[0].state == "notify":
+        return None, "Сначала отметьте уведомление или снимите опубликованную анкету."
+    if batch is not None:
+        saved = (await unfinished_batches(db, user)).get(batch)
+        if not saved:
+            return None, "Пачка больше недоступна."
+        pair = tuple(saved[:2])
+    else:
+        stmt = open_cards()
+        if criterion is not None:
+            stmt = stmt.where(criterion)
+        pair = await allocate_batch(db, user, stmt)
+        if not pair:
+            return None, "Свободных анкет больше нет. Текущая пачка не изменилась."
+    await select_batch(db, user, pair)
+    return pair, ""
 
 
 async def start_batch(db, user):
@@ -71,9 +133,7 @@ async def start_batch(db, user):
 
 
 async def allocate_batch(db, user, candidates):
-    cards = (await db.scalars(candidates.order_by(
-        ExternalCard.lead_finder_touched.desc(), ExternalCard.announced_on.desc(), ExternalCard.id,
-    ).limit(BATCH_SIZE).with_for_update(skip_locked=True))).all()
+    cards = (await db.scalars(ordered_candidates(candidates).limit(BATCH_SIZE).with_for_update(skip_locked=True))).all()
     if not cards:
         return None
     batch = (await db.scalar(select(func.max(ExternalOperatorReview.batch))

@@ -158,6 +158,8 @@ async def show_input(db, user, card, kind, message_id, ticket_id=None, *, prompt
 async def accept_input(db, user, message, pending, load_photo):
     raw = (message.text or "").strip()
     command = raw.partition(" ")[0].split("@")[0]
+    if command == "/queue":
+        return await queue_reply(db, user)
     if command in {"/start", "/status"}:
         return Reply(await digest(db), start_markup())
     if command == "/card":
@@ -496,7 +498,9 @@ async def training_callback(db, sender, data):
 
 def daily_menu():
     return keyboard(callback("Начать дневной обзор / Продолжить", "daily"),
-                    callback("Фильтр очереди", "daily_filter"))
+                    callback("Посмотреть очередь", "daily_queue"),
+                    callback("Фильтр очереди", "daily_filter"),
+                    callback("Мои пачки", "daily_batches"))
 
 
 FILTER_PROMPTS = {
@@ -506,11 +510,11 @@ FILTER_PROMPTS = {
 
 
 def daily_filter_reply():
-    return Reply("Фильтр готовой очереди. Выберите, что хотите отобрать. "
-                 "Если обзор не завершён, бот покажет число доступных совпадений и сохранит вашу пачку.",
+    return Reply("Фильтр готовой очереди. Сначала бот покажет список, не меняя вашу пачку.",
                  keyboard(callback("По городу", "daily_filter_city"),
                           callback("По паблику ВК", "daily_filter_public"),
                           callback("Назад", "refresh")))
+
 
 async def apply_daily_filter(db, user, command, argument):
     if not argument:
@@ -520,14 +524,82 @@ async def apply_daily_filter(db, user, command, argument):
         key = queue_filter.city_key(argument) if kind == "city" else await queue_filter.public_id(argument)
     except HTTPException as error:
         return Reply(str(error.detail), daily_menu())
-    pair, available = await op_review.filtered_batch(db, user, queue_filter.criterion(kind, key))
-    if available is not None:
-        return await daily_card(db, user, pair, notice=(
-            f"Доступно по фильтру: {available}. Текущая пачка сохранена. "
-            "Чтобы взять пачку по фильтру, завершите обзор и повторите команду."))
-    if not pair:
-        return Reply("По этому фильтру нет свободных черновиков.", daily_menu())
-    return await daily_card(db, user, pair, notice="Пачка из готовой очереди по фильтру.")
+    return await queue_reply(db, user, kind, key)
+
+
+def queue_card_label(card):
+    fields = [f"№{card.id}", card.city, slug_to_label(card.category)]
+    if card.kind == "organization":
+        fields.append(card.name)
+    return " · ".join(" ".join(str(value).split())[:65] for value in fields if value)
+
+
+async def queue_reply(db, user, kind="all", key=None, *, anchor=0, version=0, page=0):
+    criterion = None if kind == "all" else queue_filter.criterion(kind, key)
+    count, cards, page = await op_review.queue_preview(db, user, criterion, page)
+    current = await op_review.current(db, user)
+    expected = current[0].batch if current else 0
+    if kind == "city" and cards and not anchor:
+        anchor, version = cards[0].id, cards[0].version
+    elif kind == "public":
+        anchor = key
+    scope = f": {key}" if kind == "city" else ""
+    lines = [f"Готовая очередь{scope}", f"Свободных анкет: {count}."]
+    buttons = []
+    if cards:
+        lines.append(f"Показаны {page * 10 + 1}–{page * 10 + len(cards)} из первых {min(count, 50)}.")
+        lines.extend(queue_card_label(card) for card in cards)
+        stamp = f"{kind}:{anchor}:{version}"
+        if not current or current[0].state != "notify":
+            label = "Отложить текущую и взять эту пачку" if current else "Взять эту пачку"
+            buttons.append(callback(label, f"qt:{stamp}:{expected}"))
+        else:
+            lines.append("Перед переключением завершите уведомление по опубликованной анкете.")
+        if page:
+            buttons.append(callback("← Предыдущие", f"qp:{stamp}:{page - 1}"))
+        if (page + 1) * 10 < min(count, 50):
+            buttons.append(callback("Следующие →", f"qp:{stamp}:{page + 1}"))
+    else:
+        lines.append("Из ВК новые объявления здесь не загружаются.")
+    if current:
+        lines.append(f"Текущая пачка №{expected} не изменена.")
+    buttons.extend((callback("Фильтр очереди", "daily_filter"), callback("Мои пачки", "daily_batches"),
+                    callback("К текущей карточке", "refresh")))
+    return Reply("\n".join(lines), keyboard(*buttons))
+
+
+async def callback_queue_key(db, kind, anchor, version):
+    if kind == "city":
+        card = await db.get(ExternalCard, positive_int(anchor))
+        if (not card or not catalog.in_pilot(card) or not card.lead_finder_review
+                or card.version != positive_int(version)):
+            raise HTTPException(409, "Фильтр устарел")
+        return queue_filter.city_key(card.city)
+    if kind == "public" and anchor.isascii() and anchor.isdecimal() and 0 < int(anchor) < 9_000_000_000_000_000_000:
+        return int(anchor)
+    if kind == "all" and anchor == version == "0":
+        return None
+    raise HTTPException(422, "Фильтр недоступен")
+
+
+async def batch_list(db, user, page=0):
+    current = await op_review.current(db, user)
+    expected = current[0].batch if current else 0
+    batches = list((await op_review.unfinished_batches(db, user)).items())
+    buttons, lines = [], ["Мои незавершённые пачки"]
+    if not batches:
+        lines.append("Нет незавершённых пачек.")
+    for batch, (review, card, remaining) in batches[page * 8:(page + 1) * 8]:
+        label = "текущая" if batch == expected else "отложена"
+        lines.append(f"№{batch} · {label} · осталось {remaining} · {queue_card_label(card)}")
+        if batch != expected and (not current or current[0].state != "notify"):
+            buttons.append(callback(f"Вернуться к пачке №{batch}", f"qb:{batch}:{expected}"))
+    if page:
+        buttons.append(callback("← Предыдущие пачки", f"daily_batches:{page - 1}"))
+    if (page + 1) * 8 < len(batches):
+        buttons.append(callback("Следующие пачки →", f"daily_batches:{page + 1}"))
+    buttons.extend((callback("Посмотреть очередь", "daily_queue"), callback("К текущей карточке", "refresh")))
+    return Reply("\n".join(lines), keyboard(*buttons))
 
 
 async def daily_card(db, user, pair=None, *, notice=""):
@@ -561,7 +633,9 @@ async def daily_card(db, user, pair=None, *, notice=""):
         callback("Изменить", f"daily_edit:{stamp}"),
         callback("Опубликовать", f"daily_publish:{stamp}"),
         callback("Забраковать", f"daily_skip:{stamp}"),
+        callback("Посмотреть очередь", "daily_queue"),
         callback("Фильтр очереди", "daily_filter"),
+        callback("Мои пачки", "daily_batches"),
     ]
     if not card.synthetic and card.source_url.startswith("https://vk.com/wall"):
         buttons.insert(1, InlineKeyboardButton(text="Последний найденный пост в VK", url=card.source_url))
@@ -618,6 +692,26 @@ async def daily_input(db, user, message, pending, *, bot_id=None):
 
 async def daily_callback(db, user, query, pending):
     command, *args = (query.data or "").split(":")
+    if command == "daily_queue" and not args:
+        return await queue_reply(db, user)
+    if command == "daily_batches" and len(args) <= 1:
+        return await batch_list(db, user, max(0, int(args[0])) if args else 0)
+    if command in {"qp", "qt"} and len(args) == 4:
+        kind, anchor, version, position = args
+        key = await callback_queue_key(db, kind, anchor, version)
+        if command == "qp":
+            return await queue_reply(db, user, kind, key, anchor=int(anchor), version=int(version),
+                                     page=max(0, int(position)))
+        criterion = None if kind == "all" else queue_filter.criterion(kind, key)
+        pair, error = await op_review.switch_batch(db, user, int(position), criterion=criterion)
+        if pair and pending:
+            await db.delete(pending)
+        return await daily_card(db, user, pair, notice=error or "Открыта новая пачка из очереди.")
+    if command == "qb" and len(args) == 2:
+        pair, error = await op_review.switch_batch(db, user, int(args[1]), batch=positive_int(args[0]))
+        if pair and pending:
+            await db.delete(pending)
+        return await daily_card(db, user, pair, notice=error or "Пачка продолжена с сохранённой позиции.")
     if command == "daily_filter":
         return daily_filter_reply()
     if command in {"daily_filter_city", "daily_filter_public"} and not args:

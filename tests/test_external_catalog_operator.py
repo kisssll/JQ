@@ -178,20 +178,28 @@ def test_telegram_link_uses_dedicated_signing_key(monkeypatch):
     assert scoped == tg._link_signature("source.1.1.0", 1)
     assert scoped != tg._link_signature("source.1.1.0", 2)
 
-async def test_filter_city_allocates_only_matching_and_preserves_active_batch(db_session, operator_settings, monkeypatch):
+async def test_filter_preview_switch_and_resume_saved_position(db_session, operator_settings, monkeypatch):
     async with db_session() as db:
         user = User(phone="+79992570129", hashed_password="synthetic", full_name="Вымышленный оператор")
         db.add(user)
         await db.flush()
-        monkeypatch.setattr(settings, "EXTERNAL_CATALOG_REVIEW_OPERATORS", {8188: user.id})
+        actor_id = user.id
+        monkeypatch.setattr(settings, "EXTERNAL_CATALOG_REVIEW_OPERATORS", {8188: actor_id})
         await catalog.import_candidates(db, [catalog.Candidate.model_validate(candidate(
-            FIRST_VK + 8100 + i, lead_finder_review=True, city=city,
-        )) for i, city in enumerate(("Томск", "Новосибирск"))])
+            FIRST_VK + 8100 + i, lead_finder_review=True, city="Миасс",
+        )) for i in range(52)])
+        await catalog.import_candidates(db, [catalog.Candidate.model_validate(candidate(
+            FIRST_VK + 8200 + i, lead_finder_review=True, city="Томск", announced_on="2026-01-04",
+        )) for i in range(11)])
+        _, first = await op_review.start_batch(db, user)
+        await op_review.transition(db, user, first.id, first.version, "skip", "Не подходит для публикации")
+        review, card = await op_review.current(db, user)
+        original = (review.batch, review.position, card.id)
+        assert original[:2] == (1, 2)
         await db.commit()
     bot = TelegramAPI()
-    bot.id = 788
     await process_update(bot, update(1, 8188, "/start", command=True), db_session)
-    assert "daily_filter" in callback_values(bot.sent[-1][2]["reply_markup"])
+    assert {"daily_queue", "daily_filter", "daily_batches"} <= callback_values(bot.sent[-1][2]["reply_markup"])
     await process_update(bot, update(2, 8188, "daily_filter"), db_session)
     assert {"daily_filter_city", "daily_filter_public"} <= callback_values(bot.edited[-1][2]["reply_markup"])
     await process_update(bot, update(3, 8188, "daily_filter_city"), db_session)
@@ -201,15 +209,53 @@ async def test_filter_city_allocates_only_matching_and_preserves_active_batch(db
     event["message"]["reply_to_message"]["text"] = bot.sent[-1][1]
     event["message"]["reply_to_message"]["from"] = {"id": bot.id, "is_bot": True, "first_name": "Витрина"}
     await process_update(bot, Update.model_validate(event), db_session)
-    assert "карточка 1/1" in bot.sent[-1][1]
-    assert "Томск" in bot.sent[-1][1]
-    await process_update(bot, update(5, 8188, "/city Новосибирск", command=True), db_session)
-    assert "Доступно по фильтру: 1." in bot.sent[-1][1]
-    assert "Томск" in bot.sent[-1][1]
+    assert "Свободных анкет: 11." in bot.sent[-1][1]
+    assert "Текущая пачка №1 не изменена." in bot.sent[-1][1]
+    callbacks = callback_values(bot.sent[-1][2]["reply_markup"])
+    take = next(code for code in callbacks if code and code.startswith("qt:"))
+    page = next(code for code in callbacks if code and code.startswith("qp:"))
+    await process_update(bot, update(5, 8188, page), db_session)
+    assert "Показаны 11–11" in bot.edited[-1][1]
     async with db_session() as db:
+        assert len((await db.scalars(select(ExternalOperatorReview))).all()) == 50
+    await process_update(bot, update(6, 8188, take), db_session)
+    assert "Пачка №2 · карточка 1/11" in bot.edited[-1][1]
+    assert "Томск" in bot.edited[-1][1]
+    await process_update(bot, update(7, 8188, take), db_session)
+    assert "Текущая пачка изменилась." in bot.edited[-1][1]
+    await process_update(bot, update(8, 8188, "daily_batches"), db_session)
+    assert "№1 · отложена · осталось 49" in bot.edited[-1][1]
+    await process_update(bot, update(9, 8188, "qb:1:2"), db_session)
+    assert "Пачка №1 · карточка 2/50" in bot.edited[-1][1]
+    await process_update(bot, update(10, 8188, "/city Омск", command=True), db_session)
+    assert "Свободных анкет: 0." in bot.sent[-1][1]
+    assert not any(code and code.startswith("qt:") for code in callback_values(bot.sent[-1][2]["reply_markup"]))
+    async with db_session() as db:
+        user = await db.get(User, actor_id)
+        review, card = await op_review.current(db, user)
+        assert (review.batch, review.position, card.id) == original
         assignments = (await db.scalars(select(ExternalOperatorReview))).all()
-        assert len(assignments) == 1
-        assert (await db.get(ExternalCard, assignments[0].card_id)).city == "Томск"
+        assert len(assignments) == 61
+        assert sum(row.state == "skipped" for row in assignments) == 1
+        assert not any(row.state in {"notify", "notified"} for row in assignments)
+
+
+async def test_cannot_switch_before_marking_publication_notice(db_session, operator_settings, monkeypatch):
+    async with db_session() as db:
+        user = User(phone="+79992570130", hashed_password="synthetic", full_name="Вымышленный оператор")
+        db.add(user)
+        await db.flush()
+        monkeypatch.setattr(settings, "EXTERNAL_CATALOG_REVIEW_OPERATORS", {8189: user.id})
+        await catalog.import_candidates(db, [catalog.Candidate.model_validate(candidate(
+            FIRST_VK + 8300 + i, lead_finder_review=True,
+        )) for i in range(51)])
+        review, card = await op_review.start_batch(db, user)
+        await op_review.transition(db, user, card.id, card.version, "publish",
+                                   "Тестовое согласие", notice_possible=True)
+        pair, error = await op_review.switch_batch(db, user, review.batch)
+        assert pair is None and "Сначала отметьте уведомление" in error
+        assert (await op_review.current(db, user))[1].id == card.id
+        assert len((await db.scalars(select(ExternalOperatorReview))).all()) == 50
 
 
 async def test_filter_source_public_not_candidate_id(db_session, operator_settings, monkeypatch):
@@ -228,7 +274,10 @@ async def test_filter_source_public_not_candidate_id(db_session, operator_settin
     bot = TelegramAPI()
     bot.id = 789
     await process_update(bot, update(1, 8187, "/public https://vk.ru/wall-123_99", command=True), db_session)
-    assert "карточка 1/1" in bot.sent[-1][1]
+    assert "Свободных анкет: 1." in bot.sent[-1][1]
+    take = next(code for code in callback_values(bot.sent[-1][2]["reply_markup"]) if code and code.startswith("qt:"))
+    await process_update(bot, update(2, 8187, take), db_session)
+    assert "карточка 1/1" in bot.edited[-1][1]
     async with db_session() as db:
         assignments = (await db.scalars(select(ExternalOperatorReview))).all()
         assert [row.card_id for row in assignments] == [cards[0]["id"]]
