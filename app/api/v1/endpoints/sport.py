@@ -644,6 +644,16 @@ async def get_sport_account(
     }
 
 
+async def require_sport_management_access(request: Request, db: AsyncSession, slug: str):
+    organization = await _organization(db, slug, published_only=False)
+    if organization is None:
+        raise HTTPException(status_code=404, detail="Спортивная организация не найдена")
+    user, membership, coach = await _gym_access(request, db, organization.id)
+    if membership is None and coach is None:
+        raise HTTPException(status_code=403, detail="Нет доступа к кабинету этого клуба")
+    return organization, user, membership, coach
+
+
 @router.get("/organizations/{slug}/manage")
 async def get_sport_management(
     request: Request,
@@ -652,13 +662,7 @@ async def get_sport_management(
     include_hidden_plans: bool = False,
     db: AsyncSession = Depends(get_db),
 ):
-    organization = await _organization(db, slug, published_only=False)
-    if organization is None:
-        raise HTTPException(status_code=404, detail="Спортивная организация не найдена")
-    user, membership, coach = await _gym_access(request, db, organization.id)
-    if membership is None and coach is None:
-        raise HTTPException(status_code=403, detail="Нет доступа к кабинету этого клуба")
-
+    organization, user, membership, coach = await require_sport_management_access(request, db, slug)
     permissions = _sport_permissions(membership)
     can_assign_permissions = _can_assign_sport_permissions(membership)
     if membership is not None:

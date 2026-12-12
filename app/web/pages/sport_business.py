@@ -1,9 +1,17 @@
 import html
+from urllib.parse import quote
 
 from app.models.sport import SportOrganization
 from app.web.components.footer import render_footer
 from app.web.components.header import render_header
 from app.web.components.styles import get_base_styles
+
+
+SPARTA_WORKSPACE = "/sport/business/clubs/sparta"
+
+
+def sport_club_admin_path(slug: str) -> str:
+    return SPARTA_WORKSPACE if slug == "sparta" else f"/sport/{quote(slug, safe='')}/admin"
 
 
 def render_sport_business_dashboard_page(
@@ -18,6 +26,7 @@ def render_sport_business_dashboard_page(
     role_labels = {
         "owner": "Владелец",
         "admin": "Администратор",
+        "manager": "Управляющий",
         "trainer": "Тренер",
     }
     cards = "".join(
@@ -34,7 +43,7 @@ def render_sport_business_dashboard_page(
             f'<p class="sport-business-dashboard__rejection">{html.escape(organization.rejection_reason)}</p>'
             if organization.rejection_reason else ""
         )
-        + f'<a class="sport-business-dashboard__link" href="/sport/{html.escape(organization.slug, quote=True)}/admin">'
+        + f'<a class="sport-business-dashboard__link" href="{sport_club_admin_path(organization.slug)}">'
         'Открыть панель клуба →</a>'
         + "</article>"
         for organization, role in organizations

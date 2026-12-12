@@ -1,5 +1,6 @@
 # app/web/views.py
 from app.web.components.escaping import e
+from app.web.pages.sport_business import SPARTA_WORKSPACE
 import html
 from urllib.parse import quote
 from fastapi import APIRouter, Request, Depends, Form
@@ -376,7 +377,7 @@ async def sport_business_dashboard_page(
     db: AsyncSession = Depends(get_db),
 ):
     from app.models.sport import SportCoach, SportGymMember, SportOrganization
-    from app.web.pages.sport_business import render_sport_business_dashboard_page
+    from app.web.pages.sport_business import render_sport_business_dashboard_page, sport_club_admin_path
 
     user = await get_current_user_from_cookie(request, db)
     if user is None:
@@ -412,13 +413,48 @@ async def sport_business_dashboard_page(
         organizations_by_id.setdefault(organization.id, (organization, "trainer"))
     if len(organizations_by_id) == 1:
         organization, _ = next(iter(organizations_by_id.values()))
-        return RedirectResponse(
-            f"/sport/{organization.slug}/admin",
-            status_code=303,
-        )
+        if organization.slug != "sparta" or request.query_params.get("clubs") != "1":
+            return RedirectResponse(sport_club_admin_path(organization.slug), status_code=303)
     return HTMLResponse(content=render_sport_business_dashboard_page(
         user, list(organizations_by_id.values())
     ))
+
+
+@router.get("/sport/sparta/admin", include_in_schema=False)
+@router.get("/sport/sparta/admin/", include_in_schema=False)
+async def old_sparta_admin(request: Request):
+    # В уведомлениях о записи уже сохранены ссылки с date, training и booking.
+    target = SPARTA_WORKSPACE + (f"?{request.url.query}" if request.url.query else "")
+    return RedirectResponse(target, status_code=302, headers={"Cache-Control": "no-store"})
+
+
+@router.get(SPARTA_WORKSPACE, response_class=HTMLResponse, include_in_schema=False)
+async def sparta_business_workspace(request: Request, db: AsyncSession = Depends(get_db)):
+    from fastapi import HTTPException
+
+    from app.api.v1.endpoints.sport import require_sport_management_access
+    from app.services.sport_clock import sport_club_timezone
+    from app.web.pages.sport import render_sport_gym_template
+
+    headers = {"Cache-Control": "private, no-store"}
+    try:
+        organization, _, _, _ = await require_sport_management_access(request, db, "sparta")
+    except HTTPException as error:
+        if error.status_code == 401:
+            target = SPARTA_WORKSPACE + (f"?{request.url.query}" if request.url.query else "")
+            return RedirectResponse(
+                "/sport/login?redirect=" + quote(target, safe=""), status_code=302, headers=headers,
+            )
+        return HTMLResponse(
+            render_status_page(error.status_code, "Кабинет клуба", error.detail, sport=True),
+            status_code=error.status_code, headers=headers,
+        )
+
+    return HTMLResponse(render_sport_gym_template(
+        slug=organization.slug, name=organization.name, city=organization.city,
+        logo_url=organization.logo_url, timezone=sport_club_timezone(organization).key,
+        authenticated=True, admin_workspace=True,
+    ), headers=headers)
 
 
 @router.get("/sport/sparta", response_class=HTMLResponse, include_in_schema=False)

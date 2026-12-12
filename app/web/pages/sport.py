@@ -100,6 +100,7 @@ def render_sport_gym_template(
     timezone: str = "UTC",
     cabinet_return: str | None = None,
     can_open_panel: bool = False,
+    admin_workspace: bool = False,
 ) -> str:
     if slug == "sparta" and name.casefold() == "спарта плюс":
         name = "СПАРТА"
@@ -116,7 +117,10 @@ def render_sport_gym_template(
             title_prefix = title_prefix[:boundary]
         title = title_prefix.rstrip(" ·") + "…"
     safe_title = "Мои тренировки | Руми Спорт" if cabinet_return else html.escape(f"{title} | Руми Спорт")
-    cabinet_meta = '<meta name="robots" content="noindex, nofollow">' if cabinet_return else ""
+    if admin_workspace:
+        safe_title = html.escape(f"Кабинет клуба «{name}» | Руми Спорт")
+    cabinet_meta = '<meta name="robots" content="noindex, nofollow">' if cabinet_return or admin_workspace else ""
+    workspace_attr = ' data-admin-workspace="true"' if admin_workspace else ""
     cabinet_attrs = f' data-cabinet-return="{html.escape(cabinet_return, quote=True)}"' if cabinet_return else ""
     authenticated_attr = "true" if authenticated else "false"
     panel_attr = "true" if can_open_panel else "false"
@@ -129,7 +133,7 @@ def render_sport_gym_template(
         image_url = ""
     club_image_meta = (
         f'<meta name="sport:club-image" content="{html.escape(image_url, quote=True)}">'
-        if image_url and not cabinet_return else ""
+        if image_url and not (cabinet_return or admin_workspace) else ""
     )
     meta_description = _sport_meta_description(name, city, description)
     schema = _sport_organization_schema(
@@ -183,12 +187,12 @@ def render_sport_gym_template(
     <title>{safe_title}</title>
     {cabinet_meta}
     {club_image_meta}
-    {schema}
+    {schema if not admin_workspace else ""}
     {favicon}
     <link rel="stylesheet" href="/static/dist/sport-sparta.css?v={_SPARTA_CSS}">
 </head>
 <body>
-    <div id="root" data-gym-slug="{safe_slug}" data-gym-name="{safe_name_attr}" data-gym-city="{safe_city_attr}" data-gym-logo="{safe_logo_attr}" data-authenticated="{authenticated_attr}" data-can-open-panel="{panel_attr}" data-club-timezone="{html.escape(timezone, quote=True)}"{cabinet_attrs}>{ssr_markup}</div>
+    <div id="root" data-gym-slug="{safe_slug}" data-gym-name="{safe_name_attr}" data-gym-city="{safe_city_attr}" data-gym-logo="{safe_logo_attr}" data-authenticated="{authenticated_attr}" data-can-open-panel="{panel_attr}" data-club-timezone="{html.escape(timezone, quote=True)}"{cabinet_attrs}{workspace_attr}>{ssr_markup if not admin_workspace else ""}</div>
     <script type="module" src="/static/dist/sport-sparta.js?v={_SPARTA_JS}"></script>
 </body>
 </html>"""

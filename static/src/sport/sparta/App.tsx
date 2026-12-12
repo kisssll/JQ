@@ -291,6 +291,7 @@ const GYM_NAME = IS_SPARTA ? "СПАРТА" : APP_ROOT?.dataset.gymName ?? "Сп
 const GYM_CITY = APP_ROOT?.dataset.gymCity ?? "";
 const GYM_LOGO = IS_SPARTA ? `${SPARTA_HOME_PHOTOS}/logo.webp` : APP_ROOT?.dataset.gymLogo || "";
 const APP_BASE_PATH = `/sport/${GYM_SLUG}`;
+const ADMIN_WORKSPACE = APP_ROOT?.dataset.adminWorkspace === "true";
 const CABINET_RETURN = APP_ROOT?.dataset.cabinetReturn;
 const HAS_RUMI_SESSION = APP_ROOT?.dataset.authenticated === "true";
 const CAN_OPEN_PANEL = APP_ROOT?.dataset.canOpenPanel === "true";
@@ -329,10 +330,28 @@ function spartaCabinetSection(section: string, entry = location.pathname + locat
 }
 
 function currentPage(): Page {
+  if (ADMIN_WORKSPACE) return "/admin";
   if (CABINET_RETURN) return "/account";
   const path = (location.pathname.slice(APP_BASE_PATH.length).replace(/\/+$/, "") || "/") as Page;
   return PAGES.includes(path) ? path : "/";
 }
+
+function WorkspaceHeader() {
+  return <header className="sport-workspace-header">
+    <a className="sport-workspace-brand" href="/sport/">
+      <img src="/static/images/rumi-sport-logo.svg" alt="Руми Спорт" width="72" height="40" />
+    </a>
+    <nav className="direction-switch" aria-label="Направление Руми">
+      <a href="/directions/beauty">Красота</a>
+      <a href="/sport/" aria-current="true">Спорт</a>
+    </nav>
+    <nav className="sport-workspace-links" aria-label="Бизнес-кабинет">
+      <a href="/sport/business/dashboard?clubs=1">Ваши клубы</a>
+      <span aria-current="page">Кабинет «Спарты»</span>
+    </nav>
+  </header>;
+}
+
 
 /* ---------------- app ---------------- */
 
@@ -607,8 +626,10 @@ export default function App() {
 
   if (page === "/admin") {
     if (managementState !== "ready" || !managementRole) {
-      const loginHref = `/sport/login?redirect=${encodeURIComponent(`${APP_BASE_PATH}/admin`)}`;
-      return <div className="adm adm-loading-shell">
+      const returnPath = ADMIN_WORKSPACE ? location.pathname + location.search : `${APP_BASE_PATH}/admin`;
+      const loginHref = `/sport/login?redirect=${encodeURIComponent(returnPath)}`;
+      return <>{ADMIN_WORKSPACE && <WorkspaceHeader />}
+      <div className={`adm adm-loading-shell${ADMIN_WORKSPACE ? " adm-workspace" : ""}`}>
         <aside className="adm-side sport-admin-state__header">
           <div className="adm-logo">{GYM_LOGO && <img src={GYM_LOGO} alt="" />}<div>{GYM_NAME}<small>Кабинет клуба</small></div></div>
           <a className="adm-site-link" href={APP_BASE_PATH}>Открыть сайт клуба ↗</a>
@@ -634,9 +655,10 @@ export default function App() {
             <a className="sport-admin-state__link" href={APP_BASE_PATH}>На страницу клуба</a>
           </div>
         </section>
-      </main></div>;
+      </main></div></>;
     }
-    return <Admin key={`${GYM_SLUG}:${managementViewerId}`}
+    return <>{ADMIN_WORKSPACE && <WorkspaceHeader />}
+    <Admin key={`${GYM_SLUG}:${managementViewerId}`}
       bookings={bookings} setBookings={setBookings} bookingCounts={bookingCounts} attention={attention}
       trainings={trainings} setTrainings={setTrainings}
       exceptions={exceptions} setExceptions={setExceptions}
@@ -653,8 +675,11 @@ export default function App() {
         setGyms(catalog.venues.map((item) => ({ id: String(item.id), name: item.name ?? "", address: item.address ?? "", note: item.description ?? "",
           hours: item.hours ?? "", photo: item.photo_url, photos: item.photos, disciplines: updated.map((discipline) => discipline.key) })));
         setPlans(catalog.plans.filter(item => item.is_active !== false).map((item) => ({ ...item, id: item.code ?? "", name: item.name ?? "", price: item.price ?? 0, unit: item.unit ?? "", items: item.items ?? [], featured: item.featured })));
-      }} current={managementDate} onExit={() => go("/")}
-    />;
+      }} current={managementDate} onExit={() => {
+        if (ADMIN_WORKSPACE) location.assign(APP_BASE_PATH);
+        else go("/");
+      }}
+    /></>;
   }
 
   const cabinetTarget = clubCabinet(page);
@@ -3545,7 +3570,7 @@ function Admin({
     <span><strong><a href="/sport/profile">{viewerName}</a></strong><small>{({ owner: "Владелец", manager: "Управляющий", admin: "Администратор", trainer: "Тренер" } as Record<string, string>)[role] || "Сотрудник клуба"}</small></span>
   </div>;
   return (
-    <div className={slug === "sparta" ? "adm adm-sparta" : "adm"}>
+    <div className={`adm${slug === "sparta" ? " adm-sparta" : ""}${ADMIN_WORKSPACE ? " adm-workspace" : ""}`}>
       <aside className={`adm-side${menuOpen ? " adm-side-open" : ""}`}>
         <div className="adm-side-heading"><div className="adm-logo">
           {clubLogo && <img src={clubLogo} alt="" />}
