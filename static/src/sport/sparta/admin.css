@@ -1979,7 +1979,7 @@
 .adm-workspace .sport-visits-inspector { position: sticky; top: var(--space-16); min-width: 0; overflow: hidden; border: 1px solid var(--sport-border); border-radius: 12px; background: var(--sport-surface); box-shadow: 0 8px 24px #13223b14; }
 .adm-workspace .sport-visits-inspector > header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-8); padding: var(--space-12) var(--space-16); border-bottom: 1px solid var(--sport-border); }
 .adm-workspace .sport-visits-inspector-body { padding: var(--space-16); }
-.adm-workspace .sport-visits-inspector-body h2 { margin: 0 0 var(--space-16); color: var(--sport-heading); font-size: var(--text-20); }
+.adm-workspace .sport-visits-inspector-body h2 { margin: 0 0 var(--space-16); color: var(--sport-heading); font-size: inherit; }
 .adm-workspace .sport-visits-inspector-body h2:focus { outline: none; }
 .adm-workspace .sport-visits-inspector-body dl { display: grid; gap: var(--space-12); margin: 0; }
 .adm-workspace .sport-visits-inspector-body dl > div { min-width: 0; padding-bottom: var(--space-12); border-bottom: 1px solid var(--sport-border); }
@@ -1999,7 +1999,6 @@
   .adm-workspace .sport-visits-inspector.is-mobile { position: fixed; z-index: 80; inset: 0; display: flex; flex-direction: column; width: 100%; max-height: 100dvh; overflow: auto; overscroll-behavior: contain; padding-bottom: env(safe-area-inset-bottom); border: 0; border-radius: 0; background: var(--sport-background); box-shadow: none; }
   .adm-workspace .sport-visits-inspector.is-mobile > header { position: sticky; top: 0; z-index: 1; justify-content: flex-start; min-height: 56px; padding-top: max(var(--space-8), env(safe-area-inset-top)); background: var(--sport-surface); }
   .adm-workspace .sport-visits-inspector.is-mobile .sport-visits-inspector-body { flex: 1; padding: var(--space-24) var(--space-16); }
-  .adm-workspace .sport-visits-inspector.is-mobile .sport-visits-inspector-body h2 { font-size: var(--text-24); }
 }
 /* Payments journal refinements are scoped to the Sparta workspace. */
 .adm-workspace.adm-sparta .sport-payment-list .admin-extra-filters[open] { width: 100%; }
