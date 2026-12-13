@@ -22,6 +22,8 @@ HAIR_CATEGORIES = {
 }
 REVIEW_CATEGORIES = {slug for slug, _, _ in SERVICE_CATEGORY_GROUPS}
 REVIEW_PLACEHOLDER = "Описание и перечень услуг уточняются перед публикацией."
+SYNTHETIC_VK_MIN = 9_000_000_000_000_000_000
+MANUAL_CREATE = "manual_create"
 STATUS_LABELS = {
     "draft": "Черновик", "published": "Опубликован", "skipped": "Пропущен",
     "hidden": "Скрыт", "removed": "Снят",
@@ -75,7 +77,7 @@ class Candidate(CardCopy):
             raise ValueError("Для салона укажите официальное сообщество")
         if self.synthetic and self.source_post:
             raise ValueError("У вымышленного профиля нет объявления ВКонтакте")
-        if self.synthetic != (self.vk_id >= 9_000_000_000_000_000_000):
+        if self.synthetic != (self.vk_id >= SYNTHETIC_VK_MIN):
             raise ValueError("Для вымышленных источников предусмотрен отдельный диапазон VK ID")
         return self
 
@@ -149,6 +151,12 @@ def changed(db, card, action, actor_id, basis, channel="web"):
     audit(db, card, action, actor_id, basis, channel)
 
 
+async def manual_creation(db, card_id):
+    return await db.scalar(select(ExternalEvent).where(
+        ExternalEvent.card_id == card_id, ExternalEvent.version == 1, ExternalEvent.action == MANUAL_CREATE,
+    ))
+
+
 async def get_card(db, card_id, *, lock=False):
     gate()
     stmt = select(ExternalCard).where(ExternalCard.id == card_id)
@@ -179,6 +187,9 @@ async def import_candidates(db, candidates):
         card = await db.scalar(select(ExternalCard).where(
             ExternalCard.vk_kind == candidate.vk_kind, ExternalCard.vk_id == candidate.vk_id,
         ).with_for_update().execution_options(populate_existing=True))
+        if await manual_creation(db, card.id):
+            results.append((card, "unchanged"))
+            continue
         if card.kind != candidate.kind and not candidate.lead_finder_review:
             raise HTTPException(409, "Категория владельца уже зафиксирована для этого VK-профиля")
         if card.synthetic != candidate.synthetic:

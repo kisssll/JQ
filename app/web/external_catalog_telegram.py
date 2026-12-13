@@ -15,13 +15,16 @@ from app.core.limiter import limiter
 from app.db.session import get_db
 from app.services import external_catalog as catalog
 from app.services import external_catalog_gallery as gallery
+from app.services import external_catalog_manual as manual
 from app.services import external_catalog_telegram as tg
 from app.services import external_catalog_training as training
 from app.services import external_catalog_operator as op_review
 from app.services.external_catalog_bot_actions import card_reply, daily_card, open_ticket
 from app.services.external_catalog_bot_media import edit_card_message
+from app.web.cities import RUSSIAN_CITIES
 from app.web.components.salon_profile import profile_about, profile_gallery, profile_identity
-from app.web.service_categories import slug_to_label
+from app.web.pages.external_profile import external_profile_identity
+from app.web.service_categories import SERVICE_CATEGORY_GROUPS, slug_to_label
 
 router = APIRouter()
 PRIVATE = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer"}
@@ -61,6 +64,22 @@ a { display: block; margin-block: .75rem; color: var(--tg-theme-link-color, Link
                         var(--tg-theme-secondary-bg-color, ButtonFace));
 }
 .training-frame figcaption { margin-top: .4rem; }
+#manual-form input, #manual-form select, #manual-form textarea, #manual-form button, #close {
+    box-sizing: border-box; min-height: 44px; padding: .6rem; font: inherit;
+}
+#manual-form input, #manual-form select, #manual-form textarea {
+    width: 100%; border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+    border-radius: .6rem; color: inherit; background: var(--tg-theme-bg-color, Canvas);
+}
+#manual-form label { margin-top: 1rem; }
+#manual-form textarea { resize: vertical; }
+#manual-form :focus-visible { outline: 2px solid var(--tg-theme-link-color, LinkText); outline-offset: 2px; }
+#manual-form [role="alert"] { margin-block: .75rem; }
+#manual-save {
+    width: 100%; margin-top: 1rem; border: 0; border-radius: .6rem; font-weight: 600;
+    background: var(--tg-theme-button-color, #30556e); color: var(--tg-theme-button-text-color, #fff);
+}
+#manual-save:disabled { opacity: .7; }
 
 [hidden] { display: none; }
 </style></head>
@@ -75,6 +94,27 @@ a { display: block; margin-block: .75rem; color: var(--tg-theme-link-color, Link
 <input id="name" required minlength="2" maxlength="120" autocomplete="off">
 <button id="save" type="submit">Сохранить</button>
 </form>
+<form id="manual-form" hidden>
+<label for="manual-source">Ссылка ВКонтакте</label>
+<input id="manual-source" name="source" type="url" required maxlength="160" autocomplete="off"
+       autocapitalize="off" spellcheck="false" aria-describedby="manual-source-hint">
+<small id="manual-source-hint"></small>
+<label for="manual-name" id="manual-name-label">Публичное имя или название</label>
+<input id="manual-name" name="name" required minlength="2" maxlength="120" autocomplete="off">
+<label for="manual-city">Город</label>
+<input id="manual-city" name="city" list="manual-cities" required maxlength="100" autocomplete="off">
+<datalist id="manual-cities"></datalist>
+<label for="manual-category">Специализация</label>
+<select id="manual-category" name="category" required>
+    <option value="">Выберите специализацию</option>
+</select>
+<label for="manual-description">Краткое описание</label>
+<textarea id="manual-description" name="description" rows="4" required minlength="12" maxlength="420"
+          aria-describedby="manual-description-hint"></textarea>
+<small id="manual-description-hint">От 12 до 420 знаков, без ссылок и контактов.</small>
+<p id="manual-error" role="alert" tabindex="-1" hidden></p>
+<button id="manual-save" type="submit">Сохранить черновик</button>
+</form>
 <button id="close" type="button">Закрыть</button>
 </main>
 <script nonce="__NONCE__">
@@ -87,6 +127,9 @@ const profile = document.getElementById('profile');
 const form = document.getElementById('name-form');
 const nameInput = document.getElementById('name');
 const save = document.getElementById('save');
+const manualForm = document.getElementById('manual-form');
+const manualError = document.getElementById('manual-error');
+const manualSave = document.getElementById('manual-save');
 const grant = new URLSearchParams(location.search).get('grant');
 webApp?.ready();
 document.getElementById('close').addEventListener('click', () => webApp?.close());
@@ -106,40 +149,51 @@ async function request(extra = {}) {
     return data;
 }
 
+function show(data) {
+    heading.textContent = data.title;
+    status.textContent = '';
+    details.textContent = data.details || '';
+    details.hidden = !data.details;
+    if (data.profile) {
+        profile.innerHTML = data.profile;
+        profile.hidden = false;
+    }
+    if (data.name !== undefined) {
+        nameInput.value = data.name;
+        form.hidden = false;
+    }
+    links.replaceChildren();
+    for (const link of data.links || []) {
+        const item = document.createElement('a');
+        item.textContent = link.label;
+        item.href = link.url;
+        item.rel = 'noopener noreferrer';
+        item.addEventListener('click', event => {
+            if (webApp.openLink) {
+                event.preventDefault();
+                webApp.openLink(link.url);
+            }
+        });
+        links.append(item);
+    }
+    if (data.manual) {
+        document.getElementById('manual-source-hint').textContent = data.manual.source_hint;
+        document.getElementById('manual-name-label').textContent = data.manual.name_label;
+        const cityOptions = document.getElementById('manual-cities');
+        for (const city of data.manual.cities) cityOptions.append(new Option(city, city));
+        const categories = document.getElementById('manual-category');
+        for (const [value, label] of data.manual.categories) categories.append(new Option(label, value));
+        manualForm.hidden = false;
+    }
+}
+
 async function start() {
     if (!webApp?.initData || !grant) {
         status.textContent = 'Откройте свежую кнопку из личного чата с ботом.';
         return;
     }
     try {
-        const data = await request();
-        heading.textContent = data.title;
-        status.textContent = '';
-        if (data.details) {
-            details.textContent = data.details;
-            details.hidden = false;
-        }
-        if (data.profile) {
-            profile.innerHTML = data.profile;
-            profile.hidden = false;
-        }
-        if (data.name !== undefined) {
-            nameInput.value = data.name;
-            form.hidden = false;
-        }
-        for (const link of data.links || []) {
-            const item = document.createElement('a');
-            item.textContent = link.label;
-            item.href = link.url;
-            item.rel = 'noopener noreferrer';
-            item.addEventListener('click', event => {
-                if (webApp.openLink) {
-                    event.preventDefault();
-                    webApp.openLink(link.url);
-                }
-            });
-            links.append(item);
-        }
+        show(await request());
     } catch (error) {
         status.textContent = error.message || 'Не удалось открыть карточку.';
     }
@@ -161,6 +215,25 @@ form.addEventListener('submit', async event => {
         }
     } finally {
         save.disabled = false;
+    }
+});
+manualForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    manualSave.disabled = true;
+    manualError.hidden = true;
+    try {
+        const data = await request({manual: Object.fromEntries(new FormData(manualForm))});
+        manualForm.reset();
+        manualForm.hidden = true;
+        show(data);
+        heading.tabIndex = -1;
+        heading.focus();
+    } catch (error) {
+        manualError.textContent = error.message || 'Не удалось сохранить черновик.';
+        manualError.hidden = false;
+        manualError.focus();
+    } finally {
+        manualSave.disabled = false;
     }
 });
 start();
@@ -191,11 +264,14 @@ async def mini_body(request):
         body.extend(chunk)
     try:
         data = json.loads(body)
-        if not isinstance(data, dict) or set(data) - {"grant", "init_data", "value"}:
+        if not isinstance(data, dict) or set(data) - {"grant", "init_data", "value", "manual"}:
             raise ValueError
         if not all(isinstance(data.get(key), str) for key in ("grant", "init_data")):
             raise ValueError
         if "value" in data and not isinstance(data["value"], str):
+            raise ValueError
+        if "manual" in data and (not isinstance(data["manual"], dict)
+                                 or not all(isinstance(value, str) for value in data["manual"].values())):
             raise ValueError
         return data
     except (ValueError, UnicodeError):
@@ -258,12 +334,48 @@ def render_training(session, screen):
                 </aside>"""}
 
 
+async def manual_screen(db, user, sender, data):
+    manual.require_operator(user)
+    if "value" in data:
+        raise HTTPException(422, "Откройте форму добавления карточки")
+    kind = tg.verify_manual_launch(data["grant"], user.id, sender)
+    if "manual" not in data:
+        organization = kind == "organization"
+        return {
+            "title": f"Добавить карточку · {manual.TYPES[kind]}",
+            "manual": {
+                "source_hint": ("Формат https://vk.com/club123 или https://vk.com/public123"
+                                if organization else "Формат https://vk.com/id123"),
+                "name_label": "Публичное название" if organization else "Публичное имя",
+                "cities": RUSSIAN_CITIES,
+                "categories": [(slug, label) for slug, label, _ in SERVICE_CATEGORY_GROUPS
+                               if slug in catalog.HAIR_CATEGORIES],
+            },
+        }
+    card, created = await manual.create_draft(db, user, kind, data["manual"])
+    section = "О салоне" if card.kind == "organization" else "О мастере"
+    return {
+        "title": "Черновик сохранён" if created else "Черновик уже есть",
+        "card_id": card.id,
+        "details": f"№{card.id} · Черновик. Публикация доступна модератору после проверки источника.",
+        "profile": (f'<article class="salon-main"><header class="salon-head">{external_profile_identity(card)}</header>'
+                    f'{profile_about(section, card.description)}</article>'),
+        "links": [{"label": "Предпросмотр на Руми",
+                   "url": catalog.absolute_url(f"/external/moderation/{card.id}/preview")}],
+    }
+
+
 @router.post(tg.MINI_PATH + "/data")
 @limiter.limit("30/minute")
 async def mini_data(request: Request, db=Depends(get_db)):
     catalog.gate()
     data = await mini_body(request)
     sender = tg.telegram_sender(data["init_data"])
+    if data["grant"].startswith("manual."):
+        reviewer = await catalog.telegram_review_operator(db, sender, sender)
+        return JSONResponse(await manual_screen(db, reviewer, sender, data), headers=PRIVATE)
+    if "manual" in data:
+        raise HTTPException(403, "Откройте форму добавления карточки")
     if data["grant"].startswith("learn."):
         if "value" in data:
             raise HTTPException(403, "Этот экран открыт для просмотра")

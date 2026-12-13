@@ -38,6 +38,11 @@ def photo_section(media_root, entries, title, *, group, numbered=False, legacy_v
     return profile_gallery(title, "".join(shots))
 
 
+def external_profile_identity(card, cover=""):
+    kind = "Салон" if card.kind == "organization" else "Частный мастер"
+    return profile_identity(card.name, cover, f"{kind} · {card.city}", byline=slug_to_label(card.category))
+
+
 def render_external_profile(card, user, entries, *, has_cover, linked_salon_id=None, preview=False,
                             preview_tools=""):
     public_root = f"/external/{card.id}"
@@ -45,10 +50,7 @@ def render_external_profile(card, user, entries, *, has_cover, linked_salon_id=N
     organization = card.kind == "organization"
     can_book = linked_salon_id is not None
     cover = f"{media_root}/photo" if has_cover else ""
-    identity = profile_identity(
-        card.name, cover, f'{"Салон" if organization else "Частный мастер"} · {card.city}',
-        byline=slug_to_label(card.category),
-    )
+    identity = external_profile_identity(card, cover)
 
     def action(label, href, *, kind="primary", source=False):
         data = {"external-source": "1"} if source and not card.synthetic and not preview else None
