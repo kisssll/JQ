@@ -35,10 +35,11 @@ async function captureProfile() {
   await document.fonts.ready;
   await Promise.all([...target.querySelectorAll('img')].map(img => img.decode().catch(() => img.remove())));
   const color = getComputedStyle(document.body).backgroundColor;
+  const surface = getComputedStyle(document.documentElement).getPropertyValue('--color-surface').trim();
   const canvas = await html2canvas(target, {
     allowTaint: false,
     useCORS: false,
-    backgroundColor: color === 'rgba(0, 0, 0, 0)' ? '#fff' : color,
+    backgroundColor: color === 'rgba(0, 0, 0, 0)' ? (surface || undefined) : color,
     imageTimeout: 5000,
     logging: false,
     scale: 2,

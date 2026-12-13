@@ -53,9 +53,8 @@ async def test_vk_reference_fetches_only_metadata_and_keeps_canonical_targets():
 
 @pytest.mark.asyncio
 async def test_new_review_saves_url_pair_without_jpeg(monkeypatch):
-    from app.core.config import settings
-
-    monkeypatch.setattr(settings, "EXTERNAL_CATALOG_VK_WALL_TOKEN", "test")
+    # Другие тесты перезагружают модуль конфига; патчим объект, который читает галерея.
+    monkeypatch.setattr(gallery.settings, "EXTERNAL_CATALOG_VK_WALL_TOKEN", "test")
     card = SimpleNamespace(lead_finder_review=True, id=1, synthetic=False, status="draft",
                            source_url=SOURCE, version=1, vk_kind="personal", vk_id=101)
     fetch = AsyncMock(return_value=[(IMAGE, TARGET)])
