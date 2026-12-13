@@ -64,20 +64,21 @@ a { display: block; margin-block: .75rem; color: var(--tg-theme-link-color, Link
                         var(--tg-theme-secondary-bg-color, ButtonFace));
 }
 .training-frame figcaption { margin-top: .4rem; }
+#manual-form { --radius-8: 8px; }
 #manual-form input, #manual-form select, #manual-form textarea, #manual-form button, #close {
     box-sizing: border-box; min-height: 44px; padding: .6rem; font: inherit;
 }
 #manual-form input, #manual-form select, #manual-form textarea {
     width: 100%; border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
-    border-radius: .6rem; color: inherit; background: var(--tg-theme-bg-color, Canvas);
+    border-radius: var(--radius-8); color: inherit; background: var(--tg-theme-bg-color, Canvas);
 }
 #manual-form label { margin-top: 1rem; }
 #manual-form textarea { resize: vertical; }
 #manual-form :focus-visible { outline: 2px solid var(--tg-theme-link-color, LinkText); outline-offset: 2px; }
 #manual-form [role="alert"] { margin-block: .75rem; }
 #manual-save {
-    width: 100%; margin-top: 1rem; border: 0; border-radius: .6rem; font-weight: 600;
-    background: var(--tg-theme-button-color, #30556e); color: var(--tg-theme-button-text-color, #fff);
+    width: 100%; margin-top: 1rem; border: 0; border-radius: var(--radius-8); font-weight: 600;
+    background: var(--tg-theme-button-color, ButtonFace); color: var(--tg-theme-button-text-color, ButtonText);
 }
 #manual-save:disabled { opacity: .7; }
 
