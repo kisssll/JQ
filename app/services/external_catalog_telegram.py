@@ -104,8 +104,29 @@ def mini_url(card, actor_id, purpose, argument="0"):
     ttl = INPUT_TTL if purpose == "name" else LINK_TTL
     expires = int((utcnow() + ttl).timestamp())
     payload = f"{purpose}.{card.id}.{card.version}.{argument}.{expires}"
+    return _launch_url(payload, actor_id)
+
+
+def _launch_url(payload, actor_id):
     grant = f"{payload}.{_link_signature(payload, actor_id)}"
     return catalog.absolute_url(MINI_PATH + "?" + urlencode({"grant": grant}))
+
+
+def manual_url(kind, actor_id, sender):
+    expires = int((utcnow() + INPUT_TTL).timestamp())
+    return _launch_url(f"manual.{kind}.{sender}.{expires}", actor_id)
+
+
+def verify_manual_launch(grant, actor_id, sender):
+    parts = grant.split(".")
+    if len(parts) == 5:
+        purpose, kind, chat_id, expires, signature = parts
+        if (purpose == "manual" and kind in {"person", "organization"} and chat_id == str(sender)
+                and re.fullmatch(r"[1-9][0-9]{0,9}", expires) and int(expires) > utcnow().timestamp()
+                and re.fullmatch(r"[0-9a-f]{64}", signature)
+                and hmac.compare_digest(signature, _link_signature(".".join(parts[:-1]), actor_id))):
+            return kind
+    raise HTTPException(403, "Откройте свежую кнопку из личного чата с ботом")
 
 
 def verify_launch(grant, actor_id):

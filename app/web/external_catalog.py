@@ -396,6 +396,10 @@ async def moderator_gallery_photo(card_id: int, photo_id: int, request: Request,
 async def preview_access(db, user, card):
     if card.lead_finder_review and card.status == "draft":
         await op_review.assigned(db, user, card.id, state="review")
+    elif card.status == "draft" and catalog.is_review_operator(user):
+        created = await catalog.manual_creation(db, card.id)
+        if not created or created.actor_id != user.id:
+            catalog.require_moderator(user)
     else:
         catalog.require_moderator(user)
 
@@ -499,7 +503,8 @@ def source_checked(*, checked=False):
 
 
 EVENT_LABELS = {
-    "import": "Импорт", "review": "Проверка источника", "publish": "Публикация",
+    "import": "Импорт", catalog.MANUAL_CREATE: "Ручной черновик",
+    "review": "Проверка источника", "publish": "Публикация",
     "skip": "Пропуск", "hide": "Скрытие", "reopen": "Возврат в очередь",
     "remove": "Снятие", "close_request": "Закрытие обращения", "claim_vk": "Подтверждение через VK ID",
     "request_claim": "Заявка на подтверждение", "request_removal": "Запрос снятия",

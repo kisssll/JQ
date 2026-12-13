@@ -13,6 +13,7 @@ from app.core.config import settings
 from app.models.external_catalog import ExternalBotDesk, ExternalCard, ExternalRequest, ExternalOperatorReview
 from app.services import external_catalog as catalog
 from app.services import external_catalog_gallery as gallery
+from app.services import external_catalog_manual as manual
 from app.services import external_catalog_photos as photos
 from app.services import external_catalog_operator as op_review
 from app.services import external_catalog_operator_notice as op_notice
@@ -494,7 +495,8 @@ async def training_callback(db, sender, data):
 
 
 def daily_menu():
-    return keyboard(callback("Начать дневной обзор / Продолжить", "daily"))
+    return keyboard(callback("Начать дневной обзор / Продолжить", "daily"),
+                    callback("Добавить карточку", "manual"))
 
 
 async def daily_card(db, user, pair=None, *, notice=""):
@@ -517,6 +519,7 @@ async def daily_card(db, user, pair=None, *, notice=""):
             buttons.append(InlineKeyboardButton(text="Скопировать текст", copy_text=CopyTextButton(text=draft)))
         buttons.append(callback("Написал", f"daily_written:{stamp}"))
         buttons.append(callback("Не удалось уведомить · снять профиль", f"daily_retract:{stamp}"))
+        buttons.append(callback("Добавить карточку", "manual"))
         status = "Опубликовано. Уведомление отправьте вручную."
         return Reply(summary(card, f"{position}\n{status}\n{notice}\n\n{draft}"),
                      keyboard(*buttons), allow_copy=True)
@@ -528,6 +531,7 @@ async def daily_card(db, user, pair=None, *, notice=""):
         callback("Изменить", f"daily_edit:{stamp}"),
         callback("Опубликовать", f"daily_publish:{stamp}"),
         callback("Забраковать", f"daily_skip:{stamp}"),
+        callback("Добавить карточку", "manual"),
     ]
     if not card.synthetic and card.source_url.startswith("https://vk.com/wall"):
         buttons.insert(1, InlineKeyboardButton(text="Последний найденный пост в VK", url=card.source_url))
@@ -574,6 +578,11 @@ async def daily_input(db, user, message, pending):
 
 async def daily_callback(db, user, query, pending):
     command, *args = (query.data or "").split(":")
+    if command == "manual" and not args:
+        buttons = [InlineKeyboardButton(text=label, web_app=WebAppInfo(
+            url=tg.manual_url(kind, user.id, query.from_user.id),
+        )) for kind, label in manual.TYPES.items()]
+        return Reply("Выберите тип карточки", keyboard(*buttons, callback("Назад", "refresh")))
     if command == "daily":
         if pending:
             await db.delete(pending)
