@@ -65,6 +65,8 @@ from app.schemas.sport import (
     SportDisciplineCreate,
     SportGalleryCreate,
     SportOrganizationResponse,
+    SportPanelMenuUpdate,
+    SportPanelSettings,
     SportPaymentSettings,
     SportProrationPreview,
     SportMembershipCheckout,
@@ -644,6 +646,16 @@ async def get_sport_account(
     }
 
 
+async def require_sport_management_access(request: Request, db: AsyncSession, slug: str):
+    organization = await _organization(db, slug, published_only=False)
+    if organization is None:
+        raise HTTPException(status_code=404, detail="Спортивная организация не найдена")
+    user, membership, coach = await _gym_access(request, db, organization.id)
+    if membership is None and coach is None:
+        raise HTTPException(status_code=403, detail="Нет доступа к кабинету этого клуба")
+    return organization, user, membership, coach
+
+
 @router.get("/organizations/{slug}/manage")
 async def get_sport_management(
     request: Request,
@@ -652,13 +664,7 @@ async def get_sport_management(
     include_hidden_plans: bool = False,
     db: AsyncSession = Depends(get_db),
 ):
-    organization = await _organization(db, slug, published_only=False)
-    if organization is None:
-        raise HTTPException(status_code=404, detail="Спортивная организация не найдена")
-    user, membership, coach = await _gym_access(request, db, organization.id)
-    if membership is None and coach is None:
-        raise HTTPException(status_code=403, detail="Нет доступа к кабинету этого клуба")
-
+    organization, user, membership, coach = await require_sport_management_access(request, db, slug)
     permissions = _sport_permissions(membership)
     can_assign_permissions = _can_assign_sport_permissions(membership)
     if membership is not None:
@@ -3148,6 +3154,27 @@ async def update_sport_profile(
     await db.commit()
     await db.refresh(organization)
     return {"ok": True, "organization": _organization_response(organization)}
+
+
+@router.post("/organizations/{slug}/manage/panel-menu")
+async def update_sport_panel_menu(
+    request: Request,
+    slug: str,
+    data: SportPanelMenuUpdate = Body(...),
+    db: AsyncSession = Depends(get_db),
+):
+    organization = await _organization(db, slug, published_only=False)
+    if organization is None:
+        raise HTTPException(status_code=404, detail="Спортивная организация не найдена")
+    _, membership, _ = await _gym_access(request, db, organization.id)
+    if not (_can_sport(membership, "edit_site") or _can_sport(membership, "manage_panel_preferences")):
+        raise HTTPException(status_code=403, detail="Недостаточно прав для настройки меню панели")
+
+    current = organization.panel_settings if isinstance(organization.panel_settings, dict) else {}
+    updated = {**current, "order": data.order, "hidden": data.hidden}
+    organization.panel_settings = updated
+    await db.commit()
+    return {"ok": True, "menu": {"order": data.order, "hidden": data.hidden}}
 
 
 async def _sport_site_owner(request: Request, db: AsyncSession, slug: str) -> SportOrganization:

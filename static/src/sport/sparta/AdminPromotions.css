@@ -1,0 +1,329 @@
+.sport-promotions {
+  width: min(100%, 1120px);
+  color: var(--adm-text, #222);
+}
+
+.sport-promotions-head,
+.sport-promotion-title,
+.sport-promotion-actions,
+.sport-promotions-filters {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.sport-promotions-filters > .admin-booking-select {
+  flex: 0 1 270px;
+  min-width: min(190px, 100%);
+}
+
+.sport-promotions-head {
+  margin-bottom: 20px;
+}
+
+.sport-promotions-head > div > p,
+.sport-promotion-editor-head p {
+  margin: 4px 0 0;
+  color: #70747d;
+  font-size: 13px;
+}
+
+.sport-promotions-filters {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  padding: 12px;
+  margin-bottom: 14px;
+  border: 1px solid #e6e7ea;
+  border-radius: 12px;
+  background: #fafafa;
+}
+
+.sport-promotions-filters label {
+  display: grid;
+  gap: 5px;
+  color: #555b65;
+  font-size: 12px;
+}
+
+.sport-promotions-filters input,
+.sport-promotions-filters select {
+  min-width: 190px;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid #d5d7dc;
+  border-radius: 8px;
+  background: white;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+}
+
+.sport-promotions-filters > span {
+  margin-left: auto;
+  color: #70747d;
+  font-size: 13px;
+}
+
+.sport-promotions-list {
+  display: grid;
+  gap: 10px;
+}
+
+.sport-promotion-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 20px;
+  padding: 18px;
+  border: 1px solid #e6e7ea;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.sport-promotion-title {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+
+.sport-promotion-title h2,
+.sport-promotion-editor-head h2 {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.35;
+}
+
+.sport-promotion-status {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 3px 9px;
+  border-radius: 20px;
+  background: #f0f1f3;
+  color: #555b65;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.sport-promotion-status.is-active {
+  background: #e8f4ec;
+  color: #28643c;
+}
+
+.sport-promotion-value {
+  margin: 8px 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.sport-promotion-value span,
+.sport-promotion-meta span {
+  color: #9a9da4;
+  font-weight: 400;
+}
+
+.sport-promotion-value code {
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: #f2f3f5;
+  font-size: 13px;
+}
+
+.sport-promotion-meta,
+.sport-promotion-description {
+  margin: 5px 0 0;
+  color: #686d76;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.sport-promotion-actions {
+  align-items: flex-start;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+
+.sport-promotion-actions button,
+.sport-promotion-back {
+  min-height: 38px;
+  padding: 7px 10px;
+  border: 1px solid #d9dbe0;
+  border-radius: 8px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.sport-promotion-actions button:disabled {
+  cursor: wait;
+  opacity: .6;
+}
+
+.sport-promotions :focus-visible {
+  outline: 3px solid #4679e8;
+  outline-offset: 2px;
+}
+
+.sport-promotions-empty,
+.sport-promotions-error {
+  padding: 18px;
+  border-radius: 10px;
+  background: #f7f7f8;
+  color: #666b73;
+}
+
+.sport-promotions-error {
+  background: #fff0ef;
+  color: #9b3028;
+}
+
+.sport-promotion-editor {
+  max-width: 860px;
+}
+
+.sport-promotion-editor-head {
+  margin: 0 0 18px;
+}
+
+.sport-promotion-back {
+  margin-bottom: 16px;
+}
+
+.sport-promotion-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.sport-promotion-form > label {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  min-width: 0;
+  color: #50555d;
+  font-size: 13px;
+}
+
+.sport-promotion-form > .admin-booking-select {
+  width: 100%;
+  min-width: 0;
+}
+
+.sport-promotion-date-field {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  min-width: 0;
+  color: #50555d;
+  font-size: 13px;
+}
+
+.sport-promotion-date-field .rumi-date-picker,
+.sport-promotion-date-field .rumi-date-picker-trigger {
+  width: 100%;
+}
+
+.sport-promotion-date-field .rumi-date-picker-trigger {
+  justify-content: flex-start;
+}
+
+.sport-promotion-form input:not([type="checkbox"]),
+.sport-promotion-form select {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 42px;
+  padding: 9px 10px;
+  border: 1px solid #d5d7dc;
+  border-radius: 8px;
+  background: white;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+}
+
+.sport-promotion-form fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid #e0e1e5;
+  border-radius: 9px;
+}
+
+.sport-promotion-form fieldset label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 7px 12px 0 0;
+}
+
+.sport-promo-publish {
+  grid-column: 1 / -1;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+}
+
+.sport-promotion-form button[type="submit"] {
+  justify-self: start;
+  min-height: 42px;
+}
+
+.sport-promotion-form [role="alert"] {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: #9b3028;
+}
+
+@media (max-width: 700px) {
+  .sport-promotion-card {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    padding: 15px;
+  }
+
+  .sport-promotion-actions {
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 480px) {
+  .sport-promotions-head {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .sport-promotions-head > button {
+    width: 100%;
+    min-height: 42px;
+  }
+
+  .sport-promotions-filters {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .sport-promotions-filters input,
+  .sport-promotions-filters select {
+    box-sizing: border-box;
+    width: 100%;
+  }
+
+  .sport-promotions-filters > span {
+    margin-left: 0;
+  }
+
+  .sport-promotion-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sport-promotion-form .sport-promo-publish,
+  .sport-promotion-form [role="alert"] {
+    grid-column: auto;
+  }
+
+  .sport-promotion-actions button {
+    flex: 1 1 100%;
+    min-height: 42px;
+  }
+}

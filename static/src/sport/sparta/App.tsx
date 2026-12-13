@@ -1,8 +1,9 @@
+import "./admin-overview.css";
 import { PhoneInput } from "./PhoneInput";
 import AdminIndividual from "./AdminIndividual";
 import AdminPagination from "./AdminPagination";
 import AdminReports from "./AdminReports";
-import { useEffect, useId, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
 import AdminClients, { AdminVisits, type SportClientSelection } from "./AdminClients";
 import AdminVacation from "./AdminVacation";
 import ReportLinks from "./ReportLinks";
@@ -10,10 +11,17 @@ import AdminDocuments, { type ClubDocument, type TrainingAgreements } from "./Ad
 import AdminDialog from "./AdminDialog";
 import AdminSchedule, { isTrainingClosed, type Closure } from "./AdminSchedule";
 import { ColumnOptions, useStoredList } from "./PanelPreferences";
+import BookingFilterSelect from "./BookingFilterSelect";
+import PaymentMonthPicker from "./PaymentMonthPicker";
+import RumiDatePicker from "./RumiDatePicker";
+import "./panel-settings.css";
+import "./panel-menu-drag.css";
 import AdminPromotions from "./AdminPromotions";
 import AdminStaff, { type SportPermissions, type StaffMember } from "./AdminStaff";
 import { ClubPartners, ClubPaymentSettings, ClubReviews, ClubSettings, CoachPayroll, EMPTY_SITE_CATALOG, SiteCatalogEditor, type CheckoutSettings, type PanelOptions, type ClubProfile, type SiteCatalog } from "./AdminClubTabs";
-import { sportRequest } from "./admin-api";
+import AdminWorkspaceReviews from "./AdminWorkspaceReviews";
+import { SportRequestError, sportRequest } from "./admin-api";
+import "./club-settings-workspace.css";
 
 /* ---------------- data ---------------- */
 
@@ -79,6 +87,55 @@ type Payment = {
   method: string;
 };
 type Assignment = { coachId: number; coach: string; venueId: number; gym: string };
+const PAYMENT_METHOD_OPTIONS = [
+  { value: "cash", label: "Наличные" },
+  { value: "card", label: "Карта в клубе" },
+  { value: "qr", label: "QR" },
+  { value: "link", label: "Ссылка на оплату" },
+  { value: "transfer", label: "Перевод по реквизитам" },
+] as const;
+const PAYMENT_METHOD_LABELS: Record<string, string> = Object.fromEntries(PAYMENT_METHOD_OPTIONS.map(({ value, label }) => [value, label]));
+
+function PaymentFormSelect({ label, name, value, options, onChange, required = false, disabled = false }: {
+  label: string; name: string; value: string; options: { value: string; label: string }[];
+  onChange: (value: string) => void; required?: boolean; disabled?: boolean;
+}) {
+  return <div className="sport-schedule-field-select payment-form-select" onKeyDown={(event) => {
+    if (event.key === "Escape" && (event.target as HTMLElement).closest(".admin-booking-select-menu")) event.stopPropagation();
+  }} onInvalid={(event) => {
+    event.preventDefault();
+    (event.currentTarget.querySelector(".admin-booking-select-trigger") as HTMLButtonElement | null)?.focus();
+  }}>
+    <select className="sport-schedule-form-value" aria-label={label} tabIndex={-1} aria-hidden="true" name={name}
+      value={value} required={required} disabled={disabled} onChange={(event) => onChange(event.target.value)}>
+      {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+    </select>
+    <fieldset className="payment-form-select-fieldset" disabled={disabled}>
+      <BookingFilterSelect label={label} value={value} options={options} onChange={onChange}/>
+    </fieldset>
+  </div>;
+}
+
+function PaymentDateField({ label, name, value, onChange, min, max, required = false, disabled = false }: {
+  label: string; name: string; value: string; onChange: (value: string) => void;
+  min?: string; max?: string; required?: boolean; disabled?: boolean;
+}) {
+  const [invalidMessage, setInvalidMessage] = useState("");
+  return <div className="payment-date-field" onInvalid={(event) => {
+    event.preventDefault();
+    const validity = (event.target as HTMLInputElement).validity;
+    setInvalidMessage(validity.valueMissing ? "Выберите дату." : validity.rangeUnderflow ? `Дата не может быть раньше ${min}.` : `Дата не может быть позже ${max}.`);
+    (event.currentTarget.querySelector(".rumi-date-picker-trigger") as HTMLButtonElement | null)?.focus();
+  }}>
+    <span className="payment-date-label">{label}</span>
+    <input className="payment-date-native" type="date" name={name} value={value} min={min} max={max}
+      required={required} disabled={disabled} tabIndex={-1} aria-hidden="true"
+      onChange={(event) => { setInvalidMessage(""); onChange(event.target.value); }}/>
+    <RumiDatePicker label={label} value={value} onChange={(date) => { setInvalidMessage(""); onChange(date); }} min={min} max={max} disabled={disabled}/>
+    {invalidMessage && <small className="payment-date-error" role="alert">{invalidMessage}</small>}
+  </div>;
+}
+
 type PaymentPart = {
   discount?: string; originalAmount?: string; promotion?: { name: string }; manualAdjustment?: boolean;
   lessons?: number; assignment?: Assignment;
@@ -291,6 +348,7 @@ const GYM_NAME = IS_SPARTA ? "СПАРТА" : APP_ROOT?.dataset.gymName ?? "Сп
 const GYM_CITY = APP_ROOT?.dataset.gymCity ?? "";
 const GYM_LOGO = IS_SPARTA ? `${SPARTA_HOME_PHOTOS}/logo.webp` : APP_ROOT?.dataset.gymLogo || "";
 const APP_BASE_PATH = `/sport/${GYM_SLUG}`;
+const ADMIN_WORKSPACE = APP_ROOT?.dataset.adminWorkspace === "true";
 const CABINET_RETURN = APP_ROOT?.dataset.cabinetReturn;
 const HAS_RUMI_SESSION = APP_ROOT?.dataset.authenticated === "true";
 const CAN_OPEN_PANEL = APP_ROOT?.dataset.canOpenPanel === "true";
@@ -329,10 +387,28 @@ function spartaCabinetSection(section: string, entry = location.pathname + locat
 }
 
 function currentPage(): Page {
+  if (ADMIN_WORKSPACE) return "/admin";
   if (CABINET_RETURN) return "/account";
   const path = (location.pathname.slice(APP_BASE_PATH.length).replace(/\/+$/, "") || "/") as Page;
   return PAGES.includes(path) ? path : "/";
 }
+
+function WorkspaceHeader() {
+  return <header className="sport-workspace-header">
+    <a className="sport-workspace-brand" href="/sport/">
+      <img src="/static/images/rumi-sport-logo.svg" alt="Руми Спорт" width="72" height="40" />
+    </a>
+    <nav className="direction-switch" aria-label="Направление Руми">
+      <a href="/directions/beauty">Красота</a>
+      <a href="/sport/" aria-current="true">Спорт</a>
+    </nav>
+    <nav className="sport-workspace-links" aria-label="Бизнес-кабинет">
+      <a href="/sport/business/dashboard?clubs=1">Ваши клубы</a>
+      <span aria-current="page">Кабинет «Спарты»</span>
+    </nav>
+  </header>;
+}
+
 
 /* ---------------- app ---------------- */
 
@@ -607,8 +683,10 @@ export default function App() {
 
   if (page === "/admin") {
     if (managementState !== "ready" || !managementRole) {
-      const loginHref = `/sport/login?redirect=${encodeURIComponent(`${APP_BASE_PATH}/admin`)}`;
-      return <div className="adm adm-loading-shell">
+      const returnPath = ADMIN_WORKSPACE ? location.pathname + location.search : `${APP_BASE_PATH}/admin`;
+      const loginHref = `/sport/login?redirect=${encodeURIComponent(returnPath)}`;
+      return <>{ADMIN_WORKSPACE && <WorkspaceHeader />}
+      <div className={`adm adm-loading-shell${ADMIN_WORKSPACE ? " adm-workspace" : ""}`}>
         <aside className="adm-side sport-admin-state__header">
           <div className="adm-logo">{GYM_LOGO && <img src={GYM_LOGO} alt="" />}<div>{GYM_NAME}<small>Кабинет клуба</small></div></div>
           <a className="adm-site-link" href={APP_BASE_PATH}>Открыть сайт клуба ↗</a>
@@ -634,9 +712,10 @@ export default function App() {
             <a className="sport-admin-state__link" href={APP_BASE_PATH}>На страницу клуба</a>
           </div>
         </section>
-      </main></div>;
+      </main></div></>;
     }
-    return <Admin key={`${GYM_SLUG}:${managementViewerId}`}
+    return <>{ADMIN_WORKSPACE && <WorkspaceHeader />}
+    <Admin key={`${GYM_SLUG}:${managementViewerId}`}
       bookings={bookings} setBookings={setBookings} bookingCounts={bookingCounts} attention={attention}
       trainings={trainings} setTrainings={setTrainings}
       exceptions={exceptions} setExceptions={setExceptions}
@@ -653,8 +732,11 @@ export default function App() {
         setGyms(catalog.venues.map((item) => ({ id: String(item.id), name: item.name ?? "", address: item.address ?? "", note: item.description ?? "",
           hours: item.hours ?? "", photo: item.photo_url, photos: item.photos, disciplines: updated.map((discipline) => discipline.key) })));
         setPlans(catalog.plans.filter(item => item.is_active !== false).map((item) => ({ ...item, id: item.code ?? "", name: item.name ?? "", price: item.price ?? 0, unit: item.unit ?? "", items: item.items ?? [], featured: item.featured })));
-      }} current={managementDate} onExit={() => go("/")}
-    />;
+      }} current={managementDate} onExit={() => {
+        if (ADMIN_WORKSPACE) location.assign(APP_BASE_PATH);
+        else go("/");
+      }}
+    /></>;
   }
 
   const cabinetTarget = clubCabinet(page);
@@ -2399,7 +2481,12 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
               {paymentMethod === "club" && <p>Счёт сохранён. Оплатите его у администратора клуба.</p>}
               {paymentMethod === "qr" && settings?.qr_url && <div className="sparta-qr-instructions">
                 <img src={settings.qr_url} width={110} height={110} alt="QR клуба для оплаты" />
-                <div><strong>Откройте приложение банка</strong><p>Наведите камеру на QR-код и проверьте сумму.</p></div>
+                <div>
+                  <strong>Откройте приложение банка</strong>
+                  {payment.parts?.some((part) => part.manualAdjustment)
+                    ? <p>QR содержит реквизиты клуба. В приложении банка введите <strong>{priceRub(payment.amount)}</strong>.</p>
+                    : <p>Наведите камеру на QR-код и проверьте сумму.</p>}
+                </div>
               </div>}
               {paymentMethod === "link" && <a className="btn btn-red" href={onlinePaymentUrl(settings, payment)}>Открыть платёжную ссылку</a>}
               {paymentMethod && paymentMethod !== "club" && <>
@@ -2443,7 +2530,7 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
       {!paymentMethod && <p>Уточните способ оплаты у клуба.</p>}
       {paymentMethod === "club" && <p>Счёт сохранён. Оплатите его у администратора клуба.</p>}
       {paymentMethod === "transfer" && <BankTransferDetails payment={activeMembership.payment} settings={settings} />}
-      {paymentMethod === "qr" && settings?.qr_url && <div className="sport-payment-qr-block"><img className="sport-payment-qr" src={settings.qr_url} width={220} height={220} alt="QR клуба для оплаты" /><p>Наведите камеру в приложении банка на QR-код.</p>{IS_SPARTA && activeMembership.payment.parts?.some((part) => part.manualAdjustment) && <p>QR содержит реквизиты клуба. В приложении банка введите <strong>{priceRub(activeMembership.payment.amount)}</strong>.</p>}</div>}
+      {paymentMethod === "qr" && settings?.qr_url && <div className="sport-payment-qr-block"><img className="sport-payment-qr" src={settings.qr_url} width={220} height={220} alt="QR клуба для оплаты" /><p>Наведите камеру в приложении банка на QR-код.</p></div>}
       <div className="sport-payment-links">
         {!IS_SPARTA && <button className="btn btn-black" type="button" onClick={() => void perform(async () => {
           await navigator.clipboard.writeText(activeMembership.payment!.amount.toFixed(2).replace(".", ","));
@@ -2470,10 +2557,11 @@ function Account({ account, plans, refresh, book, loginRequired, error, exceptio
 
 /* ---------------- modals ---------------- */
 
-function Modal({ onClose, children, centered = false, className = "", label = "Информация клуба", labelledBy, returnFocus, inline = false }: { onClose: () => void; children: React.ReactNode; centered?: boolean; className?: string; label?: string; labelledBy?: string; returnFocus?: React.RefObject<HTMLElement | null>; inline?: boolean }) {
+function Modal({ onClose, children, centered = false, className = "", label = "Информация клуба", labelledBy, returnFocus, inline = false, workspaceScreen = false, screenBackLabel = "← Назад" }: { onClose: () => void; children: React.ReactNode; centered?: boolean; className?: string; label?: string; labelledBy?: string; returnFocus?: React.RefObject<HTMLElement | null>; inline?: boolean; workspaceScreen?: boolean; screenBackLabel?: string }) {
   const panel = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
+  const paymentModal = className.includes("payment-confirm-modal") || className.includes("payment-adjustment-modal");
   useEffect(() => {
     if (inline) return;
     const previousFocus = document.activeElement as HTMLElement | null;
@@ -2501,9 +2589,21 @@ function Modal({ onClose, children, centered = false, className = "", label = "�
   }, [inline, returnFocus]);
   if (inline) return IS_SPARTA ? <main className="sparta-client-flow">{children}</main>
     : <main className="sport-public-flow"><a href={APP_BASE_PATH} className="sport-public-back">← На сайт клуба</a><section className="sport-public-card">{children}</section></main>;
+  if (workspaceScreen) return <section className={`admin-work-screen ${className}`} aria-label={labelledBy ? undefined : label}>
+    <div ref={panel} className="admin-work-screen-content" tabIndex={-1} role="region" aria-label={labelledBy || label}>
+      <div className="admin-work-screen-bar"><button type="button" className="admin-secondary" onClick={onClose}>{screenBackLabel}</button></div>
+      {children}
+    </div>
+  </section>;
   return (
     <div className={`modal ${centered ? "modal-centered" : ""} ${className}`} onMouseDown={onClose}>
-      <div ref={panel} className="modal-box" role="dialog" aria-modal="true" aria-labelledby={labelledBy} aria-label={labelledBy ? undefined : label} tabIndex={-1} onMouseDown={(e) => e.stopPropagation()}>
+      <div ref={panel} className="modal-box" role="dialog" aria-modal="true" aria-labelledby={labelledBy} aria-label={labelledBy ? undefined : label} tabIndex={-1} onMouseDown={(e) => e.stopPropagation()}
+        onKeyDown={(event) => {
+          if (!paymentModal || event.key !== "Escape") return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (!(event.target as HTMLElement).closest(".admin-booking-select-menu")) close.current();
+        }}>
         <button className="modal-x" onClick={onClose} aria-label="Закрыть">
           <Close />
         </button>
@@ -2666,6 +2766,8 @@ function BookingModal({
   inline = false,
   staff = false,
   onSelectionChange,
+  workspaceScreen = false,
+  onComplete,
 }: {
   initial: Partial<Booking>;
   allowTimeRequests?: boolean;
@@ -2679,6 +2781,8 @@ function BookingModal({
   inline?: boolean;
   staff?: boolean;
   onSelectionChange?: (selection: BookingSelection) => void;
+  workspaceScreen?: boolean;
+  onComplete?: (id: number) => void;
 }) {
   const now = new Date(`${today()}T12:00:00`);
   const lastDate = new Date(now);
@@ -2741,16 +2845,16 @@ function BookingModal({
   const bookingTitle = f.kind === "Пробное" ? "Запись на пробную тренировку" : "Запись на тренировку";
   if (done)
     return (
-      <Modal centered={centered} inline={inline} className={IS_SPARTA ? "sparta-booking-modal" : ""} label="Заявка принята" onClose={onClose}>
+      <Modal centered={centered} inline={inline} workspaceScreen={workspaceScreen} screenBackLabel="← К списку" className={IS_SPARTA ? "sparta-booking-modal" : ""} label="Заявка принята" onClose={onClose}>
         <div className="booking-success-icon" aria-hidden="true">✓</div>
-        {inline ? <h1 className="m-title">Заявка принята</h1> : <h2 className="m-title">Заявка принята</h2>}
+        {inline || workspaceScreen ? <h1 className="m-title">Заявка принята</h1> : <h2 className="m-title">Заявка принята</h2>}
         <BookingSuccess id={done} name={f.participant === "child" ? f.childName.trim() : f.name.trim()}
           activity={[f.kind === "Пробное" ? "Пробная тренировка" : "Групповая тренировка", f.discipline !== "Направление уточняется" && f.discipline].filter(Boolean).join(" · ")}
           gym={f.gym} date={f.sessionId ? f.date : undefined} time={f.sessionId ? f.time : undefined} staffClose={staff ? onClose : undefined} />
       </Modal>
     );
   return (
-    <Modal centered={centered} inline={inline} className={IS_SPARTA ? "sparta-booking-modal" : ""} label={agreementOpen && agreement ? agreement.title : "Запись на тренировку"} onClose={onClose}>
+    <Modal centered={centered} inline={inline} workspaceScreen={workspaceScreen} screenBackLabel="← К списку" className={IS_SPARTA ? "sparta-booking-modal" : ""} label={agreementOpen && agreement ? agreement.title : "Запись на тренировку"} onClose={onClose}>
       {emptyDate && !agreementOpen && <FlowState eyebrow="Запись на тренировку" title="Нет свободных занятий" icon="calendar" heading="Выберите другой день">
         <p>На эту дату в выбранном зале нет свободных тренировок. Попробуйте поменять дату или зал.</p>
         <button type="button" className="btn btn-red" onClick={() => resetSelection(f.gym, "")}>Вернуться к выбору даты</button>
@@ -2774,7 +2878,7 @@ function BookingModal({
         <p className="sparta-flow-kicker">{f.kind === "Пробное" ? "Бесплатное первое занятие" : "Разовое занятие"}</p>
       </>}
       {!IS_SPARTA && <p className="tag booking-eyebrow">Первый шаг на татами</p>}
-      {inline ? <h1 className={designBooking ? "sparta-flow-title" : "m-title"}>{designBooking ? bookingTitle : f.kind === "Пробное" ? "Пробная тренировка" : "Запись на тренировку"}</h1>
+      {inline || workspaceScreen ? <h1 className={designBooking ? "sparta-flow-title" : "m-title"}>{designBooking ? bookingTitle : f.kind === "Пробное" ? "Пробная тренировка" : "Запись на тренировку"}</h1>
         : <h2 className="m-title">{f.kind === "Пробное" ? "Пробная тренировка" : "Запись на тренировку"}</h2>}
       {initial.plan && <p className="m-text">{initial.plan.name} · {rub(initial.plan.price)}</p>}
       {!IS_SPARTA && <p className="booking-intro">Выберите занятие и оставьте контакт для подтверждения. Можно записать себя или ребёнка.</p>}
@@ -2801,6 +2905,7 @@ function BookingModal({
             }
             const id = await onSubmit({ ...f, requestKey, participantId: f.participant === initial.participant ? initial.participantId : undefined, plan: initial.plan, name, childName, phone: f.phone.trim(), email: f.email.trim(), pdConsent, statementConsent, statementVersion: agreement?.version });
             setF((previous) => ({ ...previous, name, childName }));
+            if (workspaceScreen && onComplete) { onComplete(id); return; }
             setDone(id);
           } catch (submitError) {
             setError(submitError instanceof Error ? submitError.message : "Не удалось отправить заявку. Попробуйте ещё раз.");
@@ -2956,43 +3061,71 @@ function ManualMembershipTerms({ slug, plan, person, month }: { slug: string; pl
   const assigned = plan.checkout_settings?.assignment ?? (IS_SPARTA && plan.id !== "unlimited");
   const variants = plan.checkout_settings?.variants ?? (IS_SPARTA && plan.id === "base" ? [3, 6, 8, 12] : []);
   const [choices, setChoices] = useState<Assignment[]>([]);
-  const [coach, setCoach] = useState(0);
-  const [selectedVenue, setSelectedVenue] = useState(0);
+  const [choicesPlan, setChoicesPlan] = useState("");
+  const [choicesLoading, setChoicesLoading] = useState(false);
+  const [selection, setSelection] = useState({ coach: 0, venue: 0 });
   const [count, setCount] = useState(variants.at(-1) || 0);
   const [code, setCode] = useState("");
   const [preview, setPreview] = useState<{ key: string; quote: MembershipQuote }>();
   const [error, setError] = useState("");
+  const coach = selection.coach;
   const venues = choices.filter(row => row.coachId === coach);
-  const venue = venues.length === 1 ? venues[0].venueId : selectedVenue;
+  const venue = venues.length === 1 ? venues[0].venueId : selection.venue;
+  const availableCoaches = [...new Map(choices.map(row => [row.coachId, row])).values()];
+  const choicesReady = !assigned || choicesPlan === plan.id;
   const params = new URLSearchParams({ participant_id: String(person), month: month + "-01", promo_code: code });
   if (assigned) { params.set("coach_id", String(coach)); params.set("venue_id", String(venue)); }
   if (count) params.set("lessons", String(count));
   const key = params.toString();
   useEffect(() => {
-    if (!assigned) return;
+    if (!assigned) { setChoices([]); setChoicesPlan(plan.id); setChoicesLoading(false); return; }
     const controller = new AbortController();
+    setChoicesLoading(true);
+    setChoicesPlan("");
     sportRequest<Assignment[]>(slug, `/membership-assignments?plan_code=${encodeURIComponent(plan.id)}`, { signal: controller.signal })
-      .then(setChoices).catch(e => { if (!controller.signal.aborted) setError(e.message); });
+      .then(rows => {
+        if (controller.signal.aborted) return;
+        setChoices(rows);
+        setSelection(current => {
+          const coachIds = [...new Set(rows.map(row => row.coachId))];
+          const nextCoach = coachIds.includes(current.coach) ? current.coach : coachIds.length === 1 ? coachIds[0] : 0;
+          const coachVenues = rows.filter(row => row.coachId === nextCoach);
+          const nextVenue = coachVenues.some(row => row.venueId === current.venue) ? current.venue
+            : coachVenues.length === 1 ? coachVenues[0].venueId : 0;
+          return { coach: nextCoach, venue: nextVenue };
+        });
+        setCount(current => variants.includes(current) ? current : variants.at(-1) || 0);
+        setChoicesPlan(plan.id);
+        setError("");
+      }).catch(e => { if (!controller.signal.aborted) setError(e.message); })
+      .finally(() => { if (!controller.signal.aborted) setChoicesLoading(false); });
     return () => controller.abort();
   }, [plan.id, slug, assigned]);
   useEffect(() => {
-    if (!month || assigned && !venue) return;
+    if (!month || assigned && (!choicesReady || choicesLoading || !venue)) return;
     const controller = new AbortController();
     setError("");
     sportRequest<MembershipQuote>(slug, `/manage/membership-quote/${encodeURIComponent(plan.id)}?${key}`, { signal: controller.signal })
       .then(quote => { if (!controller.signal.aborted) setPreview({ key, quote }); })
       .catch(e => { if (!controller.signal.aborted) setError(e.message); });
     return () => controller.abort();
-  }, [slug, plan.id, key]);
+  }, [slug, plan.id, key, choicesReady, choicesLoading, assigned, venue]);
   const quote = preview?.key === key ? preview.quote : undefined;
   return <><div className="admin-editor-grid admin-editor-wide">
-    {assigned && <><label>Тренер<select name="coach_id" value={coach || ""} required onChange={e => { setCoach(Number(e.target.value)); setSelectedVenue(0); }}>
-      <option value="">Выберите тренера</option>{[...new Map(choices.map(row => [row.coachId,row])).values()].map(row => <option key={row.coachId} value={row.coachId}>{row.coach}</option>)}</select></label>
-      <label>Зал<select name="venue_id" value={venue || ""} required onChange={e => setSelectedVenue(Number(e.target.value))}>
-        <option value="">Выберите зал</option>{venues.map(row => <option value={row.venueId} key={row.venueId}>{row.gym}</option>)}</select></label></>}
-    {!!variants.length && <label>Занятий<select name="lessons" value={count} onChange={e => setCount(Number(e.target.value))}>{variants.map(n => <option key={n}>{n}</option>)}</select></label>}
+    {assigned && <>
+      <PaymentFormSelect label="Тренер" name="coach_id" value={String(coach || "")} required disabled={!choicesReady || choicesLoading}
+        options={[{ value: "", label: choicesLoading ? "Загружаем варианты" : "Выберите тренера" }, ...availableCoaches.map(row => ({ value: String(row.coachId), label: row.coach }))]}
+        onChange={value => setSelection(current => ({ coach: Number(value) || 0, venue: 0 }))}/>
+      <PaymentFormSelect label="Зал" name="venue_id" value={String(venue || "")} required disabled={!choicesReady || choicesLoading || !coach}
+        options={[{ value: "", label: !coach ? "Сначала выберите тренера" : choicesLoading ? "Загружаем варианты" : "Выберите зал" }, ...venues.map(row => ({ value: String(row.venueId), label: row.gym }))]}
+        onChange={value => setSelection(current => ({ ...current, venue: Number(value) || 0 }))}/>
+    </>}
+    {!!variants.length && <PaymentFormSelect label="Занятий" name="lessons" value={String(count)} required
+      options={variants.map(n => ({ value: String(n), label: String(n) }))} onChange={value => setCount(Number(value))}/>}
     <label>Промокод<input name="promo_code" maxLength={64} value={code} onChange={e => setCode(e.target.value)}/></label>
-    </div>{quote && <><input type="hidden" name="expected_amount" value={quote.amount}/><p>К оплате: <b>{priceRub(Number(quote.amount))}</b>{quote.parts[0]?.promotion && " · " + quote.parts[0].promotion.name}</p></>}
+    </div>{assigned && !choicesLoading && choicesReady && !choices.length && <p className="admin-editor-wide" role="status">Для этого тарифа не найдено активных сочетаний тренера и зала. Проверьте расписание клуба и ограничения тарифа.</p>}
+    {assigned && choices.length > 0 && !coach && <p className="admin-editor-wide" role="status">Выберите тренера, чтобы показать доступные залы.</p>}
+    {quote && <><input type="hidden" name="expected_amount" value={quote.amount}/><p>К оплате: <b>{priceRub(Number(quote.amount))}</b>{quote.parts[0]?.promotion && " · " + quote.parts[0].promotion.name}</p></>}
     {error && <p role="alert">{error}</p>}</>;
 }
 
@@ -3066,31 +3199,91 @@ function Admin({
   const canConfirmPayments = permissions.confirm_payments === true;
   const canIssueMemberships = permissions.issue_memberships === true;
   const [confirmingPayment, setConfirmingPayment] = useState<Payment>();
+  const [confirmationMethod, setConfirmationMethod] = useState("");
   const [assigningPayment, setAssigningPayment] = useState<Payment>();
   const [savingPaymentAssignment, setSavingPaymentAssignment] = useState(false);
   const [paymentAssignmentError, setPaymentAssignmentError] = useState("");
   const [confirmationBusy, setConfirmationBusy] = useState(false);
   const [confirmationError, setConfirmationError] = useState("");
+  const [confirmationPaidOn, setConfirmationPaidOn] = useState(current);
   const [paymentClient, setPaymentClient] = useState<SportClientSelection>();
   const canManageBookings = permissions.manage_bookings === true;
   const trackAttendance = organization.track_attendance !== false;
   const canManageTeam = canAssignPermissions || permissions.manage_coaches || permissions.manage_admins || permissions.manage_managers || permissions.manage_owners;
   const canManageSchedule = permissions.manage_schedule === true;
   const canSeePayroll = permissions.manage_payroll === true || trainer;
+  const canManagePanelPreferences = permissions.edit_site === true || permissions.manage_panel_preferences === true;
+  const panelMenuOnly = permissions.edit_site !== true && permissions.manage_panel_preferences === true;
+  const access = {
+    overview: !trainer,
+    bookings: canManageBookings || trainer,
+    schedule: canManageSchedule || trainer,
+    individual: canManageSchedule || trainer,
+    payments: canManagePayments,
+    team: canManageTeam || canManageSchedule || canSeePayroll,
+    clients: canManageBookings,
+    settings: permissions.edit_site || canAssignPermissions,
+    visits: ADMIN_WORKSPACE && trackAttendance && canManageBookings && slug === "sparta",
+    promotions: slug === "sparta" && permissions.manage_promotions,
+    panel: canManagePanelPreferences,
+    reports: canManageBookings || canManagePayments,
+    reviews: permissions.manage_reviews,
+  };
+  type WorkspaceTab = keyof typeof access;
+  type AdminTab = WorkspaceTab | "documents";
+  const fixedMenuTabs = ["overview", "bookings", "schedule", "settings", "panel"];
   const defaults: PanelOptions = { order: [], hidden: [], trials: "new", payments: "review", clients: "active" };
   const prefs = organization.panel_settings || defaults;
+  const savedClientCohort = organization.panel_settings?.clients;
+  const initialClientCohort = savedClientCohort === "active" || savedClientCohort === "trial" ? savedClientCohort : undefined;
+  const legacyQuery = ["date", "training", "booking"];
+  const defaultTab = trainer ? "schedule" : "overview";
+  const readWorkspaceTab = (params: URLSearchParams): WorkspaceTab => {
+    if (access.schedule && legacyQuery.some(key => params.has(key))) return "schedule";
+    const requested = params.get("section") as WorkspaceTab | null;
+    return requested && Object.hasOwn(access, requested) && access[requested]
+      && (fixedMenuTabs.includes(requested) || !prefs.hidden.includes(requested)) ? requested : defaultTab;
+  };
+  const workspaceMonth = (value: string | null) => value && /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(value) && value !== "9999-12" ? value : undefined;
+  const workspacePayment = (params: URLSearchParams) => {
+    const value = params.get("payment");
+    return readWorkspaceTab(params) === "payments" && value && /^[1-9]\d{0,14}$/.test(value) ? value : undefined;
+  };
+  // Keep the popstate subscription stable while reading current permissions and menu preferences.
+  const workspaceRouteReaders = useRef({ readWorkspaceTab, workspacePayment });
+  workspaceRouteReaders.current = { readWorkspaceTab, workspacePayment };
   const panelSections = [
     { id: "general", label: "Общие" },
     { id: "overview", label: "Сводка" },
     ...(slug === "sparta" && role === "owner" ? [
       { id: "payments", label: "Оплаты" }, { id: "clients", label: "Клиенты" },
     ] : []),
-    { id: "visits", label: "Посещения" },
+    ...(permissions.edit_site ? [{ id: "visits", label: "Посещения" }] : []),
   ];
   const [selectedPanelSection, setPanelSection] = useState("general");
   const panelSection = panelSections.find(section => section.id === selectedPanelSection) ?? panelSections[0];
   const [panelDraft, setPanelDraft] = useState<PanelOptions>(prefs);
-  const [tab, setTab] = useState<"overview" | "bookings" | "schedule" | "individual" | "payments" | "team" | "clients" | "settings" | "visits" | "promotions" | "panel" | "reports" | "documents" | "reviews">(trainer || new URLSearchParams(location.search).has("booking") ? "schedule" : "overview");
+  const [menuDrag, setMenuDrag] = useState<{ key: string; target?: string; after?: boolean }>();
+  const [menuDragAnnouncement, setMenuDragAnnouncement] = useState("");
+  const pointerMenuDrag = useRef<{ pointerId: number; key: string; startX: number; startY: number; active: boolean; original: string[]; lastDrop?: string }>();
+  const keyboardMenuDrag = useRef<{ key: string; original: string[] }>();
+  const initialParams = new URLSearchParams(location.search);
+  const [tab, setTab] = useState<AdminTab>(() => ADMIN_WORKSPACE
+    ? readWorkspaceTab(initialParams) : trainer || initialParams.has("booking") ? "schedule" : "overview");
+  const [clientsVisited, setClientsVisited] = useState(false);
+  useEffect(() => { if (tab === "clients") setClientsVisited(true); }, [tab]);
+  const [selectedPaymentId, setSelectedPaymentId] = useState(() => ADMIN_WORKSPACE ? workspacePayment(initialParams) : undefined);
+  const [paymentLinkMonth, setPaymentLinkMonth] = useState(() => selectedPaymentId ? workspaceMonth(initialParams.get("month")) : undefined);
+  const [directPayment, setDirectPayment] = useState<Payment>();
+  const [detailError, setDetailError] = useState("");
+  const [detailResolved, setDetailResolved] = useState(false);
+  const [paymentEntryOpen, setPaymentEntryOpen] = useState(false);
+  const detailTitle = useRef<HTMLHeadingElement>(null);
+  const paymentTable = useRef<HTMLDivElement>(null);
+  const paymentEntryTitle = useRef<HTMLHeadingElement>(null);
+  const paymentListTitle = useRef<HTMLHeadingElement>(null);
+  const returnToPaymentList = useRef<{ id: string; top: number; tableTop: number }>(undefined);
+  const returnFromPaymentEntry = useRef<{ element: HTMLElement | null; top: number }>(undefined);
   const [settingsSection, setSettingsSection] = useState<"site" | "plans" | "payment" | "documents" | "partners">(permissions.edit_site ? "site" : "payment");
   const [panelSaving, setPanelSaving] = useState(false);
   const [panelMessage, setPanelMessage] = useState("");
@@ -3100,17 +3293,49 @@ function Admin({
     individual: "Индивидуальные", payments: "Оплаты", team: "Сотрудники", clients: "Клиенты", settings: "Настройки клуба", visits: "Посещения", panel: "Настройки панели", promotions: "Акции и промокоды",
     reports: "Аналитика", documents: "Документы", reviews: "Отзывы",
   };
-  const [gym, setGym] = useState("all");
-  const [bookingKind, setBookingKind] = useState<"all" | "trial" | "group" | "individual">("all");
-  const [status, setStatus] = useState<"all" | "archived" | BookingStatus>("all");
+  type BookingMemory = { page?: number; view?: "actions" | "all" | "archive"; status?: "all" | "archived" | BookingStatus; gym?: string; kind?: "all" | "trial" | "group" | "individual"; start?: string; end?: string; payment?: string; needsTime?: boolean; sort?: string; descending?: boolean };
+  const bookingMemoryKey = ADMIN_WORKSPACE && slug === "sparta" && viewerId != null ? `sport:bookings:${slug}:${viewerId}` : undefined;
+  const [savedBookingMemory] = useState<BookingMemory | undefined>(() => {
+    try {
+      const saved = bookingMemoryKey ? JSON.parse(sessionStorage.getItem(bookingMemoryKey) ?? "null") : null;
+      return saved && typeof saved === "object" ? saved : undefined;
+    } catch { return undefined; }
+  });
+  const [gym, setGym] = useState(savedBookingMemory?.gym && savedBookingMemory.gym.length < 201 ? savedBookingMemory.gym : "all");
+  const [bookingKind, setBookingKind] = useState<"all" | "trial" | "group" | "individual">(savedBookingMemory?.kind ?? "all");
+  const [status, setStatus] = useState<"all" | "archived" | BookingStatus>(savedBookingMemory?.status ?? "all");
   const [search, setSearch] = useState("");
-  const [bookingStart, setBookingStart] = useState("");
-  const [bookingEnd, setBookingEnd] = useState("");
+  const [bookingStart, setBookingStart] = useState(savedBookingMemory?.start ?? "");
+  const [bookingEnd, setBookingEnd] = useState(savedBookingMemory?.end ?? "");
   const [bookingCoach, setBookingCoach] = useState("");
-  const [bookingPayment, setBookingPayment] = useState("all");
+  const [bookingPayment, setBookingPayment] = useState(savedBookingMemory?.payment ?? "all");
   const [reportKind, setReportKind] = useState<"payments" | "attendance" | "trials" | "memberships" | "trial-followups">();
-  const [payFilter, setPayFilter] = useState<"all" | "paid" | "pending" | "review" | "outstanding" | "received">(slug === "sparta" ? prefs.payments : "all");
   const overviewKey = viewerId == null ? undefined : `sport:overview:${slug}:${viewerId}`;
+  const journalSessionKey = ADMIN_WORKSPACE && canManagePayments && overviewKey ? overviewKey + ":journal" : undefined;
+  useEffect(() => {
+    if (!journalSessionKey) return;
+    try {
+      const position = JSON.parse(sessionStorage.getItem(journalSessionKey + ":position") ?? "null");
+      if (position && /^[1-9]\d{0,14}$/.test(position.id) && Number.isFinite(position.top) && Number.isFinite(position.tableTop)) {
+        returnToPaymentList.current = position;
+      }
+    } catch { /* Хранилище браузера может быть недоступно. */ }
+  }, [journalSessionKey]);
+  const [savedJournal] = useState(() => {
+    if (!journalSessionKey) return undefined;
+    try {
+      return JSON.parse(sessionStorage.getItem(journalSessionKey) ?? "null") as {
+        filter?: string; month?: string; search?: string; method?: string; amount?: string;
+        purchase?: string; gym?: string; sort?: string; descending?: boolean; page?: number;
+      } | null;
+    } catch { return undefined; }
+  });
+  const paymentFilters = ["all", "paid", "pending", "review", "outstanding", "received"] as const;
+  type PaymentFilter = typeof paymentFilters[number];
+  const savedChoice = <T extends string>(value: string | undefined, choices: readonly T[], fallback: T): T =>
+    value && choices.includes(value as T) ? value as T : fallback;
+  const savedText = (value: string | undefined, length: number) => typeof value === "string" ? value.slice(0, length) : "";
+  const [payFilter, setPayFilter] = useState<PaymentFilter>(() => savedChoice(savedJournal?.filter, paymentFilters, slug === "sparta" ? prefs.payments : "all"));
   const [cardOrder, saveCardOrder] = useStoredList(overviewKey && overviewKey + ":order");
   const [bookHidden, saveBookHidden] = useStoredList(overviewKey && overviewKey + ":booking-columns");
   const [payHidden, savePayHidden] = useStoredList(overviewKey && overviewKey + ":payment-columns");
@@ -3132,11 +3357,13 @@ function Admin({
     setHiddenCards(next);
     try { if (overviewKey) localStorage.setItem(overviewKey, JSON.stringify(next)); } catch { /* Storage is optional. */ }
   };
-  const [payMonth, setPayMonth] = useState(current.slice(0, 7));
-  const [payMethod, setPayMethod] = useState("all");
-  const [paySearch, setPaySearch] = useState("");
-  const [payPurchase, setPayPurchase] = useState("all");
-  const [payGym, setPayGym] = useState("");
+  const [payMonth, setPayMonth] = useState(() => ADMIN_WORKSPACE && tab === "payments"
+    ? workspaceMonth(initialParams.get("month")) ?? workspaceMonth(savedJournal?.month ?? null) ?? current.slice(0, 7)
+    : workspaceMonth(savedJournal?.month ?? null) ?? current.slice(0, 7));
+  const [payMethod, setPayMethod] = useState<string>(() => savedChoice(savedJournal?.method, ["all", "cash", "qr", "card", "link", "transfer"], "all"));
+  const [paySearch, setPaySearch] = useState(() => savedText(savedJournal?.search, 100));
+  const [payPurchase, setPayPurchase] = useState<string>(() => savedChoice(savedJournal?.purchase, ["all", "monthly", "single", "gift", "individual"], "all"));
+  const [payGym, setPayGym] = useState(() => savedText(savedJournal?.gym, 200));
   const [paymentSettings, setPaymentSettings] = useState<ClubPaymentInstructions>();
   useEffect(() => {
     if (!canManagePayments) return;
@@ -3146,15 +3373,20 @@ function Admin({
     return () => controller.abort();
   }, [canManagePayments, slug, tab]);
   const allowedPaymentMethods = paymentSettings?.methods ?? (paymentSettings?.method === "qr" ? ["qr"] : paymentSettings?.method === "link" ? ["link"] : ["cash", "card"]);
-  const paymentMethodLabels: Record<string, string> = { transfer: "Перевод по реквизитам", cash: "Наличные", qr: "QR", card: "Карта в клубе", link: "Ссылка на оплату" };
+  const paymentMethodLabels = PAYMENT_METHOD_LABELS;
   const purchaseLabels: Record<string, string> = { monthly: "Месячный абонемент", single: "Разовая покупка", gift: "Подарочный сертификат", individual: "Индивидуальная тренировка" };
   const shiftPaymentMonth = (offset: number) => {
     const [year, month] = (payMonth || current.slice(0, 7)).split("-").map(Number);
     const target = new Date(Date.UTC(year, month - 1 + offset, 1));
-    setPayMonth(`${target.getUTCFullYear()}-${String(target.getUTCMonth() + 1).padStart(2, "0")}`);
+    putPaymentMonth(`${target.getUTCFullYear()}-${String(target.getUTCMonth() + 1).padStart(2, "0")}`);
     setPaymentPage(1);
   };
   const [manualPlanId, setManualPlanId] = useState(plans.find(plan => plan.id === "base")?.id || "");
+  useEffect(() => {
+    if (manualPlanId && plans.some(plan => plan.id === manualPlanId)) return;
+    const fallback = plans.find(plan => plan.id === "base")?.id || plans[0]?.id || "";
+    if (manualPlanId !== fallback) setManualPlanId(fallback);
+  }, [manualPlanId, plans]);
   const manualPlan = plans.find(plan => plan.id === manualPlanId);
   const manualTerms = slug === "sparta" && manualPlan && planKind(manualPlan) === "group" && !/сертификат/i.test(manualPlan.name);
   const [newMember, setNewMember] = useState("");
@@ -3163,6 +3395,12 @@ function Admin({
   const [paymentCandidates, setPaymentCandidates] = useState<(Participant & { phone: string })[]>([]);
   const [paymentBusy, setPaymentBusy] = useState(false);
   const [paymentReceived, setPaymentReceived] = useState(false);
+  const [paymentReceivedMethod, setPaymentReceivedMethod] = useState("");
+  const [paymentGroupCode, setPaymentGroupCode] = useState("");
+  const activePaymentGroups = trainings.filter(item => item.active);
+  useEffect(() => {
+    if (paymentGroupCode && !activePaymentGroups.some(item => item.id === paymentGroupCode)) setPaymentGroupCode("");
+  }, [paymentGroupCode, trainings]);
   const paymentRequest = useRef<{ details: string; key: string } | undefined>(undefined);
   useEffect(() => {
     if (tab !== "payments" || paymentParticipant || newMember.trim().length < 2) {
@@ -3180,9 +3418,60 @@ function Admin({
   }, [newMember, paymentParticipant, slug, tab]);
   const [adding, setAdding] = useState(false);
   const [actionError, setActionError] = useState("");
-  const openTab = (next: typeof tab) => {
-    if (next === "overview") setPayMonth(current.slice(0, 7));
+  const openTab = (next: AdminTab, month = payMonth) => {
+    if (next === "overview" && !ADMIN_WORKSPACE) setPayMonth(current.slice(0, 7));
+    closeBookingDetailInPlace();
+    setAdding(false); setAssigning(undefined); setCancelling(undefined);
+    if (ADMIN_WORKSPACE) {
+      const params = new URLSearchParams({ section: next });
+      if (next === "payments" && workspaceMonth(month)) params.set("month", month);
+      const query = "?" + params;
+      if (location.search !== query) history.pushState(null, "", location.pathname + query);
+      setSelectedPaymentId(undefined);
+      setPaymentEntryOpen(false);
+    }
     setActionError(""); setTab(next); setMenuOpen(false);
+  };
+  useEffect(() => {
+    if (!ADMIN_WORKSPACE) return;
+    const syncWorkspaceRoute = () => {
+      const params = new URLSearchParams(location.search);
+      const section = workspaceRouteReaders.current.readWorkspaceTab(params);
+      const paymentId = workspaceRouteReaders.current.workspacePayment(params);
+      setTab(section);
+      setMenuOpen(false);
+      setActionError("");
+      setSelectedPaymentId(paymentId);
+      bookingDetailFromList.current = Boolean(history.state?.sportBookingFromList && params.has("bookingDetail"));
+      const requestedBookingView = params.get("bookingView");
+      const routeBookingView = requestedBookingView === "archive" && canManageBookings ? "archive"
+        : requestedBookingView === "all" ? "all" : undefined;
+      if (section === "bookings" && routeBookingView) setBookingView(routeBookingView);
+      const bookingDetail = section === "bookings" && !(requestedBookingView === "archive" && !canManageBookings)
+        ? params.get("bookingDetail") : null;
+      setSelectedBookingId(slug === "sparta" && bookingDetail && /^[1-9]\d{0,14}$/.test(bookingDetail) ? bookingDetail : undefined);
+      setAdding(false); setAssigning(undefined); setCancelling(undefined);
+      if (slug === "sparta" && section === "bookings" && requestedBookingView === "archive" && !canManageBookings) {
+        params.delete("bookingView"); params.delete("bookingDetail");
+        history.replaceState(null, "", location.pathname + "?" + params);
+      }
+      setPaymentLinkMonth(paymentId ? workspaceMonth(params.get("month")) : undefined);
+      if (section === "payments" && !paymentId) {
+        const month = workspaceMonth(params.get("month"));
+        if (month) setPayMonth(month);
+      }
+      setPaymentEntryOpen(false);
+    };
+    window.addEventListener("popstate", syncWorkspaceRoute);
+    return () => window.removeEventListener("popstate", syncWorkspaceRoute);
+  }, [ADMIN_WORKSPACE, canManageBookings, slug]);
+  const putPaymentMonth = (month: string) => {
+    if (ADMIN_WORKSPACE && !workspaceMonth(month)) return;
+    setPayMonth(month);
+    if (!ADMIN_WORKSPACE || tab !== "payments") return;
+    const params = new URLSearchParams({ section: "payments", month });
+    history.replaceState(null, "", location.pathname + "?" + params);
+    setSelectedPaymentId(undefined);
   };
 
   const send = async <T,>(path: string, method: string, body: URLSearchParams | Record<string, unknown>) => {
@@ -3211,14 +3500,87 @@ function Admin({
     }
   };
 
-  const [bookingPage, setBookingPage] = useState(1);
+  const [bookingPage, setBookingPage] = useState(() => Number.isSafeInteger(savedBookingMemory?.page) && (savedBookingMemory?.page ?? 0) > 0 ? savedBookingMemory!.page! : 1);
+  const [bookingView, setBookingView] = useState<"actions" | "all" | "archive">(() => {
+    const params = new URLSearchParams(location.search);
+    if (slug === "sparta" && params.get("section") === "bookings") {
+      if (params.get("bookingView") === "archive" && canManageBookings) return "archive";
+      if (params.get("bookingView") === "all" || params.has("bookingDetail")) return "all";
+    }
+    return slug === "sparta" && !canManageBookings && savedBookingMemory?.view === "archive"
+      ? "all" : savedBookingMemory?.view ?? "actions";
+  });
+  const [selectedBookingId, setSelectedBookingId] = useState(() => {
+    const params = new URLSearchParams(location.search);
+    const value = slug === "sparta" && params.get("section") === "bookings"
+      && !(params.get("bookingView") === "archive" && !canManageBookings) ? params.get("bookingDetail") : null;
+    return value && /^\d{1,15}$/.test(value) ? value : undefined;
+  });
+  const [directBooking, setDirectBooking] = useState<Booking>();
+  const [directBookingError, setDirectBookingError] = useState("");
+  const bookingDetailReturn = useRef<{ element: HTMLElement; top: number } | undefined>(undefined);
+  const bookingDetailFromList = useRef(false);
+  const bookingDetailPanel = useRef<HTMLElement | null>(null);
+  const bookingListTitle = useRef<HTMLHeadingElement | null>(null);
+  const [bookingMobileScreen, setBookingMobileScreen] = useState(() => window.matchMedia("(max-width: 700px)").matches);
+  const closeBookingDetailInPlace = () => {
+    bookingDetailFromList.current = false;
+    if (!ADMIN_WORKSPACE || slug !== "sparta") return;
+    const params = new URLSearchParams(location.search);
+    if (!params.has("bookingDetail")) return;
+    params.delete("bookingDetail");
+    history.replaceState(null, "", location.pathname + (params.size ? "?" + params : ""));
+  };
+  const closeBookingDetail = () => {
+    if (ADMIN_WORKSPACE && slug === "sparta" && bookingDetailFromList.current
+      && new URLSearchParams(location.search).get("section") === "bookings") {
+      history.back();
+      return;
+    }
+    closeBookingDetailInPlace();
+    setSelectedBookingId(undefined);
+  };
+  const changeBookingView = (view: "actions" | "all" | "archive") => {
+    closeBookingDetailInPlace();
+    setSelectedBookingId(undefined); setAdding(false); setAssigning(undefined); setCancelling(undefined);
+    setBookingView(view); setStatus("all"); setBookingPage(1);
+    if (ADMIN_WORKSPACE && slug === "sparta") {
+      const params = new URLSearchParams(location.search);
+      params.set("section", "bookings");
+      if (view === "archive") params.set("bookingView", "archive");
+      else if (view === "all") params.set("bookingView", "all");
+      else params.delete("bookingView");
+      history.replaceState(null, "", location.pathname + "?" + params);
+    }
+  };
   const [bookingResults, setBookingResults] = useState<{ bookings: Booking[]; total: number }>();
   const [bookingListError, setBookingListError] = useState("");
-  const [needsTime, setNeedsTime] = useState(false);
+  const [needsTime, setNeedsTime] = useState(savedBookingMemory?.needsTime === true);
   const [bookingRevision, setBookingRevision] = useState(0);
-  const [bookSort, setBookSort] = useState({ sort: "default", descending: false });
-  const [paySort, setPaySort] = useState({ sort: "default", descending: false });
-  const [payAmount, setPayAmount] = useState("");
+  useEffect(() => {
+    if (!ADMIN_WORKSPACE || slug !== "sparta" || canManageBookings) return;
+    const params = new URLSearchParams(location.search);
+    if (params.get("section") !== "bookings" || params.get("bookingView") !== "archive") return;
+    params.delete("bookingView"); params.delete("bookingDetail");
+    history.replaceState(null, "", location.pathname + "?" + params);
+    setBookingView("all"); setSelectedBookingId(undefined);
+  }, [ADMIN_WORKSPACE, slug, canManageBookings]);
+  const [bookSort, setBookSort] = useState(() => {
+    const savedSort = savedBookingMemory?.sort ?? "";
+    const legacySorts = ["default", "name", "phone", "gym", "coach", "date", "status"];
+    const sort = ADMIN_WORKSPACE && slug === "sparta" && savedSort === "phone"
+      ? "default"
+      : legacySorts.includes(savedSort) ? savedSort : "default";
+    return { sort, descending: savedBookingMemory?.descending === true };
+  });
+  const [paySort, setPaySort] = useState(() => ({
+    sort: savedChoice<string>(savedJournal?.sort, ["default", "name", "month", "amount", "status", "method", "purchase", "gym"], "default"),
+    descending: savedJournal?.descending === true,
+  }));
+  const [payAmount, setPayAmount] = useState(() => {
+    const value = savedJournal?.amount;
+    return value && /^\d{1,12}(\.\d{1,2})?$/.test(value) ? value : "";
+  });
   const headingSort = (journal: boolean, key: string, label: string) => {
     const active = journal ? paySort : bookSort;
     return <button type="button" className="admin-sort" aria-label={`Сортировать: ${label}`} onClick={() => {
@@ -3227,8 +3589,9 @@ function Admin({
     }}>{label} {active.sort === key ? active.descending ? "↓" : "↑" : "↕"}</button>;
   };
   const bookingExport = new URLSearchParams({ query: search, gym: gym === "all" || gym === "unassigned" ? "" : gym,
-    kind: bookingKind, status: status === "archived" ? "all" : status, archived: String(status === "archived"),
-    needs_time: String(needsTime), no_gym: String(gym === "unassigned"), coach_name: bookingCoach });
+    kind: bookingKind, status: slug === "sparta" && bookingView === "actions" ? "new" : status === "archived" ? "all" : status,
+    archived: String(slug === "sparta" && bookingView === "archive" || status === "archived"),
+    needs_time: String(slug === "sparta" && bookingView === "actions" ? false : needsTime), no_gym: String(gym === "unassigned"), coach_name: bookingCoach });
   bookingExport.set("sort", bookSort.sort); bookingExport.set("descending", String(bookSort.descending));
   if (canManagePayments) bookingExport.set("payment_status", bookingPayment);
   if (bookingStart) bookingExport.set("date_from", bookingStart);
@@ -3253,25 +3616,99 @@ function Admin({
     const timer = window.setInterval(refresh, 20000);
     document.addEventListener("visibilitychange", refresh);
     return () => { clearTimeout(debounce); clearInterval(timer); document.removeEventListener("visibilitychange", refresh); controller.abort(); };
-  }, [bookSort, bookingPage, bookingRevision, bookingStart, bookingEnd, bookingCoach, bookingKind, bookingPayment, canManagePayments, gym, needsTime, search, slug, status, tab]);
+  }, [bookSort, bookingPage, bookingRevision, bookingStart, bookingEnd, bookingCoach, bookingKind, bookingPayment, bookingView, canManagePayments, gym, needsTime, search, slug, status, tab]);
+  useEffect(() => {
+    if (!selectedBookingId || bookingResults?.bookings.some((row) => row.id === selectedBookingId)) {
+      setDirectBooking(undefined);
+      setDirectBookingError("");
+      return;
+    }
+    const controller = new AbortController();
+    setDirectBooking(undefined);
+    setDirectBookingError("");
+    const loadDirectBooking = async () => {
+      try {
+        const pageSize = 100;
+        const params = new URLSearchParams({ client_booking: selectedBookingId, archived: String(bookingView === "archive"), page: "1", per_page: String(pageSize) });
+        let result = await sportRequest<{ bookings: Booking[]; total: number }>(slug, `/manage/bookings?${params}`, { signal: controller.signal });
+        let booking = result.bookings.find((row) => row.id === selectedBookingId);
+        const pages = Math.ceil(result.total / pageSize);
+        for (let page = 2; !booking && page <= pages && !controller.signal.aborted; page += 1) {
+          params.set("page", String(page));
+          result = await sportRequest<{ bookings: Booking[]; total: number }>(slug, `/manage/bookings?${params}`, { signal: controller.signal });
+          booking = result.bookings.find((row) => row.id === selectedBookingId);
+        }
+        if (controller.signal.aborted) return;
+        if (booking) setDirectBooking(booking);
+        else setDirectBookingError("Не удалось найти эту запись среди записей выбранного спортсмена.");
+      } catch (error) {
+        if (!controller.signal.aborted) setDirectBookingError(error instanceof Error ? error.message : "Не удалось загрузить запись.");
+      }
+    };
+    void loadDirectBooking();
+    return () => controller.abort();
+  }, [selectedBookingId, bookingResults, bookingView, slug]);
+  useEffect(() => {
+    if (!bookingMemoryKey) return;
+    try { sessionStorage.setItem(bookingMemoryKey, JSON.stringify({
+      page: bookingPage, view: bookingView, status, gym, kind: bookingKind, start: bookingStart, end: bookingEnd,
+      payment: bookingPayment, needsTime, sort: bookSort.sort, descending: bookSort.descending,
+    } satisfies BookingMemory)); } catch { /* Память браузера может быть недоступна. */ }
+  }, [bookingMemoryKey, bookingPage, bookingView, status, gym, bookingKind, bookingStart, bookingEnd, bookingPayment, needsTime, bookSort]);
+  useEffect(() => {
+    if (selectedBookingId) return;
+    const saved = bookingDetailReturn.current;
+    bookingDetailReturn.current = undefined;
+    requestAnimationFrame(() => {
+      if (saved?.element.isConnected) {
+        saved.element.focus({ preventScroll: true });
+        window.scrollTo({ top: saved.top });
+      } else bookingListTitle.current?.focus({ preventScroll: true });
+    });
+  }, [selectedBookingId]);
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 700px)");
+    const update = () => setBookingMobileScreen(media.matches);
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
   const newCount = bookingCounts.new;
-  const [paymentPage, setPaymentPage] = useState(1);
+  const [paymentPage, setPaymentPage] = useState(() => {
+    const page = savedJournal?.page;
+    const urlMonth = workspaceMonth(initialParams.get("month"));
+    return page && Number.isSafeInteger(page) && page > 0 && (!urlMonth || urlMonth === savedJournal?.month) ? page : 1;
+  });
+  useEffect(() => {
+    if (!journalSessionKey || tab !== "payments") return;
+    try {
+      sessionStorage.setItem(journalSessionKey, JSON.stringify({
+        filter: payFilter, month: payMonth, search: paySearch, method: payMethod, amount: payAmount,
+        purchase: payPurchase, gym: payGym, sort: paySort.sort, descending: paySort.descending, page: paymentPage,
+      }));
+    } catch { /* Хранилище браузера может быть недоступно. */ }
+  }, [journalSessionKey, tab, payFilter, payMonth, paySearch, payMethod, payAmount, payPurchase, payGym, paySort, paymentPage]);
   const [deletingPayment, setDeletingPayment] = useState<string>();
   const [paymentRevision, refreshPayments] = useState(0);
   const [adjustingPayment, setAdjustingPayment] = useState<Payment>();
+  const [adjustmentDueDate, setAdjustmentDueDate] = useState("");
+  useEffect(() => {
+    if (adjustingPayment) setAdjustmentDueDate(adjustingPayment.overdue ? current : adjustingPayment.dueDate || "");
+  }, [adjustingPayment, current]);
   const [adjustmentBusy, setAdjustmentBusy] = useState(false);
   const [adjustmentError, setAdjustmentError] = useState("");
+  const [adjustmentConflict, setAdjustmentConflict] = useState(false);
   const [journal, setJournal] = useState<{ payments: Payment[]; total: number; summary: {
     received: number; paidForMonth: number; pending: number; reviewCount: number; monthCount: number;
   } }>();
   const [journalMonth, setJournalMonth] = useState("");
   const [journalError, setJournalError] = useState("");
+  const journalQueryMonth = ADMIN_WORKSPACE && tab === "overview" ? current.slice(0, 7) : payMonth;
   useEffect(() => {
-    if (!canManagePayments || !payMonth) return;
+    if (!canManagePayments || !journalQueryMonth) return;
     const controller = new AbortController();
     setJournal(undefined);
     setJournalError("");
-    const params = new URLSearchParams({ month: `${payMonth}-01`, status: payFilter, method: payMethod,
+    const params = new URLSearchParams({ month: `${journalQueryMonth}-01`, status: payFilter, method: payMethod,
       search: paySearch.trim(), purchase: payPurchase, gym: payGym, sort: paySort.sort, descending: String(paySort.descending), ...(payAmount ? { amount: payAmount } : {}), page: String(paymentPage) });
     function load() {
       if (document.visibilityState !== "visible") return;
@@ -3280,29 +3717,165 @@ function Admin({
           if (controller.signal.aborted) return;
           const lastPage = Math.max(1, Math.ceil(data.total / 30));
           if (paymentPage > lastPage) { setPaymentPage(lastPage); return; }
-          setJournal(data); setJournalMonth(payMonth); setJournalError("");
+          setJournal(data); setJournalMonth(journalQueryMonth); setJournalError("");
         })
         .catch((error) => { if (!controller.signal.aborted) setJournalError(error.message); });
     }
     load();
     const timer = window.setInterval(load, 20000);
     return () => { clearInterval(timer); controller.abort(); };
-  }, [paySort, payAmount, canManagePayments, payMonth, payFilter, payMethod, paySearch, payPurchase, payGym, paymentPage, paymentRevision, slug]);
+  }, [paySort, payAmount, canManagePayments, journalQueryMonth, payFilter, payMethod, paySearch, payPurchase, payGym, paymentPage, paymentRevision, slug]);
+  const visiblePayment = journal?.payments.find(payment => String(payment.id) === selectedPaymentId);
+  const paymentInInspector = visiblePayment ?? (String(directPayment?.id) === selectedPaymentId ? directPayment : undefined);
+  const openedFromList = history.state?.sportPaymentFromList === true;
+  useEffect(() => {
+    setDirectPayment(undefined);
+    setDetailError("");
+    setDetailResolved(false);
+    if (!ADMIN_WORKSPACE || tab !== "payments" || !canManagePayments || !selectedPaymentId || !journal || visiblePayment || openedFromList) return;
+    const controller = new AbortController();
+    const month = paymentLinkMonth ?? payMonth;
+    if (!month) return;
+    // The existing journal remains the only source of records and enforces the club scope.
+    async function findPayment() {
+      for (let page = 1; !controller.signal.aborted; page += 1) {
+        const params = new URLSearchParams({ month: month + "-01", status: "all", page: String(page) });
+        const result = await sportRequest<NonNullable<typeof journal>>(slug, `/manage/payment-journal?${params}`, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        const match = result.payments.find(payment => String(payment.id) === selectedPaymentId);
+        if (match) { setDirectPayment(match); return; }
+        if (page * 30 >= result.total || Number(result.payments.at(-1)?.id) < Number(selectedPaymentId)) return;
+      }
+    }
+    void findPayment().catch(error => {
+      if (!controller.signal.aborted) setDetailError(error instanceof Error ? error.message : "Не удалось открыть счёт");
+    }).finally(() => { if (!controller.signal.aborted) setDetailResolved(true); });
+    return () => controller.abort();
+  }, [tab, slug, canManagePayments, selectedPaymentId, paymentLinkMonth, payMonth, Boolean(journal), Boolean(visiblePayment), openedFromList, paymentRevision]);
+
+  const keepPaymentRowFocus = useRef(false);
+  const openPayment = (payment: Payment, pointer: boolean) => {
+    const id = String(payment.id);
+    if (!/^[1-9]\d{0,14}$/.test(id)) return;
+    if (id === selectedPaymentId) {
+      if (!pointer) detailTitle.current?.focus({ preventScroll: true });
+      return;
+    }
+    const narrow = matchMedia("(max-width: 1050px)").matches;
+    keepPaymentRowFocus.current = pointer && !narrow;
+    if (keepPaymentRowFocus.current) document.getElementById("sport-payment-" + id)?.focus({ preventScroll: true });
+    if (!selectedPaymentId || !narrow) {
+      returnToPaymentList.current = { id, top: window.scrollY, tableTop: paymentTable.current?.scrollTop ?? 0 };
+      try {
+        if (journalSessionKey) sessionStorage.setItem(journalSessionKey + ":position", JSON.stringify(returnToPaymentList.current));
+      } catch { /* Хранилище браузера может быть недоступно. */ }
+    }
+    const month = workspaceMonth(payment.month ?? null) ?? payMonth;
+    const params = new URLSearchParams({ section: "payments", month, payment: id });
+    const wasOpenedFromList = !selectedPaymentId || openedFromList;
+    const update = selectedPaymentId ? history.replaceState.bind(history) : history.pushState.bind(history);
+    update({ sportPaymentFromList: wasOpenedFromList }, "", location.pathname + "?" + params);
+    setPaymentLinkMonth(month);
+    setSelectedPaymentId(id);
+    setActionError("");
+  };
+  const closePayment = () => {
+    setActionError("");
+    if (openedFromList) { history.back(); return; }
+    const params = new URLSearchParams({ section: "payments", month: payMonth });
+    history.replaceState(null, "", location.pathname + "?" + params);
+    setSelectedPaymentId(undefined);
+  };
+  const beginPaymentEntry = (trigger: HTMLElement | null, payment?: Payment) => {
+    returnFromPaymentEntry.current = { element: trigger, top: window.scrollY };
+    setActionError("");
+    setLinkPayment(payment);
+    setPaymentParticipant(undefined);
+    setNewMember(payment?.name ?? "");
+    setPaymentReceived(false);
+    setPaymentReceivedMethod("");
+    setPaymentEntryOpen(true);
+  };
+  const finishPaymentEntry = () => {
+    setPaymentEntryOpen(false);
+    setLinkPayment(undefined);
+    setNewMember("");
+    setPaymentParticipant(undefined);
+    setPaymentReceived(false);
+    setPaymentReceivedMethod("");
+    setActionError("");
+  };
+  const lastPaymentView = useRef("");
+  const paymentView = tab !== "payments" ? "" : paymentEntryOpen ? "entry" : selectedPaymentId ? "detail:" + selectedPaymentId : "list";
+  useEffect(() => {
+    if (!ADMIN_WORKSPACE || lastPaymentView.current === paymentView) return;
+    const previous = lastPaymentView.current;
+    lastPaymentView.current = paymentView;
+    if (paymentEntryOpen) {
+      paymentEntryTitle.current?.focus();
+    } else if (selectedPaymentId && tab === "payments") {
+      const restore = previous === "entry" ? returnFromPaymentEntry.current : undefined;
+      if (restore?.element?.isConnected) {
+        restore.element.focus({ preventScroll: true });
+        window.scrollTo(0, restore.top);
+      } else {
+        if (matchMedia("(max-width: 1050px)").matches) window.scrollTo(0, 0);
+        if (!keepPaymentRowFocus.current) detailTitle.current?.focus({ preventScroll: true });
+        keepPaymentRowFocus.current = false;
+      }
+    } else if (paymentView === "list") {
+      const entry = previous === "entry" ? returnFromPaymentEntry.current : undefined;
+      const list = returnToPaymentList.current;
+      if (previous === "entry" || previous.startsWith("detail:")) {
+        const row = list && document.getElementById("sport-payment-" + list.id);
+        (entry?.element?.isConnected ? entry.element : row || paymentListTitle.current)?.focus({ preventScroll: true });
+        if (paymentTable.current && list) paymentTable.current.scrollTop = list.tableTop;
+        window.scrollTo(0, entry?.top ?? list?.top ?? 0);
+      }
+    }
+  }, [paymentView, selectedPaymentId, paymentEntryOpen, tab]);
+
   const paidSum = journal?.summary.received ?? 0;
   const pendingSum = journal?.summary.pending ?? 0;
   const [assigning, setAssigning] = useState<Booking>();
+  const [cancelling, setCancelling] = useState<Booking>();
+  const [cancellationReasonDraft, setCancellationReasonDraft] = useState("");
+  const [cancellationBusy, setCancellationBusy] = useState(false);
   const [assignmentSlot, setAssignmentSlot] = useState("");
   const [assignmentBusy, setAssignmentBusy] = useState(false);
   const [assignmentError, setAssignmentError] = useState("");
+  useEffect(() => {
+    if (!selectedBookingId || slug !== "sparta" || !bookingMobileScreen || assigning || adding || cancelling) return;
+    const panel = bookingDetailPanel.current;
+    if (!panel) return;
+    const focusable = () => Array.from(panel.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex="0"]')).filter((item) => item.getClientRects().length > 0);
+    requestAnimationFrame(() => (focusable()[0] ?? panel).focus({ preventScroll: true }));
+    const trap = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeBookingDetail();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const items = focusable();
+      if (!items.length) { event.preventDefault(); panel.focus(); return; }
+      if (event.shiftKey && (document.activeElement === items[0] || !panel.contains(document.activeElement))) { event.preventDefault(); items.at(-1)?.focus(); }
+      else if (!event.shiftKey && (document.activeElement === items.at(-1) || !panel.contains(document.activeElement))) { event.preventDefault(); items[0].focus(); }
+    };
+    window.addEventListener("keydown", trap);
+    return () => window.removeEventListener("keydown", trap);
+  }, [selectedBookingId, slug, bookingMobileScreen, assigning, adding, cancelling]);
   const todayBookings = bookings.filter((booking) => booking.date === current && booking.status !== "cancelled");
   const [overviewClosures, setOverviewClosures] = useState<Closure[]>();
+  const [overviewClosuresError, setOverviewClosuresError] = useState(false);
   useEffect(() => {
     if (tab !== "overview" || !canManageSchedule || !canManageBookings) return;
     const controller = new AbortController();
     setOverviewClosures(undefined);
+    setOverviewClosuresError(false);
     sportRequest<Closure[]>(slug, "/closures", { signal: controller.signal })
       .then((closures) => { if (!controller.signal.aborted) setOverviewClosures(closures); })
-      .catch(() => { /* Keep the count unavailable when closures cannot be loaded. */ });
+      .catch(() => { if (!controller.signal.aborted) setOverviewClosuresError(true); });
     return () => controller.abort();
   }, [tab, slug, current, canManageSchedule, canManageBookings]);
   const todayTrainings = tab === "overview" && overviewClosures
@@ -3321,6 +3894,7 @@ function Admin({
   };
   const openNewBookings = (withoutTime = false, trialOnly = false) => {
     resetBookingFilters();
+    if (slug === "sparta") setBookingView("all");
     setNeedsTime(withoutTime);
     setBookingKind(trialOnly ? "trial" : "all");
     setStatus("new");
@@ -3334,16 +3908,38 @@ function Admin({
     setBookingEnd(current);
   };
 
-  const setB = async (id: string, nextStatus: BookingStatus, reason = "") => {
+  const setB = async (id: string, nextStatus: BookingStatus, reason = ""): Promise<boolean> => {
     try {
       const saved = await send<{ date: string; time: string }>(`/bookings/${encodeURIComponent(id)}/status`, "POST", new URLSearchParams({ status: nextStatus === "new" ? "pending" : nextStatus, reason }));
       setBookings((list) => list.map((booking) => booking.id === id
         ? { ...booking, status: nextStatus, date: saved.date || booking.date, time: saved.time || booking.time } : booking));
       setBookingRevision((value) => value + 1);
       setActionError("");
+      return true;
     } catch (error) {
       setActionError(error instanceof Error ? error.message : "Не удалось обновить заявку");
+      return false;
     }
+  };
+  const openBookingAssignment = (booking: Booking) => {
+    setAssignmentSlot(""); setAssignmentError("");
+    if (slug === "sparta") {
+      setSelectedBookingId(booking.id);
+      if (ADMIN_WORKSPACE) {
+        const params = new URLSearchParams(location.search);
+        params.set("section", "bookings"); params.set("bookingDetail", booking.id);
+        if (bookingView === "archive") params.set("bookingView", "archive");
+        else params.delete("bookingView");
+        if (new URLSearchParams(location.search).has("bookingDetail")) {
+          bookingDetailFromList.current = Boolean(history.state?.sportBookingFromList);
+          history.replaceState(history.state, "", location.pathname + "?" + params);
+        } else {
+          bookingDetailFromList.current = true;
+          history.pushState({ sportBookingFromList: true }, "", location.pathname + "?" + params);
+        }
+      }
+    }
+    setAssigning(booking);
   };
   const markPaid = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -3417,10 +4013,12 @@ function Admin({
         ? await send<{ payment: Payment }>(`/payments/${linkPayment.id}/participant`, "PUT", params)
         : await send<{ payment: Payment }>("/payments", "POST", params);
       refreshPayments((value) => value + 1);
+      if (ADMIN_WORKSPACE) setPaymentEntryOpen(false);
       setLinkPayment(undefined);
       setNewMember("");
       setPaymentParticipant(undefined);
       setPaymentReceived(false);
+      setPaymentReceivedMethod("");
       paymentRequest.current = undefined;
       setActionError("");
     } catch (error) {
@@ -3461,14 +4059,16 @@ function Admin({
     setPayPurchase("all"); setPayGym(""); setPayAmount("");
     setPaymentPage(1);
     setPayFilter(filter);
-    openTab("payments");
+    openTab("payments", month);
   };
   const openClientInvoice = (client: SportClientSelection) => {
     if (!client.participantId) return;
     setPaymentParticipant({ id: client.participantId, name: client.name, phone: client.phone || "" });
     setNewMember(client.name);
     setLinkPayment(undefined); setPaymentReceived(false);
+    setPaymentReceivedMethod("");
     openOverviewPayments("all");
+    if (ADMIN_WORKSPACE) setPaymentEntryOpen(true);
   };
   const openIndividualPayment = async (booking: { id: string; date: string }) => {
     try {
@@ -3509,43 +4109,343 @@ function Admin({
   });
 
   const menu: Record<string, React.ReactNode> = {
-    overview: !trainer && <button key="overview" className={tab === "overview" ? "on" : ""} onClick={() => openTab("overview")}>
+    overview: access.overview && <button key="overview" className={tab === "overview" ? "on" : ""} onClick={() => openTab("overview")}>
             Сводка
           </button>,
-    bookings: (canManageBookings || trainer) && <button key="bookings" className={tab === "bookings" ? "on" : ""} onClick={() => { resetBookingFilters(); openTab("bookings"); }}>
+    bookings: access.bookings && <button key="bookings" className={tab === "bookings" ? "on" : ""} onClick={() => { resetBookingFilters(); openTab("bookings"); }}>
             Записи {newCount > 0 && <i>{newCount}</i>}
           </button>,
-    payments: canManagePayments && <button key="payments" className={tab === "payments" ? "on" : ""} onClick={() => openTab("payments")}>
+    payments: access.payments && <button key="payments" className={tab === "payments" ? "on" : ""} aria-current={tab === "payments" ? "page" : undefined} onClick={() => openTab("payments")}>
             Оплаты {!!journal?.summary.reviewCount && <i aria-label="Ожидают проверки">{journal.summary.reviewCount}</i>}
           </button>,
-    promotions: slug === "sparta" && permissions.manage_promotions && <button key="promotions" className={tab === "promotions" ? "on" : ""} onClick={() => openTab("promotions")}>Акции и промокоды</button>,
-    clients: canManageBookings && <button key="clients" className={tab === "clients" ? "on" : ""} onClick={() => { setPaymentClient(undefined); openTab("clients"); }}>Клиенты</button>,
-    visits: trackAttendance && canManageBookings && slug === "sparta" && <button key="visits" className={tab === "visits" ? "on" : ""} onClick={() => openTab("visits")}>Посещения</button>,
-    schedule: (canManageSchedule || trainer) && <button key="schedule" className={tab === "schedule" ? "on" : ""} onClick={() => openTab("schedule")}>{trainer ? "Моё расписание" : "Расписание"}</button>,
-    individual: (canManageSchedule || trainer) && <button key="individual" className={tab === "individual" ? "on" : ""} onClick={() => openTab("individual")}>Индивидуальные тренировки</button>,
-    team: (canManageTeam || canManageSchedule || canSeePayroll) && <button key="team" className={tab === "team" ? "on" : ""} onClick={() => openTab("team")}>Сотрудники</button>,
-    settings: (permissions.edit_site || canAssignPermissions) && <button key="settings" className={tab === "settings" ? "on" : ""} onClick={() => openTab("settings")}>Настройки клуба</button>,
-    panel: permissions.edit_site && <button key="panel" className={tab === "panel" ? "on" : ""} onClick={() => openTab("panel")}>Настройки панели</button>,
-    reports: (canManageBookings || canManagePayments) && <button key="reports" className={tab === "reports" ? "on" : ""} onClick={() => { setReportKind(undefined); openTab("reports"); }}>Аналитика</button>,
-    reviews: permissions.manage_reviews && <button key="reviews" className={tab === "reviews" ? "on" : ""} onClick={() => openTab("reviews")}>Отзывы</button>,
+    promotions: access.promotions && <button key="promotions" className={tab === "promotions" ? "on" : ""} onClick={() => openTab("promotions")}>Акции и промокоды</button>,
+    clients: access.clients && <button key="clients" className={tab === "clients" ? "on" : ""} onClick={() => { setPaymentClient(undefined); openTab("clients"); }}>Клиенты</button>,
+    visits: access.visits && <button key="visits" className={tab === "visits" ? "on" : ""} onClick={() => openTab("visits")}>Посещения</button>,
+    schedule: access.schedule && <button key="schedule" className={tab === "schedule" ? "on" : ""} onClick={() => openTab("schedule")}>{trainer ? "Моё расписание" : "Расписание"}</button>,
+    individual: access.individual && <button key="individual" className={tab === "individual" ? "on" : ""} onClick={() => openTab("individual")}>Индивидуальные тренировки</button>,
+    team: access.team && <button key="team" className={tab === "team" ? "on" : ""} onClick={() => openTab("team")}>Сотрудники</button>,
+    settings: access.settings && <button key="settings" className={tab === "settings" ? "on" : ""} onClick={() => openTab("settings")}>Настройки клуба</button>,
+    panel: access.panel && <button key="panel" className={tab === "panel" ? "on" : ""} onClick={() => openTab("panel")}>Настройки панели</button>,
+    reports: access.reports && <button key="reports" className={tab === "reports" ? "on" : ""} onClick={() => { setReportKind(undefined); openTab("reports"); }}>Аналитика</button>,
+    reviews: access.reviews && <button key="reviews" className={tab === "reviews" ? "on" : ""} onClick={() => openTab("reviews")}>Отзывы</button>,
   };
   const allKeys = Object.keys(menu).filter(key => Boolean(menu[key]));
   const ordered = (order: string[]) => [...new Set([...order, ...allKeys])].filter(key => Boolean(menu[key]));
-  const fixedMenuTabs = ["overview", "bookings", "schedule", "settings", "panel"];
-  const menuOrder = ordered(prefs.order);
+  const visibleMenu = ordered(prefs.order).filter(key => fixedMenuTabs.includes(key) || !prefs.hidden.includes(key));
+  const workspaceGroups: [string, string[]][] = [
+    ["Работа клуба", ["overview", "bookings", "schedule", "individual", "visits"]],
+    ["Люди", ["clients", "team"]],
+    ["Финансы", ["payments", "promotions"]],
+    ["Управление", ["reports", "settings", "reviews", "panel"]],
+  ];
   const draftOrder = ordered(panelDraft.order);
+  function mergeVisibleMenuOrder(original: string[], nextVisible: string[]) {
+    const visible = new Set(allKeys);
+    const source = [...new Set(original)];
+    let cursor = 0;
+    const merged = source.map(key => visible.has(key) ? nextVisible[cursor++] ?? key : key);
+    const included = new Set(merged.filter(key => visible.has(key)));
+    for (const key of nextVisible) if (!included.has(key)) merged.push(key);
+    return merged;
+  }
+  function setVisibleMenuOrder(nextVisible: string[]) {
+    setPanelDraft(current => ({ ...current, order: mergeVisibleMenuOrder(current.order, nextVisible) }));
+  }
+  function resetMenuDraft() {
+    setPanelDraft(current => panelMenuOnly ? {
+      ...current,
+      order: current.order.filter(key => !allKeys.includes(key)),
+      hidden: current.hidden.filter(key => !allKeys.includes(key)),
+    } : { ...current, order: [], hidden: [] });
+  }
   function moveMenu(key: string, delta: number) {
     const next = [...draftOrder];
     const index = next.indexOf(key);
+    if (index < 0 || index + delta < 0 || index + delta >= next.length) return;
     [next[index], next[index + delta]] = [next[index + delta], next[index]];
-    setPanelDraft({ ...panelDraft, order: next });
+    setVisibleMenuOrder(next);
+  }
+  function moveMenuTo(key: string, target: string, after: boolean) {
+    const next = [...draftOrder];
+    const from = next.indexOf(key);
+    const targetIndex = next.indexOf(target);
+    if (from < 0 || targetIndex < 0 || from === targetIndex) return;
+    next.splice(from, 1);
+    let insertAt = targetIndex + (after ? 1 : 0);
+    if (from < targetIndex) insertAt -= 1;
+    next.splice(insertAt, 0, key);
+    setVisibleMenuOrder(next);
+  }
+  function announceMenuPosition(key: string, order: string[]) {
+    const position = order.indexOf(key) + 1;
+    setMenuDragAnnouncement(`${tabLabels[key as keyof typeof tabLabels]} — позиция ${position} из ${order.length}. Изменения сохраните кнопкой «Сохранить».`);
+  }
+  function startPointerMenuDrag(event: React.PointerEvent<HTMLButtonElement>, key: string) {
+    if (panelSaving || event.button !== 0) return;
+    event.currentTarget.focus();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    pointerMenuDrag.current = {
+      pointerId: event.pointerId, key, startX: event.clientX, startY: event.clientY,
+      active: false, original: [...panelDraft.order],
+    };
+  }
+  function movePointerMenuDrag(event: React.PointerEvent<HTMLFieldSetElement>) {
+    const drag = pointerMenuDrag.current;
+    if (!drag || drag.pointerId !== event.pointerId || panelSaving) return;
+    if (!drag.active && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 6) return;
+    if (!drag.active) {
+      drag.active = true;
+      setMenuDrag({ key: drag.key });
+    }
+    const hovered = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-menu-key]");
+    const target = hovered?.dataset.menuKey;
+    if (!target || target === drag.key) { setMenuDrag({ key: drag.key }); return; }
+    const bounds = hovered!.getBoundingClientRect();
+    const after = event.clientY >= bounds.top + bounds.height / 2;
+    const signature = `${target}:${after}`;
+    setMenuDrag({ key: drag.key, target, after });
+    if (drag.lastDrop === signature) return;
+    drag.lastDrop = signature;
+    moveMenuTo(drag.key, target, after);
+    const next = [...draftOrder];
+    const from = next.indexOf(drag.key);
+    const targetIndex = next.indexOf(target);
+    if (from >= 0 && targetIndex >= 0) {
+      next.splice(from, 1);
+      next.splice(targetIndex + (after ? 1 : 0) - (from < targetIndex ? 1 : 0), 0, drag.key);
+      announceMenuPosition(drag.key, next);
+    }
+  }
+  function finishPointerMenuDrag(event: React.PointerEvent<HTMLFieldSetElement>, cancelled = false) {
+    const drag = pointerMenuDrag.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    if (cancelled && drag.active) {
+      setPanelDraft(current => ({ ...current, order: drag.original }));
+      setMenuDragAnnouncement("Перемещение отменено.");
+    }
+    pointerMenuDrag.current = undefined;
+    setMenuDrag(undefined);
+  }
+  function handleMenuDragKey(event: React.KeyboardEvent<HTMLFieldSetElement>) {
+    const handle = (event.target as HTMLElement).closest<HTMLElement>(".sport-panel-drag-handle");
+    const key = handle?.closest<HTMLElement>("[data-menu-key]")?.dataset.menuKey;
+    const activeDrag = keyboardMenuDrag.current;
+    if (event.key === " " || event.key === "Spacebar") {
+      if (!key || panelSaving) return;
+      event.preventDefault();
+      if (activeDrag?.key === key) {
+        keyboardMenuDrag.current = undefined;
+        setMenuDrag(undefined);
+        announceMenuPosition(key, draftOrder);
+      } else if (!activeDrag) {
+        keyboardMenuDrag.current = { key, original: [...panelDraft.order] };
+        setMenuDrag({ key });
+        setMenuDragAnnouncement(`${tabLabels[key as keyof typeof tabLabels]} выбрано для перемещения. Используйте стрелки вверх и вниз, пробел — завершить, Escape — отменить.`);
+      }
+      return;
+    }
+    const drag = keyboardMenuDrag.current;
+    const pointerDrag = pointerMenuDrag.current;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      if (drag) {
+        setPanelDraft(current => ({ ...current, order: drag.original }));
+        keyboardMenuDrag.current = undefined;
+      } else if (pointerDrag?.active) {
+        setPanelDraft(current => ({ ...current, order: pointerDrag.original }));
+        pointerMenuDrag.current = undefined;
+      } else return;
+      setMenuDrag(undefined);
+      setMenuDragAnnouncement("Перемещение отменено.");
+      return;
+    } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+      if (!drag) return;
+      event.preventDefault();
+      moveMenu(drag.key, event.key === "ArrowUp" ? -1 : 1);
+      const currentIndex = draftOrder.indexOf(drag.key);
+      const next = [...draftOrder];
+      const nextIndex = currentIndex + (event.key === "ArrowUp" ? -1 : 1);
+      if (currentIndex >= 0 && nextIndex >= 0 && nextIndex < next.length) {
+        [next[currentIndex], next[nextIndex]] = [next[nextIndex], next[currentIndex]];
+        announceMenuPosition(drag.key, next);
+      }
+    }
   }
   const accountPerson = <div className="adm-account-person">
     <span className="adm-account-avatar" aria-hidden="true">{viewerName.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</span>
     <span><strong><a href="/sport/profile">{viewerName}</a></strong><small>{({ owner: "Владелец", manager: "Управляющий", admin: "Администратор", trainer: "Тренер" } as Record<string, string>)[role] || "Сотрудник клуба"}</small></span>
   </div>;
+  const spartaPaymentsWorkspace = ADMIN_WORKSPACE && slug === "sparta";
+  const setPaymentFilterMonth = (month: string) => { setPaymentPage(1); putPaymentMonth(month); };
+  const paymentMonthPicker = spartaPaymentsWorkspace ? <PaymentMonthPicker label={payFilter === "received" ? "Месяц поступления" : "Месяц абонемента"} value={payMonth} onChange={setPaymentFilterMonth}/> : <div className="payment-month-nav" aria-label="Месяц журнала оплат">
+    <button type="button" className="admin-secondary" aria-label="Предыдущий месяц" onClick={() => shiftPaymentMonth(-1)}>‹</button>
+    <label>{payFilter === "received" ? "Месяц поступления" : "Месяц абонемента"}<input type="month" value={payMonth} onChange={(e) => { setPaymentPage(1); putPaymentMonth(e.target.value); }} /></label>
+    <button type="button" className="admin-secondary" aria-label="Следующий месяц" onClick={() => shiftPaymentMonth(1)}>›</button>
+  </div>;
+  const paymentSearchField = <label>Поиск по ФИО или телефону<input type="search" maxLength={100} value={paySearch} onChange={(event) => { setPaySearch(event.target.value); setPaymentPage(1); }} /></label>;
+  const paymentExtraFilters = <details className="admin-extra-filters">
+    <summary>Дополнительные фильтры{(payMethod !== "all" || payAmount || payPurchase !== "all" || payGym) && " · применены"}</summary>
+    <div className="admin-filter-fields">
+      {spartaPaymentsWorkspace ? <BookingFilterSelect label="Способ оплаты" value={payMethod} options={[{ value: "all", label: "Все способы" }, ...Object.entries(paymentMethodLabels).map(([value, label]) => ({ value, label }))]} onChange={value => { setPayMethod(value); setPaymentPage(1); }}/>
+        : <label>Способ оплаты<select value={payMethod} onChange={event => { setPayMethod(event.target.value); setPaymentPage(1); }}><option value="all">Все способы</option>{Object.entries(paymentMethodLabels).map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label>}
+      <label>Сумма, ₽<input type="number" min="0" step=".01" value={payAmount} onChange={event => { setPayAmount(event.target.value); setPaymentPage(1); }} /></label>
+      {spartaPaymentsWorkspace ? <BookingFilterSelect label="Тип покупки" value={payPurchase} options={[{ value: "all", label: "Все покупки" }, ...Object.entries(purchaseLabels).map(([value, label]) => ({ value, label }))]} onChange={value => { setPayPurchase(value); setPaymentPage(1); }}/>
+        : <label>Тип покупки<select value={payPurchase} onChange={event => { setPayPurchase(event.target.value); setPaymentPage(1); }}><option value="all">Все покупки</option>{Object.entries(purchaseLabels).map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select></label>}
+      {spartaPaymentsWorkspace ? <BookingFilterSelect label="Зал" value={payGym} options={[{ value: "", label: "Любой зал" }, { value: "without-venue", label: "Без привязки к залу" }, { value: "all-club-venues", label: "Общие тарифы клуба" }, ...gyms.map(gym => ({ value: gym.address, label: gym.address }))]} onChange={value => { setPayGym(value); setPaymentPage(1); }}/>
+        : <label>Зал<select value={payGym} onChange={event => { setPayGym(event.target.value); setPaymentPage(1); }}><option value="">Любой зал</option><option value="without-venue">Без привязки к залу</option><option value="all-club-venues">Общие тарифы клуба</option>{gyms.map(gym => <option key={gym.id} value={gym.address}>{gym.address}</option>)}</select></label>}
+    </div>
+  </details>;
+  const paidMemberships = <p>Оплачено за абонементы месяца · {rub(journal?.summary.paidForMonth ?? 0)}</p>;
+  const paymentReport = payMonth && <ReportLinks slug={slug} path="/manage/payment-journal" filters={new URLSearchParams({
+    month: payMonth + "-01", status: payFilter, method: payMethod, search: paySearch.trim(), purchase: payPurchase, gym: payGym, sort: paySort.sort, descending: String(paySort.descending), ...(payAmount ? { amount: payAmount } : {}),
+  })} />;
+  const paymentColumns = <ColumnOptions options={{ purchase: "Месяц и покупка", amount: "Сумма и способ" }} hidden={payHidden} save={savePayHidden} workspace={spartaPaymentsWorkspace}/>;
+  const paymentSummary = <div className="kpis kpis-3">
+      <div className="kpi">
+        <span>Поступило за период</span>
+        <b>{rub(paidSum)}</b>
+        {ADMIN_WORKSPACE && <small>Оплачено за абонементы месяца · {rub(journal?.summary.paidForMonth ?? 0)}</small>}
+      </div>
+      <div className="kpi kpi-red">
+        <span>Ожидается</span>
+        <b>{rub(pendingSum)}</b>
+      </div>
+      <div className="kpi">
+        <span>{ADMIN_WORKSPACE ? "На проверке" : "Платежей"}</span>
+        <b>{(ADMIN_WORKSPACE ? journal?.summary.reviewCount : journal?.summary.monthCount) ?? 0}</b>
+        {ADMIN_WORKSPACE && <small>Платежей за месяц · {journal?.summary.monthCount ?? 0}</small>}
+      </div>
+    </div>;
+  const paymentEntryForm = (canIssueMemberships || linkPayment) && <form className="admin-editor payment-entry" onSubmit={addPayment}>
+      <fieldset disabled={paymentBusy} className="admin-editor-grid">
+        {linkPayment && <p>Привязка записи об оплате: {linkPayment.name} · {linkPayment.plan} · {linkPayment.month}</p>}
+          <label>Участник<input aria-label="Имя участника" placeholder="Введите имя или телефон для поиска" maxLength={100} value={newMember} onChange={(event) => {
+            setNewMember(event.target.value); setPaymentParticipant(undefined);
+          }} required /></label>
+          {!linkPayment && (spartaPaymentsWorkspace ? <PaymentFormSelect label="Тариф" name="plan_code" required value={manualPlanId}
+            options={[{ value: "", label: "Выберите тариф" }, ...plans.map(plan => ({ value: plan.id, label: `${plan.name} · ${rub(plan.price)}` }))]}
+            onChange={setManualPlanId}/>
+            : <label>Тариф<select name="plan_code" required value={manualPlanId} onChange={event => setManualPlanId(event.target.value)}>
+              <option value="">Выберите тариф</option>
+              {plans.map((plan) => <option key={plan.id} value={plan.id}>{plan.name} · {rub(plan.price)}</option>)}
+            </select></label>)}
+          {!paymentParticipant && paymentCandidates.length > 0 && <ul className="admin-editor-wide">
+            {paymentCandidates.map((item) => <li key={item.id}><button type="button" className="admin-secondary" onClick={() => {
+              setPaymentParticipant(item); setNewMember(item.name);
+            }}>{item.name} · {item.phone} {item.kind === "child" ? "· ребёнок" : ""}</button></li>)}
+          </ul>}
+          {paymentParticipant && <>
+            <p>Выбран участник: {paymentParticipant.name} · {paymentParticipant.phone}</p>
+            {!linkPayment && manualTerms && manualPlan && <ManualMembershipTerms slug={slug} plan={manualPlan} person={paymentParticipant.id} month={payMonth}/>}
+            {!linkPayment && !manualTerms && (spartaPaymentsWorkspace ? <PaymentFormSelect label="Постоянная группа" name="group_code" value={paymentGroupCode}
+              options={[{ value: "", label: "Без группы" }, ...activePaymentGroups.map(item => ({ value: item.id, label: `${item.discipline} · ${item.gym} · ${item.coach} · ${item.time}` }))]}
+              onChange={setPaymentGroupCode}/>
+              : <label>Постоянная группа<select name="group_code"><option value="">Без группы</option>
+                {trainings.filter((item) => item.active).map((item) => <option key={item.id} value={item.id}>{item.discipline} · {item.gym} · {item.coach} · {item.time}</option>)}
+              </select></label>)}
+            {!linkPayment && canConfirmPayments && <>
+              <label><input type="checkbox" checked={paymentReceived} onChange={(event) => {
+                const checked = event.target.checked;
+                setPaymentReceived(checked);
+                if (!checked) setPaymentReceivedMethod("");
+              }} /> Оплата уже поступила</label>
+              {paymentReceived && <>
+                <label>Дата поступления<input type="date" name="paid_on" required max={current} defaultValue={current} /></label>
+                {spartaPaymentsWorkspace ? <PaymentFormSelect label="Способ оплаты" name="method" value={paymentReceivedMethod} required
+                  options={[{ value: "", label: "Выберите способ" }, ...PAYMENT_METHOD_OPTIONS.map(option => ({ value: option.label, label: option.label }))]}
+                  onChange={setPaymentReceivedMethod}/>
+                  : <label>Способ оплаты<select name="method" required defaultValue=""><option value="">Выберите способ</option>
+                    {allowedPaymentMethods.map((code) => <option key={code} value={paymentMethodLabels[code]}>{paymentMethodLabels[code]}</option>)}
+                  </select></label>}
+              </>}
+            </>}
+          </>}
+        <button className="btn btn-black payment-entry-submit" disabled={!!linkPayment && !paymentParticipant}>{linkPayment ? "Привязать оплату" : paymentParticipant ? paymentReceived ? "Внести оплату" : "Выставить счёт" : "Добавить в журнал по ФИО"}</button>
+        {linkPayment && !ADMIN_WORKSPACE && <button type="button" className="admin-secondary" onClick={() => {
+          setLinkPayment(undefined); setNewMember(""); setPaymentParticipant(undefined);
+        }}>Отмена</button>}
+      </fieldset>
+    </form>;
+  const paymentStatus = (p: Payment) => p.status === "paid" ? "Оплачено" : p.reviewRequestedAt ? "Ожидает проверки" : p.overdue ? "Срок оплаты прошёл" : "Ожидает";
+  const paymentStatusBadge = (p: Payment) =>
+    <i className={p.status === "paid" ? "st st-came" : "st st-new"}>{paymentStatus(p)}</i>;
+  const paymentDue = (p: Payment) => p.dueDate && <small>Оплатить до {fmtDueDate(p.dueDate)} включительно</small>;
+  const paymentFacts = (p: Payment, inspector = false) => <>
+    <span>
+      {canManageBookings && (p.participantId || p.bookingId) ? <button className="admin-text-button" onClick={() => {
+        const id = p.participantId ?? p.bookingId;
+        if (!id) return;
+        setPaymentClient({ id, participantId: p.participantId ?? undefined, name: p.participantName || p.name, phone: p.phone ?? undefined });
+        openTab("clients");
+      }}>{inspector ? "Открыть карточку клиента" : p.participantName || p.name}</button> : !inspector && <b>{p.participantName || p.name}</b>}
+      {p.representative && p.representative !== p.name && <small>Представитель: {p.representative}</small>}
+      {p.phone && <small><a href={`tel:${p.phone}`}>{p.phone}</a></small>}
+      {!inspector && p.orderNumber && <small>Заказ {p.orderNumber}</small>}
+      {p.buyerName && <><small>Покупатель: {p.buyerName} · {p.buyerPhone}</small>
+        <small>От: {p.giverName}{p.anonymous ? " · анонимно для получателя" : ""}</small></>}
+      {p.reviewRequestedAt && <small>На проверке с {new Date(p.reviewRequestedAt).toLocaleString("ru-RU", { timeZone: CLUB_CLOCK.resolvedOptions().timeZone })}</small>}
+      <small>Выставлено: {fmtDate(p.date)}</small>
+    </span>
+    <span><small>{p.planType ? purchaseLabels[p.planType] : "Покупка"}</small><b>{p.plan}</b>{p.parts?.[0]?.promotion && <small>{p.parts[0].promotion.name} · скидка {priceRub(p.parts.reduce((sum, part) => sum + Number(part.discount || 0), 0))}</small>}
+      <small>{new Date(`${p.month ?? p.date.slice(0, 7)}-01`).toLocaleDateString("ru-RU", { month: "long", year: "numeric" })}</small>
+      {p.planType !== "gift" && <>
+        <small>Зал: {p.allGyms ? "Все залы клуба" : p.gym || "Не указан"}</small>
+        <small>Тренер: {p.coach || (p.allGyms ? "Любой тренер клуба" : "Не указан")}</small>
+      </>}
+    </span>
+    <span>
+      {!inspector && <b>{priceRub(p.amount)}</b>}
+      {p.parts?.some((part) => part.manualAdjustment) && <small>Сумма скорректирована клубом</small>}
+      {p.parts?.map((part) => <small key={part.month}>{paymentPartLabel(part)} · {rub(Number(part.amount))}</small>)}
+    </span>
+    <span>
+      {!inspector && <>{paymentStatusBadge(p)}{paymentDue(p)}</>}
+      {p.validUntil && <small>Действует {p.startsOn && `с ${fmtDate(p.startsOn)} `}до {fmtDate(p.validUntil)} включительно</small>}
+      {p.method && <small>{p.method}</small>}
+      {p.status === "paid" && <small>Дата поступления: {p.paidAt ? fmtDate(p.paidAt) : "не указана"}</small>}
+    </span>
+  </>;
+  const paymentActions = (p: Payment) => {
+    const deleteAction = <button type="button" className="ghost" disabled={!!deletingPayment} onClick={() => void deletePayment(p)}>
+      {deletingPayment === p.id ? "Удаляем…" : "Удалить заявку"}
+    </button>;
+    const Actions = ADMIN_WORKSPACE ? "div" : "span";
+    const adjust = p.canAdjustAmount && <button type="button" data-primary={ADMIN_WORKSPACE || undefined} onClick={() => {
+      setAdjustmentError(""); setAdjustmentConflict(false); setAdjustingPayment(p);
+    }}>Скорректировать сумму</button>;
+    const confirm = <button type="button" data-primary={ADMIN_WORKSPACE && !p.canAdjustAmount || undefined}
+      onClick={() => { setConfirmationError(""); setConfirmationMethod(""); setConfirmationPaidOn(current); setConfirmingPayment(p); }}>Подтвердить оплату</button>;
+    const pending = canConfirmPayments && p.status === "pending";
+    return <Actions className="acts">
+      {ADMIN_WORKSPACE && !adjust && pending ? confirm : adjust}
+      {canConfirmPayments && !p.bookingId && p.planType !== "gift" && <button type="button" onClick={() => {
+        setPaymentAssignmentError(""); setAssigningPayment(p);
+      }}>{p.gym && p.coach ? "Изменить зал и тренера" : "Указать зал и тренера"}</button>}
+      {canConfirmPayments && !p.membershipId && !p.bookingId && p.planType !== "gift" && <button type="button" onClick={(event) => {
+        if (ADMIN_WORKSPACE) { beginPaymentEntry(event.currentTarget, p); return; }
+        setLinkPayment(p); setNewMember(p.name); setPaymentParticipant(undefined);
+      }}>Привязать к участнику</button>}
+      {pending && (
+        <>
+          {(!ADMIN_WORKSPACE || adjust) && confirm}
+          {p.reviewRequestedAt && <button onClick={() => undoPaid(p.id)}>Перевод не найден</button>}
+          {ADMIN_WORKSPACE ? <details key={p.id} className="sport-payment-more">
+            <summary>Ещё</summary>
+            {deleteAction}
+          </details> : deleteAction}
+        </>
+      )}
+      {canConfirmPayments && p.status === "paid" && <button className="ghost" onClick={() => undoPaid(p.id)}>Отменить отметку</button>}
+    </Actions>;
+  };
+  const hasBookingSlot = (booking: Booking) => Boolean(booking.date && booking.time && booking.time !== "По согласованию");
+  const queueNeedsTime = (bookingResults?.bookings ?? []).filter((booking) => booking.status === "new" && booking.kind !== "individual" && !hasBookingSlot(booking));
+  const queueNeedsConfirmation = (bookingResults?.bookings ?? []).filter((booking) => booking.status === "new" && hasBookingSlot(booking));
+  const queueIndividual = (bookingResults?.bookings ?? []).filter((booking) => booking.status === "new" && booking.kind === "individual" && !hasBookingSlot(booking));
+  const actionQueue = [...queueNeedsTime, ...queueNeedsConfirmation, ...queueIndividual];
   return (
-    <div className={slug === "sparta" ? "adm adm-sparta" : "adm"}>
+    <div className={`adm${slug === "sparta" ? " adm-sparta" : ""}${ADMIN_WORKSPACE ? " adm-workspace" : ""}`}
+      data-payment-screen={ADMIN_WORKSPACE && tab === "payments" && (paymentEntryOpen || selectedPaymentId) ? "true" : undefined}>
       <aside className={`adm-side${menuOpen ? " adm-side-open" : ""}`}>
         <div className="adm-side-heading"><div className="adm-logo">
           {clubLogo && <img src={clubLogo} alt="" />}
@@ -3556,7 +4456,13 @@ function Admin({
         <button type="button" className="adm-menu-toggle" aria-label={menuOpen ? "Закрыть меню" : "Открыть меню"} aria-expanded={menuOpen} aria-controls="club-navigation" onClick={() => setMenuOpen((open) => !open)}><span aria-hidden="true">{menuOpen ? "×" : "☰"}</span></button></div>
         {slug === "sparta" && <div className="adm-sparta-profile">{accountPerson}</div>}
         <nav id="club-navigation" aria-label="Разделы кабинета">
-          {menuOrder.filter(key => fixedMenuTabs.includes(key) || !prefs.hidden.includes(key)).map(key => menu[key])}
+          {ADMIN_WORKSPACE ? workspaceGroups.map(([label, keys]) => {
+            const items = visibleMenu.filter(key => keys.includes(key));
+            return items.length > 0 && <section key={label} className="sport-workspace-nav-group" aria-label={label}>
+              <h2>{label}</h2>
+              {items.map(key => menu[key])}
+            </section>;
+          }) : visibleMenu.map(key => menu[key])}
         </nav>
         <div className={slug === "sparta" ? "adm-account adm-sparta-actions" : "adm-account"}>
           {slug !== "sparta" && accountPerson}
@@ -3565,11 +4471,95 @@ function Admin({
         </div>
       </aside>
 
-      <main className={`adm-main ${tab === "overview" ? "club-overview-panel" : tab === "payments" ? "adm-payments" : tab === "bookings" ? "adm-bookings-page" : ""}`}>
+      <main inert={slug === "sparta" && ADMIN_WORKSPACE && Boolean(assigning || adding)} className={`adm-main ${tab === "overview" ? "club-overview-panel" : tab === "payments" ? "adm-payments" : tab === "bookings" ? "adm-bookings-page" : ""} ${tab === "bookings" && selectedBookingId ? "adm-booking-inspector-open" : ""}`}>
         <p className="admin-context">Кабинет клуба / {tabLabels[tab]}</p>
-        {actionError && <p className="sport-admin-alert" role="alert">{actionError}</p>}
+        {actionError && (!ADMIN_WORKSPACE || tab !== "payments" || !selectedPaymentId || paymentEntryOpen) && <p className="sport-admin-alert" role="alert">{actionError}</p>}
         {tab === "overview" && (
-          <>
+          slug === "sparta" && ADMIN_WORKSPACE ? <>
+            <header className="adm-top overview-header">
+              <div>
+                <h1 className="adm-h">Сводка</h1>
+                <p className="admin-hint">Очереди клуба, занятия на сегодня и итоги месяца.</p>
+              </div>
+              {canManageBookings && <button type="button" className="btn btn-black" onClick={() => setAdding(true)}>+ Новая запись</button>}
+            </header>
+
+            <section className="sport-overview-section sport-overview-attention" aria-labelledby="sport-overview-attention-title">
+              <div className="sport-overview-section-heading">
+                <div><h2 id="sport-overview-attention-title">Требует внимания</h2><p>Только текущие очереди и контрольные счётчики.</p></div>
+                {!!overviewCards.length && <button type="button" className="admin-secondary" onClick={() => {
+                  const settings = document.getElementById("sport-overview-card-settings") as HTMLDetailsElement | null;
+                  if (settings) { settings.open = true; settings.scrollIntoView({ block: "nearest" }); }
+                }}>Настроить карточки</button>}
+              </div>
+              <div className="sport-overview-cards">
+                {overviewCards.filter((card) => card.id !== "received" && !hiddenCards.includes(card.id)).map((card) => {
+                  const available = card.id !== "review" || Boolean(journal && journalMonth === current.slice(0, 7));
+                  const failed = card.id === "review" && Boolean(journalError) && !available;
+                  const value = card.id === "review" && !available ? failed ? "Недоступно" : "Загрузка…" : card.value;
+                  return <button key={card.id} type="button" className={`sport-overview-card${card.id === "review" ? " sport-overview-card-priority" : ""}`} onClick={card.open} aria-describedby={"caption" in card && card.caption ? `sport-overview-caption-${card.id}` : undefined}>
+                    <span className="sport-overview-card-title">{card.title}</span><b aria-live={card.id === "review" && !available ? "polite" : undefined}>{value}</b>
+                    {"caption" in card && card.caption && <em id={`sport-overview-caption-${card.id}`}>{card.caption}</em>}
+                    {failed && <span className="sport-overview-card-note" role="status">Не удалось загрузить счётчик. Журнал можно открыть.</span>}
+                  </button>;
+                })}
+                {!overviewCards.some((card) => card.id !== "received" && !hiddenCards.includes(card.id)) && <p className="sport-overview-empty">{overviewCards.some((card) => card.id !== "received") ? "Карточки скрыты в настройках." : "Нет доступных показателей."}</p>}
+              </div>
+            </section>
+
+            {canManageBookings && <section className="overview-venue-panel sport-overview-section" aria-labelledby="club-venues-today">
+              <header className="adm-top">
+                <div><h2 className="adm-sub" id="club-venues-today">Сегодня по залам</h2><p className="sport-overview-section-caption">Записи и посещения за {new Date(`${current}T12:00:00`).toLocaleDateString("ru-RU", { day: "numeric", month: "long" })}.</p></div>
+                {canManageSchedule && <button className="admin-secondary" type="button" onClick={() => openTab("schedule")}>Открыть расписание</button>}
+              </header>
+              <table className="overview-venues" aria-labelledby="club-venues-today">
+                <thead><tr><th scope="col">Зал</th>{canManageSchedule && <th scope="col">Занятий</th>}<th scope="col">Записано</th>{trackAttendance && <th scope="col">Посещений</th>}</tr></thead>
+                <tbody>
+                  {!gyms.length && <tr><td colSpan={2 + Number(canManageSchedule) + Number(trackAttendance)}>Залы пока не добавлены</td></tr>}
+                  {gyms.map((venue) => {
+                    const venueBookings = todayBookings.filter((booking) => booking.gym === venue.address);
+                    const venueTrainings = todayTrainings?.filter((training) => training.venueId == null ? training.gym === venue.address : String(training.venueId) === venue.id);
+                    return <tr key={venue.id}>
+                      <th scope="row"><button className="admin-text-button" type="button" onClick={() => openTodayBookings(venue.address)}>{venue.address}</button></th>
+                      {canManageSchedule && <td>{venueTrainings?.length ?? <span role={overviewClosuresError ? "status" : undefined}>{overviewClosuresError ? "Недоступно" : "Загрузка…"}</span>}</td>}
+                      <td><button className="admin-text-button" type="button" onClick={() => openTodayBookings(venue.address)}>{venueBookings.length}</button></td>
+                      {trackAttendance && <td><button className="admin-text-button" type="button" onClick={() => openTodayBookings(venue.address, true)}>{venueBookings.filter((booking) => booking.status === "came").length}</button></td>}
+                    </tr>;
+                  })}
+                </tbody>
+              </table>
+            </section>}
+
+            {canManagePayments && <section className="sport-overview-section sport-overview-month" aria-labelledby="sport-overview-month-title">
+              <div className="sport-overview-section-heading">
+                <div><h2 id="sport-overview-month-title">Итоги месяца</h2><p>{new Date(`${current}T12:00:00`).toLocaleDateString("ru-RU", { month: "long", year: "numeric" })}</p></div>
+                <button type="button" className="admin-secondary" onClick={() => openOverviewPayments("all")}>Открыть оплаты</button>
+              </div>
+              <div className="sport-overview-cards sport-overview-month-cards">
+                {overviewCards.filter((card) => card.id === "received" && !hiddenCards.includes(card.id)).map((card) => {
+                  const available = Boolean(journal && journalMonth === current.slice(0, 7));
+                  return <button key={card.id} type="button" className="sport-overview-card" onClick={card.open}>
+                    <span className="sport-overview-card-title">{card.title}</span><b aria-live={!available && !journalError ? "polite" : undefined}>{available ? card.value : journalError ? "Недоступно" : "Загрузка…"}</b>
+                    {"caption" in card && card.caption && <em>{card.caption}</em>}
+                  </button>;
+                })}
+                <div className="sport-overview-card sport-overview-card-static"><span className="sport-overview-card-title">Оплачено за абонементы месяца</span><b aria-live={!journal || journalMonth !== current.slice(0, 7) ? "polite" : undefined}>{journal && journalMonth === current.slice(0, 7) ? rub(journal.summary.paidForMonth) : journalError ? "Недоступно" : "Загрузка…"}</b><em>Период абонемента</em></div>
+              </div>
+            </section>}
+
+            {(canManageBookings || canManageSchedule) && <ul className="overview-counts sport-overview-links">
+              {canManageBookings && <>
+                <li><button type="button" className="admin-text-button" onClick={() => openNewBookings()}>Новые заявки</button></li>
+                <li><button type="button" className="admin-text-button" onClick={() => openTodayBookings()}>Записи на сегодня</button></li>
+                {trackAttendance && <li><button type="button" className="admin-text-button" onClick={() => openTodayBookings("all", true)}>Отмеченные посещения сегодня</button></li>}
+              </>}
+              {canManageSchedule && <li>Активные шаблоны тренировок: {trainings.filter((item) => item.active).length}</li>}
+            </ul>}
+            {!!overviewCards.length && <details id="sport-overview-card-settings" className="admin-disclosure sport-overview-settings">
+              <summary>Настроить карточки сводки</summary>
+              {cardOptions}
+            </details>}
+          </> : <>
             <header className="adm-top overview-header">
               <div>
                 <h1 className="adm-h">Сводка</h1>
@@ -3632,7 +4622,30 @@ function Admin({
           }} />}
         </AdminStaff>}
         {tab === "team" && canSeePayroll && <CoachPayroll slug={slug} coaches={coaches} canEdit={permissions.manage_payroll === true} />}
-        {tab === "settings" && (permissions.edit_site || canAssignPermissions) && <>
+        {tab === "settings" && ADMIN_WORKSPACE && slug === "sparta" && (permissions.edit_site || canAssignPermissions) && <section className="club-settings-workspace">
+          <header className="club-settings-heading">
+            <div><p className="club-settings-eyebrow">Кабинет клуба</p><h1 className="adm-h">Настройки клуба</h1></div>
+            <p className="club-settings-summary">Сайт, услуги и рабочие документы клуба</p>
+          </header>
+          <div className="club-settings-layout">
+            <nav className="admin-settings-nav club-settings-nav" aria-label="Разделы настроек клуба">
+              {permissions.edit_site && <button type="button" className="admin-secondary" aria-current={settingsSection === "site" ? "page" : undefined} aria-pressed={settingsSection === "site"} onClick={() => setSettingsSection("site")}>Сайт клуба</button>}
+              {permissions.edit_site && <button type="button" className="admin-secondary" aria-current={settingsSection === "plans" ? "page" : undefined} aria-pressed={settingsSection === "plans"} onClick={() => setSettingsSection("plans")}>Абонементы и услуги</button>}
+              {canAssignPermissions && <button type="button" className="admin-secondary" aria-current={settingsSection === "payment" ? "page" : undefined} aria-pressed={settingsSection === "payment"} onClick={() => setSettingsSection("payment")}>Способы оплаты</button>}
+              {canAssignPermissions && <button type="button" className="admin-secondary" aria-current={settingsSection === "documents" ? "page" : undefined} aria-pressed={settingsSection === "documents"} onClick={() => setSettingsSection("documents")}>Документы</button>}
+              {slug === "sparta" && permissions.edit_site && <button type="button" className="admin-secondary" aria-current={settingsSection === "partners" ? "page" : undefined} aria-pressed={settingsSection === "partners"} onClick={() => setSettingsSection("partners")}>Партнёры</button>}
+            </nav>
+            <div className="club-settings-content" key={settingsSection}>
+              <h2 className="club-settings-section-title">{{ site: "Сайт клуба", plans: "Абонементы и услуги", payment: "Способы оплаты", documents: "Документы", partners: "Партнёры" }[settingsSection]}</h2>
+              {settingsSection === "site" && permissions.edit_site && <ClubSettings slug={slug} profile={organization} catalog={siteCatalog} onSaved={onProfileSaved} onCatalogSaved={onSiteSaved} />}
+              {settingsSection === "plans" && permissions.edit_site && <SiteCatalogEditor slug={slug} catalog={siteCatalog} onSaved={onSiteSaved} sections={["plans"]} />}
+              {settingsSection === "payment" && canAssignPermissions && <ClubPaymentSettings slug={slug} />}
+              {settingsSection === "documents" && canAssignPermissions && <AdminDocuments slug={slug} onSaved={onAgreementsSaved} showHeading={false} />}
+              {settingsSection === "partners" && slug === "sparta" && permissions.edit_site && <ClubPartners slug={slug} partners={organization.partners ?? []} onSaved={onProfileSaved} />}
+            </div>
+          </div>
+        </section>}
+        {tab === "settings" && !(ADMIN_WORKSPACE && slug === "sparta") && (permissions.edit_site || canAssignPermissions) && <>
           <h1 className="adm-h">{{ site: "Сайт клуба", plans: "Абонементы и услуги", payment: "Настройки оплаты", documents: "Документы", partners: "Партнёры" }[settingsSection]}</h1>
           <nav className="admin-settings-nav" aria-label="Разделы настроек клуба">
             {permissions.edit_site && <button type="button" className="admin-secondary" aria-pressed={settingsSection === "site"} onClick={() => setSettingsSection("site")}>Сайт клуба</button>}
@@ -3647,19 +4660,37 @@ function Admin({
           {settingsSection === "documents" && canAssignPermissions && <AdminDocuments slug={slug} onSaved={onAgreementsSaved} showHeading={false} />}
           {settingsSection === "partners" && slug === "sparta" && permissions.edit_site && <ClubPartners slug={slug} partners={organization.partners ?? []} onSaved={onProfileSaved} />}
         </>}
-          {tab === "panel" && permissions.edit_site && <>
-          <h1 className="adm-h">{panelSection.label}</h1>
-          <nav className="admin-settings-nav" aria-label="Разделы настроек панели">
+          {tab === "panel" && canManagePanelPreferences && <section className={`sport-panel-settings${ADMIN_WORKSPACE && slug === "sparta" ? " is-workspace" : ""}`} aria-labelledby="sport-panel-title">
+          {ADMIN_WORKSPACE && slug === "sparta" ? <header className="sport-panel-heading">
+            <div><h1 className="adm-h" id="sport-panel-title">Настройки панели</h1><p className="admin-hint">Меню, сводка и рабочие параметры клуба.</p></div>
+            <span className="sport-panel-save-note">{panelSection.id === "overview" ? "Вид карточек хранится отдельно для каждого пользователя и устройства." : "Изменения применяются после сохранения."}</span>
+          </header> : <h1 className="adm-h" id="sport-panel-title">{panelSection.label}</h1>}
+          <nav className={`admin-settings-nav${ADMIN_WORKSPACE && slug === "sparta" ? " sport-panel-tabs" : ""}`} aria-label="Разделы настроек панели">
             {panelSections.map(section => <button key={section.id} type="button" className="admin-secondary"
               aria-pressed={section.id === panelSection.id} onClick={() => { setPanelSection(section.id); setPanelMessage(""); }}>
               {section.label}
             </button>)}
           </nav>
-          <form className="admin-editor" onSubmit={async (event) => {
+          {ADMIN_WORKSPACE && slug === "sparta" && <h2 className="sport-panel-section-title">{panelSection.label}</h2>}
+          <form className={`admin-editor${ADMIN_WORKSPACE && slug === "sparta" ? " sport-panel-form" : ""}`} onSubmit={async (event) => {
             event.preventDefault();
             setPanelSaving(true);
             setPanelMessage("");
             try {
+              if (panelMenuOnly) {
+                const result = await send<{ menu: { order: string[]; hidden: string[] } }>("/manage/panel-menu", "POST", {
+                  order: panelDraft.order, hidden: panelDraft.hidden,
+                });
+                onProfileSaved({
+                  ...organization,
+                  panel_settings: {
+                ...(organization.panel_settings ?? {}),
+                    order: result.menu.order, hidden: result.menu.hidden,
+                  },
+                });
+                setPanelMessage("Меню панели сохранено.");
+                return;
+              }
               const result = await send<{ organization: ClubProfile }>("/manage/profile", "POST", { track_attendance: attendanceDraft ?? trackAttendance, panel_settings: panelDraft });
               onProfileSaved(result.organization);
               setAttendanceDraft(undefined);
@@ -3669,71 +4700,94 @@ function Admin({
               setPanelMessage(error instanceof Error ? error.message : "Не удалось сохранить настройки.");
             } finally { setPanelSaving(false); }
           }}>
-            {panelSection.id === "overview" && <fieldset><legend>Карточки сводки</legend>{cardOptions}</fieldset>}
-            {panelSection.id === "general" && <fieldset disabled={panelSaving}><legend>Порядок и видимость разделов меню</legend>
-              {draftOrder.map((key, index) => <div key={key} className="admin-form-actions">
+            {panelSection.id === "overview" && <fieldset className="sport-panel-card"><legend>Карточки сводки</legend>{ADMIN_WORKSPACE && slug === "sparta" && <p className="admin-hint">Доступные карточки зависят от ваших прав.</p>}{cardOptions}</fieldset>}
+            {panelSection.id === "general" && <fieldset className="sport-panel-card sport-panel-menu-list" disabled={panelSaving}
+              aria-describedby="sport-panel-menu-help" onKeyDown={handleMenuDragKey} onPointerMove={movePointerMenuDrag}
+              onPointerUp={event => finishPointerMenuDrag(event)} onPointerCancel={event => finishPointerMenuDrag(event, true)}>
+              <legend>Порядок и видимость разделов меню</legend>
+              {ADMIN_WORKSPACE && slug === "sparta" && <p className="admin-hint">Порядок и видимость пунктов сохраняются для кабинета клуба.</p>}
+              <p id="sport-panel-menu-help" className="sport-panel-menu-help">Перетаскивайте за ручку. С клавиатуры: пробел, стрелки вверх и вниз, пробел для завершения или Escape для отмены. Флажок меняет только видимость.</p>
+              {draftOrder.map((key) => <div key={key} data-menu-key={key} className={`admin-form-actions sport-panel-menu-row${menuDrag?.key === key ? " is-dragging" : ""}${menuDrag?.target === key && !menuDrag.after ? " drop-before" : ""}${menuDrag?.target === key && menuDrag.after ? " drop-after" : ""}`}>
+                <button type="button" className="sport-panel-drag-handle" aria-label={`Переместить «${tabLabels[key as keyof typeof tabLabels]}»`}
+                  aria-keyshortcuts="Space ArrowUp ArrowDown Escape" onPointerDown={event => startPointerMenuDrag(event, key)}
+                  data-drag-key={key}><span aria-hidden="true">⠿</span></button>
                 <strong>{tabLabels[key as keyof typeof tabLabels]}</strong>
-                <button type="button" disabled={!index} onClick={() => moveMenu(key, -1)}>Выше</button>
-                <button type="button" disabled={index === draftOrder.length - 1} onClick={() => moveMenu(key, 1)}>Ниже</button>
                 {!fixedMenuTabs.includes(key) && <label><input type="checkbox" checked={!panelDraft.hidden.includes(key)}
                   onChange={e => setPanelDraft({ ...panelDraft, hidden: e.target.checked ? panelDraft.hidden.filter(k => k !== key) : [...panelDraft.hidden, key] })}/>В меню</label>}
               </div>)}
-              <button type="button" onClick={() => setPanelDraft({ ...panelDraft, order: [], hidden: [] })}>Вернуть все вкладки и порядок по умолчанию</button>
+              <p className="sport-panel-drag-status" role="status" aria-live="polite">{menuDragAnnouncement}</p>
+              <button type="button" className={ADMIN_WORKSPACE && slug === "sparta" ? "admin-secondary sport-panel-reset" : undefined} onClick={resetMenuDraft}>Вернуть все вкладки и порядок по умолчанию</button>
             </fieldset>}
-            {["payments", "clients"].includes(panelSection.id) && <fieldset className="admin-editor-grid" disabled={panelSaving}>
+            {["payments", "clients"].includes(panelSection.id) && <fieldset className={`admin-editor-grid sport-panel-card${ADMIN_WORKSPACE && slug === "sparta" ? " sport-panel-choice" : ""}`} disabled={panelSaving}>
               {panelSection.id === "payments" && <label>Какие оплаты показывать при открытии<select value={panelDraft.payments} onChange={e => setPanelDraft({ ...panelDraft, payments: e.target.value as PanelOptions["payments"] })}>
                 {Object.entries({ review: "На проверке", all: "Все", paid: "Оплачено", pending: "Ожидают оплаты", outstanding: "Все неоплаченные", received: "Поступления" }).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</select></label>}
               {panelSection.id === "clients" && <label>Какой список клиентов открывать<select value={panelDraft.clients} onChange={e => setPanelDraft({ ...panelDraft, clients: e.target.value as PanelOptions["clients"] })}>
                 <option value="active">Активные абонементы</option><option value="trial">Посетили пробное</option></select></label>}</fieldset>}
-            {panelSection.id === "visits" && <fieldset disabled={panelSaving}>
+            {panelSection.id === "visits" && <fieldset className="sport-panel-card" disabled={panelSaving}>
               <label><input type="checkbox" name="track_attendance" checked={attendanceDraft ?? trackAttendance} onChange={(event) => {
                 const checked = event.target.checked;
                 setAttendanceDraft(checked);
                 try { if (panelDraftKey) sessionStorage.setItem(panelDraftKey, String(checked)); } catch { /* Storage is optional. */ }
               }} /> Вести общий журнал посещений</label>
             </fieldset>}
-            {panelSection.id !== "overview" && <button className="btn btn-black" disabled={panelSaving} type="submit">Сохранить</button>}
-            {panelMessage && <p role="status">{panelMessage}</p>}
-          </form></>}
-        {tab === "reports" && (canManageBookings || canManagePayments) && <AdminReports key={reportKind ?? "default"} slug={slug} gyms={gyms} coaches={coaches} disciplines={disciplines} current={current} initialKind={reportKind} finances={canManagePayments} attendance={canManageBookings}
+            {panelSection.id !== "overview" && <button className="btn btn-black sport-panel-save" disabled={panelSaving} type="submit">{panelSaving ? "Сохранение…" : "Сохранить"}</button>}
+            {panelMessage && <p className="sport-panel-message" role="status">{panelMessage}</p>}
+          </form></section>}
+        {tab === "reports" && (canManageBookings || canManagePayments) && <AdminReports key={reportKind ?? "default"} slug={slug} gyms={gyms} coaches={coaches} disciplines={disciplines} current={current} initialKind={reportKind} finances={canManagePayments} attendance={canManageBookings} workspace={ADMIN_WORKSPACE && slug === "sparta"}
           onClient={canManageBookings ? (client) => { setPaymentClient(client); openTab("clients"); } : undefined} />}
         {tab === "documents" && canAssignPermissions && <AdminDocuments slug={slug} onSaved={onAgreementsSaved} />}
-        {tab === "reviews" && permissions.manage_reviews && <ClubReviews slug={slug} />}
+        {tab === "reviews" && permissions.manage_reviews && (ADMIN_WORKSPACE && slug === "sparta"
+          ? <AdminWorkspaceReviews slug={slug} />
+          : <ClubReviews slug={slug} />)}
 
         {tab === "promotions" && permissions.manage_promotions && <AdminPromotions slug={slug} current={current}
-          plans={plans.filter(plan => planKind(plan) === "group" && !/сертификат/i.test(plan.name))} />}
-        {tab === "visits" && trackAttendance && canManageBookings && <AdminVisits slug={slug} current={current} gyms={gyms} />}
-        {tab === "clients" && canManageBookings && <AdminClients trackAttendance={trackAttendance} initialCohort={slug === "sparta" ? prefs.clients : undefined} key={paymentClient?.id ?? "directory"} slug={slug} current={current} gyms={gyms} initialClient={paymentClient}
-          onPayment={canIssueMemberships && canManagePayments ? openClientInvoice : undefined}
-          onBookingPayment={canIssueMemberships && canManagePayments ? openIndividualPayment : undefined} />}
+          plans={plans.filter(plan => planKind(plan) === "group" && !/сертификат/i.test(plan.name))} workspace={ADMIN_WORKSPACE} />}
+        {tab === "visits" && ADMIN_WORKSPACE && slug === "sparta" && trackAttendance && canManageBookings && <AdminVisits slug={slug} current={current} gyms={gyms} />}
+        {canManageBookings && (tab === "clients" || ADMIN_WORKSPACE && slug === "sparta" && clientsVisited) && <div hidden={slug === "sparta" && tab !== "clients"}>
+          <AdminClients trackAttendance={trackAttendance} workspace={ADMIN_WORKSPACE} isActive={tab === "clients"} initialCohort={slug === "sparta" ? initialClientCohort : undefined} key={paymentClient?.id ?? "directory"} slug={slug} current={current} gyms={gyms} initialClient={paymentClient}
+            onPayment={canIssueMemberships && canManagePayments ? openClientInvoice : undefined}
+            onBookingPayment={canIssueMemberships && canManagePayments ? openIndividualPayment : undefined} />
+        </div>}
 
-        {tab === "individual" && (canManageSchedule || trainer) && <AdminIndividual slug={slug} coaches={coaches} canCreate={permissions.manage_coaches === true} trainer={trainer} />}
-        {tab === "schedule" && (canManageSchedule || trainer) && <AdminSchedule slug={slug} current={current} role={role} gyms={gyms} coaches={coaches}
+        {tab === "individual" && (canManageSchedule || trainer) && <AdminIndividual slug={slug} coaches={coaches} canCreate={permissions.manage_coaches === true} trainer={trainer}
+          workspace={ADMIN_WORKSPACE && slug === "sparta"} canManageSchedule={canManageSchedule} canManageBookings={canManageBookings}
+          trackAttendance={trackAttendance} viewerName={viewerName} current={current} onStatus={setB} />}
+        {tab === "schedule" && (canManageSchedule || trainer) && <AdminSchedule slug={slug} current={current} role={role} workspace={ADMIN_WORKSPACE} gyms={gyms} coaches={coaches}
           disciplines={disciplines} bookings={bookings} trainings={trainings} exceptions={exceptions}
           onTraining={saveTraining} onException={saveException} onAttendance={setB} trackAttendance={trackAttendance} />}
 
         {tab === "bookings" && (canManageBookings || trainer) && (
           <>
+            <section className="admin-booking-list-context" inert={slug === "sparta" && Boolean(selectedBookingId && bookingMobileScreen)}>
             <div className="adm-top">
               <div><h1 className="adm-h">Записи</h1><p className="admin-hint">Заявки и посещения от первого обращения до прихода.</p></div>
               {canManageBookings && <button className="btn btn-black" onClick={() => setAdding(true)}>
                 + Новая запись
               </button>}
             </div>
-            <div className="seg adm-booking-statuses" role="group" aria-label="Статус записи">
+            {slug === "sparta" && <nav className="seg adm-booking-views" aria-label="Списки записей">
+              <button type="button" className={bookingView === "actions" ? "on" : ""} aria-pressed={bookingView === "actions"} onClick={() => changeBookingView("actions")}>Требуют действий</button>
+              <button type="button" className={bookingView === "all" ? "on" : ""} aria-pressed={bookingView === "all"} onClick={() => changeBookingView("all")}>Все записи</button>
+              {canManageBookings && <button type="button" className={bookingView === "archive" ? "on" : ""} aria-pressed={bookingView === "archive"} onClick={() => { resetBookingFilters(); changeBookingView("archive"); }}>Архив</button>}
+            </nav>}
+            {(slug !== "sparta" || bookingView === "all") && <div className="seg adm-booking-statuses" role="group" aria-label="Статус записи">
               {(["all", "new", "confirmed", "came", "no_show", "cancelled"] as const).map((s) => (
                 <button key={s} className={status === s ? "on" : ""} aria-pressed={status === s} onClick={() => { setBookingPage(1); setStatus(s); }}>
                   {s === "all" ? "Все статусы" : STATUS[s]}
                 </button>
               ))}
-              {canManageBookings && <button type="button" aria-pressed={status === "archived"} onClick={() => { resetBookingFilters(); setStatus("archived"); }}>Архив</button>}
-            </div>
+              {slug !== "sparta" && canManageBookings && <button type="button" aria-pressed={status === "archived"} onClick={() => { resetBookingFilters(); setStatus("archived"); }}>Архив</button>}
+            </div>}
             <div className="filters adm-booking-filters">
               <label>Поиск <input className="record-search" aria-label="Поиск записи" placeholder="Имя, ребёнок или телефон" value={search} maxLength={120} onChange={(e) => { setBookingPage(1); setSearch(e.target.value); }} /></label>
-              <label>Тип записи <select value={bookingKind} onChange={(e) => { setBookingPage(1); setBookingKind(e.target.value as typeof bookingKind); }}>
+              {ADMIN_WORKSPACE && slug === "sparta" ? <BookingFilterSelect label="Тип записи" value={bookingKind} options={[
+                { value: "all", label: "Все типы" }, { value: "trial", label: "Пробные" }, { value: "group", label: "Групповые" }, { value: "individual", label: "Индивидуальные" },
+              ]} onChange={value => { setBookingPage(1); setBookingKind(value as typeof bookingKind); }} /> : <label>Тип записи <select value={bookingKind} onChange={(e) => { setBookingPage(1); setBookingKind(e.target.value as typeof bookingKind); }}>
                 <option value="all">Все типы</option><option value="trial">Пробные</option><option value="group">Групповые</option><option value="individual">Индивидуальные</option>
-              </select></label>
-              <label>Зал <select value={gym} onChange={(e) => { setBookingPage(1); setGym(e.target.value); }}>
+              </select></label>}
+              {ADMIN_WORKSPACE && slug === "sparta" ? <BookingFilterSelect label="Зал" value={gym} options={[
+                { value: "all", label: "Все залы" }, { value: "unassigned", label: "Без зала" }, ...gyms.map(g => ({ value: g.address, label: g.address })),
+              ]} onChange={value => { setBookingPage(1); setGym(value); }} /> : <label>Зал <select value={gym} onChange={(e) => { setBookingPage(1); setGym(e.target.value); }}>
                 <option value="all">Все залы</option>
                 <option value="unassigned">Без зала</option>
                 {gyms.map((g) => (
@@ -3741,26 +4795,31 @@ function Admin({
                     {g.address}
                   </option>
                 ))}
-              </select></label>
+              </select></label>}
               <button type="button" className="admin-secondary" onClick={resetBookingFilters}>Сбросить фильтры</button>
               <details className="admin-extra-filters">
-                <summary>Дополнительные фильтры{(bookingStart || bookingEnd || bookingCoach || needsTime || (canManagePayments && bookingPayment !== "all")) && " · применены"}</summary>
+                <summary>Дополнительные фильтры{(bookingStart || bookingEnd || bookingCoach || (bookingView !== "actions" && needsTime) || (canManagePayments && bookingPayment !== "all")) && " · применены"}</summary>
                 <div className="admin-filter-fields">
-                  <label>С <input type="date" value={bookingStart} onChange={(e) => { setBookingPage(1); setBookingStart(e.target.value); }} /></label>
-                  <label>По <input type="date" value={bookingEnd} onChange={(e) => { setBookingPage(1); setBookingEnd(e.target.value); }} /></label>
+                  <label className="admin-booking-date-filter"><span>С</span><RumiDatePicker label="С" value={bookingStart} onChange={(date) => { setBookingPage(1); setBookingStart(date); }} /></label>
+                  <label className="admin-booking-date-filter"><span>По</span><RumiDatePicker label="По" value={bookingEnd} onChange={(date) => { setBookingPage(1); setBookingEnd(date); }} /></label>
                   <label>Тренер <input type="search" value={bookingCoach} maxLength={120} onChange={(e) => { setBookingPage(1); setBookingCoach(e.target.value); }} /></label>
-                  <label><input type="checkbox" checked={needsTime} onChange={(e) => { setBookingPage(1); setNeedsTime(e.target.checked); }} /> Нужно согласовать время</label>
-                  {canManagePayments && <label>Оплата <select value={bookingPayment} onChange={(e) => { setBookingPage(1); setBookingPayment(e.target.value); }}>
+                  {bookingView !== "actions" && <label><input type="checkbox" checked={needsTime} onChange={(e) => { setBookingPage(1); setNeedsTime(e.target.checked); }} /> Нужно согласовать время</label>}
+                  {canManagePayments && (ADMIN_WORKSPACE && slug === "sparta" ? <BookingFilterSelect label="Оплата" value={bookingPayment} options={[
+                    { value: "all", label: "Все статусы оплаты" }, { value: "paid", label: "Подтверждена" }, { value: "pending", label: "Ожидает" }, { value: "none", label: "Счёт не выставлен" },
+                  ]} onChange={value => { setBookingPage(1); setBookingPayment(value); }} /> : <label>Оплата <select value={bookingPayment} onChange={(e) => { setBookingPage(1); setBookingPayment(e.target.value); }}>
                     <option value="all">Все статусы оплаты</option><option value="paid">Подтверждена</option><option value="pending">Ожидает</option><option value="none">Счёт не выставлен</option>
-                  </select></label>}
+                  </select></label>)}
                 </div>
               </details>
             </div>
             <ReportLinks slug={slug} path="/manage/bookings" filters={bookingExport} />
-            <ColumnOptions options={{ gym: "Направление и зал", date: "Дата и тренер" }} hidden={bookHidden} save={saveBookHidden}/>
+            <ColumnOptions options={{ gym: "Направление и зал", date: "Дата и тренер" }} hidden={bookHidden} save={saveBookHidden} workspace={ADMIN_WORKSPACE && slug === "sparta"}/>
+            {bookingView === "actions" && (ADMIN_WORKSPACE && slug === "sparta"
+              ? <p className="admin-hint admin-booking-queue-hint">Новые заявки на этой странице сгруппированы по следующему действию.</p>
+              : <p className="admin-hint">Новые заявки. Группы и разбивка показывают только текущую страницу очереди; используйте переход по страницам, чтобы просмотреть все заявки.</p>)}
             <div className="tbl admin-records admin-bookings" data-hide-second={bookHidden.includes("gym")} data-hide-third={bookHidden.includes("date")}>
               <div className="tr th">
-                <span>{headingSort(false, "name", "ФИО")}{headingSort(false, "phone", "Телефон")}</span>
+                <span>{headingSort(false, "name", "ФИО")}{!(ADMIN_WORKSPACE && slug === "sparta") && headingSort(false, "phone", "Телефон")}</span>
                 <span>{headingSort(false, "gym", "Зал")}</span>
                 <span>{headingSort(false, "date", "Дата и время")}{headingSort(false, "coach", "Тренер")}</span>
                 <span>{headingSort(false, "status", "Статус")}</span>
@@ -3768,16 +4827,29 @@ function Admin({
               </div>
               {bookingListError && <p role="alert">{bookingListError}</p>}
               {!bookingResults && !bookingListError && <p role="status">Загружаем записи…</p>}
-              {needsTime && <p>Заявки без назначенного времени</p>}
               {bookingResults?.total === 0 && <div className="empty">Нет записей по фильтру</div>}
-              {bookingResults?.bookings.map((b) => (
-                <div className="tr" key={b.id}>
+              {(bookingView === "actions" ? actionQueue : bookingResults?.bookings ?? []).map((b, index) => (
+                <Fragment key={b.id}>
+                {bookingView === "actions" && index === 0 && queueNeedsTime.length > 0 && <div className="admin-booking-group-title">Назначить время <small>нет назначенного слота · текущая страница</small></div>}
+                {bookingView === "actions" && index === queueNeedsTime.length && queueNeedsConfirmation.length > 0 && <div className="admin-booking-group-title">Подтвердить заявку <small>дата и время назначены · текущая страница</small></div>}
+                {bookingView === "actions" && index === queueNeedsTime.length + queueNeedsConfirmation.length && queueIndividual.length > 0 && <div className="admin-booking-group-title">Индивидуально согласовать <small>для этих записей сохранён отдельный сценарий</small></div>}
+                <div className="tr">
                   <span>
                     <b>{b.participant === "child" ? b.childName : b.name}</b>
-                    <small>{b.participant === "child" ? `Родитель: ${b.name} · ` : ""}<a href={`tel:${b.phone.replace(/[^\d+]/g, "")}`}>{b.phone}</a></small>
-                    {b.childAge && <small>Возраст ребёнка: {b.childAge}</small>}
-                    {b.email && <small><a href={`mailto:${b.email}`}>{b.email}</a></small>}
-                    {b.experience && <small>{b.experience}</small>}
+                    {b.participant === "child" && <small>Заявка на ребёнка</small>}
+                    {slug !== "sparta" && <><small>{b.participant === "child" ? `Родитель: ${b.name} · ` : ""}<a href={`tel:${b.phone.replace(/[^\d+]/g, "")}`}>{b.phone}</a></small>{b.childAge && <small>Возраст ребёнка: {b.childAge}</small>}{b.email && <small><a href={`mailto:${b.email}`}>{b.email}</a></small>}{b.experience && <small>{b.experience}</small>}</>}
+                    {slug === "sparta" && <button type="button" className="admin-secondary admin-booking-detail-trigger" onClick={(event) => {
+                      bookingDetailReturn.current = { element: event.currentTarget, top: window.scrollY };
+                      bookingDetailFromList.current = true;
+                      setSelectedBookingId(b.id);
+                      if (ADMIN_WORKSPACE) {
+                        const params = new URLSearchParams(location.search);
+                        params.set("section", "bookings"); params.set("bookingDetail", b.id);
+                        if (bookingView === "archive") params.set("bookingView", "archive");
+                        else params.delete("bookingView");
+                        history.pushState({ sportBookingFromList: true }, "", location.pathname + "?" + params);
+                      }
+                    }}>Открыть карточку</button>}
                   </span>
                   <span>
                     {b.kind ? `${b.plan?.id === "single-visit" ? "Разовое посещение" : b.kind} · ${b.discipline}` : b.discipline}{b.plan && <small>{b.plan.name} · {rub(b.plan.price)}</small>}
@@ -3793,114 +4865,167 @@ function Admin({
                     {b.paymentStatus && <small>{b.paymentStatus === "paid" ? "Оплата подтверждена" : b.paymentStatus === "pending" ? "Оплата ожидается" : "Счёт не выставлен"}</small>}
                     {b.cancellationReason && <small>{b.cancellationReason}</small>}
                   </span>
-                  <span className="acts">{status !== "archived" && <>
-                    {canManageBookings && b.kind !== "individual" && (b.status === "new" || b.status === "confirmed") && <button onClick={() => {
-                      setAssigning(b); setAssignmentSlot(""); setAssignmentError("");
-                    }}>{b.date && b.time && b.time !== "По согласованию" ? "Перенести" : "Назначить время"}</button>}
-                    {b.date && b.time && b.time !== "По согласованию" && b.status === "new" && (
-                      <button onClick={() => setB(b.id, "confirmed")}>Подтвердить заявку</button>
-                    )}
-                    {(trackAttendance || (slug === "sparta" && b.kind === "Пробное")) && b.status === "confirmed" && (
-                      <button onClick={() => setB(b.id, "came")}>{b.kind === "Пробное" ? "Посетил пробное" : "Пришёл"}</button>
-                    )}
-                    {b.status === "new" && <button className="ghost" onClick={() => navigator.clipboard.writeText(b.date && b.time
+                  <span className="acts">{bookingView !== "archive" && status !== "archived" && <>
+                    {slug === "sparta" && canManageBookings && b.kind !== "individual" && (b.status === "new" || b.status === "confirmed") && !(b.date && b.time && b.time !== "По согласованию") && <button onClick={() => openBookingAssignment(b)}>Назначить время</button>}
+                    {slug !== "sparta" && canManageBookings && b.kind !== "individual" && (b.status === "new" || b.status === "confirmed") && <button onClick={() => openBookingAssignment(b)}>{b.date && b.time && b.time !== "По согласованию" ? "Перенести" : "Назначить время"}</button>}
+                    {b.date && b.time && b.time !== "По согласованию" && b.status === "new" && <button onClick={() => setB(b.id, "confirmed")}>Подтвердить заявку</button>}
+                    {(trackAttendance || b.kind === "Пробное") && b.status === "confirmed" && <button onClick={() => setB(b.id, "came")}>{b.kind === "Пробное" ? "Посетил пробное" : "Пришёл"}</button>}
+                    {b.status === "new" && (slug !== "sparta" || b.kind === "individual") && <button className="ghost" onClick={() => navigator.clipboard.writeText(b.date && b.time
                       ? `Здравствуйте! Вы записаны на ${b.kind?.toLowerCase() ?? ""} занятие клуба «${organization.name}» ${fmtDate(b.date)} в ${b.time}, зал: ${b.gym}. Подтвердите, пожалуйста, что сможете прийти.`
                       : `Здравствуйте! Мы получили вашу заявку на тренировку в клубе «${organization.name}». Давайте согласуем время занятия.`)}>Скопировать сообщение</button>}
-                    {!b.hadVisit && b.status !== "came" && <>
+                    {slug !== "sparta" && !b.hadVisit && b.status !== "came" && <>
                       {b.paymentStatus === "paid" && canConfirmPayments && <button className="ghost" onClick={async () => {
                         if (!window.confirm("Снять отметку об оплате? Деньги останутся у клуба.")) return;
-                        try { await send(`/payments/${b.paymentId}/status`, "POST", new URLSearchParams({ status: "pending" }));
-                          setBookingRevision(n => n + 1); refreshPayments(n => n + 1);
-                        } catch (e) { setActionError(e instanceof Error ? e.message : "Не удалось изменить оплату"); }
+                        try { await send(`/payments/${b.paymentId}/status`, "POST", new URLSearchParams({ status: "pending" })); setBookingRevision((value) => value + 1); refreshPayments((value) => value + 1); }
+                        catch (error) { setActionError(error instanceof Error ? error.message : "Не удалось изменить оплату"); }
                       }}>Снять отметку об оплате</button>}
                       {canManageBookings && !b.paymentId && b.paymentStatus !== "paid" && <button className="ghost" onClick={async () => {
                         if (!window.confirm(`Переместить заявку в архив: ${b.childName || b.name}, ${b.discipline}?`)) return;
-                        try { await sportRequest(slug, `/bookings/${b.id}`, { method: "DELETE" });
-                          setBookings(rows => rows.filter(row => row.id !== b.id)); setBookingRevision(n => n + 1);
-                        } catch (e) { setActionError(e instanceof Error ? e.message : "Не удалось архивировать заявку"); }
+                        try { await sportRequest(slug, `/bookings/${b.id}`, { method: "DELETE" }); setBookings((rows) => rows.filter((row) => row.id !== b.id)); setBookingRevision((value) => value + 1); }
+                        catch (error) { setActionError(error instanceof Error ? error.message : "Не удалось архивировать заявку"); }
                       }}>В архив</button>}
                     </>}
-                    {(b.status === "new" || b.status === "confirmed") && (
-                      <button className="ghost" onClick={() => {
-                        const reason = window.prompt("Причина отмены (необязательно)");
-                        if (reason !== null) void setB(b.id, "cancelled", reason.trim().slice(0, 255));
-                      }}>
-                        Отменить
-                      </button>
-                    )}
+                    {slug !== "sparta" && (b.status === "new" || b.status === "confirmed") && <button className="ghost" onClick={() => {
+                      const reason = window.prompt("Причина отмены (необязательно)");
+                      if (reason !== null) void setB(b.id, "cancelled", reason.trim().slice(0, 255));
+                    }}>Отменить</button>}
                   </>}</span>
                 </div>
+                </Fragment>
               ))}
             </div>
             {bookingResults && <AdminPagination page={bookingPage} total={bookingResults.total} onChange={setBookingPage} />}
+            </section>
+            {slug === "sparta" && selectedBookingId && (() => {
+              const b = bookingResults?.bookings.find((row) => row.id === selectedBookingId) ?? directBooking;
+              const hasAssignedSlot = Boolean(b?.date && b.time && b.time !== "По согласованию");
+              const shouldAssignTime = Boolean(b && canManageBookings && b.kind !== "individual"
+                && (b.status === "new" || b.status === "confirmed") && !hasAssignedSlot);
+              const canConfirmBooking = Boolean(b && hasAssignedSlot && b.status === "new");
+              const canMarkAttendance = Boolean(b && b.status === "confirmed" && (trackAttendance || b.kind === "Пробное"));
+              const canCancelBooking = Boolean(b && (b.status === "new" || b.status === "confirmed"));
+              const canArchiveBooking = Boolean(b && canManageBookings && !b.hadVisit && b.status !== "came"
+                && !b.paymentId && b.paymentStatus !== "paid");
+              const canRevertPayment = Boolean(b && !b.hadVisit && b.status !== "came"
+                && b.paymentStatus === "paid" && canConfirmPayments);
+              return <aside ref={bookingDetailPanel} tabIndex={-1} role={bookingMobileScreen ? "dialog" : "region"} aria-modal={bookingMobileScreen ? "true" : undefined} className="admin-booking-detail" aria-label="Карточка записи">
+                <button type="button" className="admin-secondary" onClick={closeBookingDetail}>← К списку</button>
+                {!b ? directBookingError ? <p role="alert">{directBookingError}</p> : <p role="status">Загружаем карточку…</p> : ADMIN_WORKSPACE ? <>
+                  <h2>{b.participant === "child" ? b.childName : b.name}</h2>
+                  <section className="admin-booking-detail-section"><h3>Контакты</h3>
+                    <p><a href={`tel:${b.phone.replace(/[^\d+]/g, "")}`}>{b.phone}</a>{b.email && <> · <a href={`mailto:${b.email}`}>{b.email}</a></>}</p>
+                    {b.participant === "child" && <p>Родитель: {b.name}{b.childAge ? ` · ${b.childAge} лет` : ""}</p>}
+                  </section>
+                  <section className="admin-booking-detail-section"><h3>Занятие</h3>
+                    <p>{b.discipline} · {b.kind ?? "Запись"}{b.plan ? ` · ${b.plan.name} · ${rub(b.plan.price)}` : ""}</p>
+                  </section>
+                  <section className="admin-booking-detail-section"><h3>Дата и место</h3>
+                    <p>{b.date ? fmtDate(b.date) : "Дата по согласованию"} · {b.time || "Время по согласованию"}</p><p>{b.gym || "Зал не выбран"}</p>
+                  </section>
+                  <section className="admin-booking-detail-section"><h3>Тренер</h3>
+                    <p>{b.coach || "Тренер не назначен"}{b.experience ? ` · Опыт: ${b.experience}` : ""}</p>
+                  </section>
+                  {b.cancellationReason && <p className="admin-booking-cancellation-note"><strong>Причина отмены</strong><br/>{b.cancellationReason}</p>}
+                  {bookingView !== "archive" && <div className="admin-booking-detail-actions">
+                    {shouldAssignTime && <button type="button" className="btn btn-black booking-action-primary" onClick={() => openBookingAssignment(b)}>Назначить время</button>}
+                    {!shouldAssignTime && canConfirmBooking && <button type="button" className="btn btn-black booking-action-primary" onClick={() => setB(b.id, "confirmed")}>Подтвердить заявку</button>}
+                    {!shouldAssignTime && !canConfirmBooking && canMarkAttendance && <button type="button" className="btn btn-black booking-action-primary" onClick={() => setB(b.id, "came")}>{b.kind === "Пробное" ? "Посетил пробное" : "Пришёл"}</button>}
+                    {(shouldAssignTime && canMarkAttendance
+                      || canManageBookings && b.kind !== "individual" && (b.status === "new" || b.status === "confirmed") && hasAssignedSlot
+                      || b.status === "new") && <div className="admin-booking-secondary-actions">
+                      {shouldAssignTime && canMarkAttendance && <button type="button" className="admin-secondary" onClick={() => setB(b.id, "came")}>{b.kind === "Пробное" ? "Посетил пробное" : "Пришёл"}</button>}
+                      {canManageBookings && b.kind !== "individual" && (b.status === "new" || b.status === "confirmed") && hasAssignedSlot && <button type="button" className="admin-secondary" onClick={() => openBookingAssignment(b)}>Перенести</button>}
+                      {b.status === "new" && <button type="button" className="admin-secondary" onClick={() => navigator.clipboard.writeText(b.date && b.time ? `Здравствуйте! Вы записаны на ${b.kind?.toLowerCase() ?? ""} занятие клуба «${organization.name}» ${fmtDate(b.date)} в ${b.time}, зал: ${b.gym}. Подтвердите, пожалуйста, что сможете прийти.` : `Здравствуйте! Мы получили вашу заявку на тренировку в клубе «${organization.name}». Давайте согласуем время занятия.`)}>Скопировать сообщение</button>}
+                    </div>}
+                    {(canCancelBooking || canArchiveBooking || canRevertPayment) && <div className="admin-booking-danger-actions"><strong>Другие действия</strong>
+                      {canCancelBooking && <button type="button" className="admin-secondary" onClick={() => { setCancellationReasonDraft(""); setCancelling(b); }}>Отменить заявку</button>}
+                      {canArchiveBooking && <button type="button" className="admin-secondary" onClick={async () => {
+                        if (!window.confirm(`Переместить заявку в архив: ${b.childName || b.name}, ${b.discipline}?`)) return;
+                        try {
+                          await sportRequest(slug, `/bookings/${b.id}`, { method: "DELETE" });
+                          setSelectedBookingId(undefined); setBookingView("archive"); setBookingRevision((value) => value + 1);
+                          const params = new URLSearchParams(location.search);
+                          params.set("section", "bookings"); params.set("bookingView", "archive"); params.delete("bookingDetail");
+                          history.replaceState(null, "", location.pathname + "?" + params);
+                          bookingDetailFromList.current = false;
+                        } catch (error) { setActionError(error instanceof Error ? error.message : "Не удалось архивировать заявку"); }
+                      }}>В архив</button>}
+                      {canRevertPayment && <button type="button" className="admin-secondary" onClick={async () => {
+                        if (!window.confirm("Снять отметку об оплате? Деньги останутся у клуба.")) return;
+                        try { await send(`/payments/${b.paymentId}/status`, "POST", new URLSearchParams({ status: "pending" })); setBookingRevision((value) => value + 1); refreshPayments((value) => value + 1); }
+                        catch (error) { setActionError(error instanceof Error ? error.message : "Не удалось изменить оплату"); }
+                      }}>Снять отметку об оплате</button>}
+                    </div>}
+                  </div>}
+                </> : <>
+                  <h2>{b.participant === "child" ? b.childName : b.name}</h2>
+                  {b.participant === "child" && <p>Родитель: {b.name}{b.childAge ? ` · ${b.childAge} лет` : ""}</p>}
+                  <p><a href={`tel:${b.phone.replace(/[^\d+]/g, "")}`}>{b.phone}</a>{b.email && <> · <a href={`mailto:${b.email}`}>{b.email}</a></>}</p>
+                  <p>{b.discipline} · {b.kind ?? "Запись"}{b.plan ? ` · ${b.plan.name} · ${rub(b.plan.price)}` : ""}</p>
+                  <p>{b.date ? fmtDate(b.date) : "Дата по согласованию"} · {b.time || "Время по согласованию"} · {b.gym || "Зал не выбран"}</p>
+                  <p>{b.coach || "Тренер не назначен"}{b.experience ? ` · Опыт: ${b.experience}` : ""}</p>
+                  {b.cancellationReason && <p>Причина отмены: {b.cancellationReason}</p>}
+                  {bookingView !== "archive" && canManageBookings && b.kind !== "individual" && (b.status === "new" || b.status === "confirmed") && <button onClick={() => openBookingAssignment(b)}>{b.date && b.time && b.time !== "По согласованию" ? "Перенести" : "Назначить время"}</button>}
+                  {bookingView !== "archive" && b.date && b.time && b.time !== "По согласованию" && b.status === "new" && <button onClick={() => setB(b.id, "confirmed")}>Подтвердить заявку</button>}
+                  {bookingView !== "archive" && b.status === "confirmed" && (trackAttendance || (slug === "sparta" && b.kind === "Пробное")) && <button onClick={() => setB(b.id, "came")}>{b.kind === "Пробное" ? "Посетил пробное" : "Пришёл"}</button>}
+                  {bookingView !== "archive" && b.status === "new" && <button className="ghost" onClick={() => navigator.clipboard.writeText(b.date && b.time ? `Здравствуйте! Вы записаны на ${b.kind?.toLowerCase() ?? ""} занятие клуба «${organization.name}» ${fmtDate(b.date)} в ${b.time}, зал: ${b.gym}. Подтвердите, пожалуйста, что сможете прийти.` : `Здравствуйте! Мы получили вашу заявку на тренировку в клубе «${organization.name}». Давайте согласуем время занятия.`)}>Скопировать сообщение</button>}
+                  {bookingView !== "archive" && (b.status === "new" || b.status === "confirmed") && <button className="ghost" onClick={() => { setCancellationReasonDraft(""); setCancelling(b); }}>Отменить</button>}
+                  {bookingView !== "archive" && !b.hadVisit && b.status !== "came" && b.paymentStatus === "paid" && canConfirmPayments && <button className="ghost" onClick={async () => {
+                    if (!window.confirm("Снять отметку об оплате? Деньги останутся у клуба.")) return;
+                    try { await send(`/payments/${b.paymentId}/status`, "POST", new URLSearchParams({ status: "pending" })); setBookingRevision((value) => value + 1); refreshPayments((value) => value + 1); }
+                    catch (error) { setActionError(error instanceof Error ? error.message : "Не удалось изменить оплату"); }
+                  }}>Снять отметку об оплате</button>}
+                  {bookingView !== "archive" && canManageBookings && !b.hadVisit && b.status !== "came" && !b.paymentId && b.paymentStatus !== "paid" && <button className="ghost" onClick={async () => {
+                    if (!window.confirm(`Переместить заявку в архив: ${b.childName || b.name}, ${b.discipline}?`)) return;
+                    try {
+                      await sportRequest(slug, `/bookings/${b.id}`, { method: "DELETE" });
+                      setSelectedBookingId(undefined); setBookingView("archive"); setBookingRevision((value) => value + 1);
+                      const params = new URLSearchParams(location.search);
+                      params.set("section", "bookings"); params.set("bookingView", "archive"); params.delete("bookingDetail");
+                      history.replaceState(null, "", location.pathname + "?" + params);
+                      bookingDetailFromList.current = false;
+                    } catch (error) { setActionError(error instanceof Error ? error.message : "Не удалось архивировать заявку"); }
+                  }}>В архив</button>}
+                </>}
+              </aside>;
+            })()}
           </>
         )}
 
         {tab === "payments" && canManagePayments && (
           <>
-            <div className="adm-top"><div><h1 className="adm-h">Оплаты</h1></div></div>
-            <div className="payment-month-nav" aria-label="Месяц журнала оплат">
-              <button type="button" className="admin-secondary" aria-label="Предыдущий месяц" onClick={() => shiftPaymentMonth(-1)}>‹</button>
-              <label>{payFilter === "received" ? "Месяц поступления" : "Месяц абонемента"}<input type="month" value={payMonth} onChange={(e) => { setPaymentPage(1); setPayMonth(e.target.value); }} /></label>
-              <button type="button" className="admin-secondary" aria-label="Следующий месяц" onClick={() => shiftPaymentMonth(1)}>›</button>
-            </div>
-            {(canIssueMemberships || linkPayment) && <form className="admin-editor payment-entry" onSubmit={addPayment}>
-              <fieldset disabled={paymentBusy} className="admin-editor-grid">
-                {linkPayment && <p>Привязка записи об оплате: {linkPayment.name} · {linkPayment.plan} · {linkPayment.month}</p>}
-                  <label>Участник<input aria-label="Имя участника" placeholder="Введите имя или телефон для поиска" maxLength={100} value={newMember} onChange={(event) => {
-                    setNewMember(event.target.value); setPaymentParticipant(undefined);
-                  }} required /></label>
-                  {!linkPayment && <label>Тариф<select name="plan_code" required value={manualPlanId} onChange={event => setManualPlanId(event.target.value)}>
-                    <option value="">Выберите тариф</option>
-                    {plans.map((plan) => <option key={plan.id} value={plan.id}>{plan.name} · {rub(plan.price)}</option>)}
-                  </select></label>}
-                  {!paymentParticipant && paymentCandidates.length > 0 && <ul className="admin-editor-wide">
-                    {paymentCandidates.map((item) => <li key={item.id}><button type="button" className="admin-secondary" onClick={() => {
-                      setPaymentParticipant(item); setNewMember(item.name);
-                    }}>{item.name} · {item.phone} {item.kind === "child" ? "· ребёнок" : ""}</button></li>)}
-                  </ul>}
-                  {paymentParticipant && <>
-                    <p>Выбран участник: {paymentParticipant.name} · {paymentParticipant.phone}</p>
-                    {!linkPayment && manualTerms && manualPlan && <ManualMembershipTerms key={manualPlan.id + ":" + paymentParticipant.id} slug={slug} plan={manualPlan} person={paymentParticipant.id} month={payMonth}/>}
-                    {!linkPayment && !manualTerms && <label>Постоянная группа<select name="group_code"><option value="">Без группы</option>
-                      {trainings.filter((item) => item.active).map((item) => <option key={item.id} value={item.id}>{item.discipline} · {item.gym} · {item.coach} · {item.time}</option>)}
-                    </select></label>}
-                    {!linkPayment && canConfirmPayments && <>
-                      <label><input type="checkbox" checked={paymentReceived} onChange={(event) => setPaymentReceived(event.target.checked)} /> Оплата уже поступила</label>
-                      {paymentReceived && <>
-                        <label>Дата поступления<input type="date" name="paid_on" required max={current} defaultValue={current} /></label>
-                        <label>Способ оплаты<select name="method" required defaultValue=""><option value="">Выберите способ</option>
-                          {allowedPaymentMethods.map((code) => <option key={code} value={paymentMethodLabels[code]}>{paymentMethodLabels[code]}</option>)}
-                        </select></label>
-                      </>}
-                    </>}
-                  </>}
-                <button className="btn btn-black payment-entry-submit" disabled={!!linkPayment && !paymentParticipant}>{linkPayment ? "Привязать оплату" : paymentParticipant ? paymentReceived ? "Внести оплату" : "Выставить счёт" : "Добавить в журнал по ФИО"}</button>
-                {linkPayment && <button type="button" className="admin-secondary" onClick={() => {
-                  setLinkPayment(undefined); setNewMember(""); setPaymentParticipant(undefined);
-                }}>Отмена</button>}
-              </fieldset>
-            </form>}
-            <div className="kpis kpis-3">
-              <div className="kpi">
-                <span>Поступило за период</span>
-                <b>{rub(paidSum)}</b>
+            {ADMIN_WORKSPACE && paymentEntryOpen && <header className="sport-payment-entry-header">
+              <button type="button" className="admin-secondary" disabled={paymentBusy} onClick={finishPaymentEntry}>{selectedPaymentId ? "← К счёту" : "← К журналу"}</button>
+              <h1 className="adm-h" ref={paymentEntryTitle} tabIndex={-1}>{linkPayment ? "Привязать к участнику" : "Выставить счёт"}</h1>
+              {!linkPayment && (spartaPaymentsWorkspace ? <PaymentMonthPicker label="Месяц абонемента" value={payMonth} disabled={paymentBusy} onChange={setPaymentFilterMonth}/>
+                : <label>Месяц абонемента<input type="month" value={payMonth} disabled={paymentBusy} onChange={(event) => {
+                  const month = workspaceMonth(event.target.value);
+                  if (month) { setPaymentPage(1); putPaymentMonth(month); }
+                }} /></label>)}
+            </header>}
+            {ADMIN_WORKSPACE && paymentEntryOpen && paymentEntryForm}
+            <div className="sport-payment-journal" hidden={ADMIN_WORKSPACE && paymentEntryOpen}
+              data-inspector={ADMIN_WORKSPACE && Boolean(selectedPaymentId)}>
+              <div className="sport-payment-summary">
+                <header className="adm-top"><div><h1 className="adm-h" ref={paymentListTitle} tabIndex={-1}>Оплаты</h1>
+                  {ADMIN_WORKSPACE && <p className="admin-hint">Счета и поступления клуба</p>}</div>
+                  {ADMIN_WORKSPACE && canIssueMemberships && <button type="button" className="btn btn-black" onClick={event => beginPaymentEntry(event.currentTarget)}>Выставить счёт</button>}
+                </header>
+                {ADMIN_WORKSPACE && paymentSummary}
               </div>
-              <div className="kpi kpi-red">
-                <span>Ожидается</span>
-                <b>{rub(pendingSum)}</b>
-              </div>
-              <div className="kpi">
-                <span>Платежей</span>
-                <b>{journal?.summary.monthCount ?? 0}</b>
-              </div>
-            </div>
-            <div className="filters">
+              <section className="sport-payment-list" aria-label="Журнал оплат">
+            {ADMIN_WORKSPACE ? <div className="sport-payment-primary-filters">
+              {paymentMonthPicker}{paymentSearchField}
+            </div> : paymentMonthPicker}
+            {!ADMIN_WORKSPACE && paymentEntryForm}
+                {!ADMIN_WORKSPACE && paymentSummary}
+            <div className={ADMIN_WORKSPACE ? "sport-payment-status-filters" : "filters"}>
               <div className="seg">
                 {(["all", "pending", "review", "paid", "outstanding", "received"] as const).map((s) => (
                   <button
                     key={s}
                     className={payFilter === s ? "on" : ""}
+                    aria-pressed={payFilter === s}
                     onClick={() => { setPaymentPage(1); setPayFilter(s); }}
                   >
                     {{ all: "Все", paid: "Оплачено", review: `На проверке · ${journal?.summary.reviewCount ?? 0}`,
@@ -3908,34 +5033,29 @@ function Admin({
                   </button>
                 ))}
               </div>
-              <label>Поиск по ФИО или телефону<input type="search" maxLength={100} value={paySearch} onChange={(event) => { setPaySearch(event.target.value); setPaymentPage(1); }} /></label>
-              <details className="admin-extra-filters">
-                <summary>Дополнительные фильтры{(payMethod !== "all" || payAmount || payPurchase !== "all" || payGym) && " · применены"}</summary>
-                <div className="admin-filter-fields">
-                  <label>Способ оплаты<select value={payMethod} onChange={(event) => { setPayMethod(event.target.value); setPaymentPage(1); }}>
-                    <option value="all">Все способы</option>
-                    {Object.entries(paymentMethodLabels).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
-                  </select></label>
-                  <label>Сумма, ₽<input type="number" min="0" step=".01" value={payAmount} onChange={event => { setPayAmount(event.target.value); setPaymentPage(1); }} /></label>
-                  <label>Тип покупки<select value={payPurchase} onChange={(event) => { setPayPurchase(event.target.value); setPaymentPage(1); }}>
-                    <option value="all">Все покупки</option>{Object.entries(purchaseLabels).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
-                  </select></label>
-                  <label>Зал<select value={payGym} onChange={(event) => { setPayGym(event.target.value); setPaymentPage(1); }}>
-                    <option value="">Любой зал</option><option value="without-venue">Без привязки к залу</option><option value="all-club-venues">Общие тарифы клуба</option>
-                    {gyms.map((gym) => <option key={gym.id} value={gym.address}>{gym.address}</option>)}
-                  </select></label>
-                </div>
-              </details>
+              {!ADMIN_WORKSPACE && paymentSearchField}
+              {ADMIN_WORKSPACE && <div className="sport-payment-mobile-sort">
+                <label>Сортировка<select value={paySort.sort} onChange={(event) => {
+                  setPaySort({ sort: event.target.value, descending: false }); setPaymentPage(1);
+                }}>
+                  {Object.entries({ default: "По умолчанию", name: "Клиент", month: "Месяц", purchase: "Покупка", gym: "Зал",
+                    amount: "Сумма", method: "Способ", status: "Статус" }).map(([value, name]) =>
+                    <option key={value} value={value}>{name}</option>)}
+                </select></label>
+                {paySort.sort !== "default" && <button type="button" className="admin-secondary"
+                  onClick={() => { setPaySort({ ...paySort, descending: !paySort.descending }); setPaymentPage(1); }}>
+                  {paySort.descending ? "По убыванию" : "По возрастанию"}
+                </button>}
+              </div>}
+              {!ADMIN_WORKSPACE && paymentExtraFilters}
             </div>
             {payFilter === "review" && <p className="admin-hint">Показаны все необработанные оплаты, включая прошлые месяцы.</p>}
             {journalError && <p role="alert">{journalError}</p>}
             {!journal && !journalError && payMonth && <p role="status">Загружаем оплаты…</p>}
-            <p>Оплачено за абонементы месяца · {rub(journal?.summary.paidForMonth ?? 0)}</p>
-            {payMonth && <ReportLinks slug={slug} path="/manage/payment-journal" filters={new URLSearchParams({
-              month: payMonth + "-01", status: payFilter, method: payMethod, search: paySearch.trim(), purchase: payPurchase, gym: payGym, sort: paySort.sort, descending: String(paySort.descending), ...(payAmount ? { amount: payAmount } : {}),
-            })} />}
-            <ColumnOptions options={{ purchase: "Месяц и покупка", amount: "Сумма и способ" }} hidden={payHidden} save={savePayHidden}/>
-            <div className="tbl admin-records admin-bookings" data-hide-second={payHidden.includes("purchase")} data-hide-third={payHidden.includes("amount")}>
+            {ADMIN_WORKSPACE ? <div className="sport-payment-tools">
+              {paymentExtraFilters}{paymentReport}{paymentColumns}
+            </div> : <>{paidMemberships}{paymentReport}{paymentColumns}</>}
+            <div className="tbl admin-records admin-bookings" ref={paymentTable} data-hide-second={payHidden.includes("purchase")} data-hide-third={payHidden.includes("amount")}>
               <div className="tr th">
                 <span>{headingSort(true, "name", "Клиент")}</span>
                 <span>{headingSort(true, "month", "Месяц")}{headingSort(true, "purchase", "Покупка")}{headingSort(true, "gym", "Зал")}</span>
@@ -3943,70 +5063,43 @@ function Admin({
                 <span>{headingSort(true, "status", "Статус")}</span>
                 <span />
               </div>
-              {journal?.payments.map((p) => (
-                  <div className="tr" key={p.id}>
-                    <span>
-                      {canManageBookings && (p.participantId || p.bookingId) ? <button className="admin-text-button" onClick={() => {
-                        const id = p.participantId ?? p.bookingId;
-                        if (!id) return;
-                        setPaymentClient({ id, participantId: p.participantId ?? undefined, name: p.participantName || p.name, phone: p.phone ?? undefined });
-                        openTab("clients");
-                      }}>{p.participantName || p.name}</button> : <b>{p.participantName || p.name}</b>}
-                      {p.representative && p.representative !== p.name && <small>Представитель: {p.representative}</small>}
-                      {p.phone && <small><a href={`tel:${p.phone}`}>{p.phone}</a></small>}
-                      {p.orderNumber && <small>Заказ {p.orderNumber}</small>}
-                      {p.buyerName && <><small>Покупатель: {p.buyerName} · {p.buyerPhone}</small>
-                        <small>От: {p.giverName}{p.anonymous ? " · анонимно для получателя" : ""}</small></>}
-                      {p.reviewRequestedAt && <small>На проверке с {new Date(p.reviewRequestedAt).toLocaleString("ru-RU", { timeZone: CLUB_CLOCK.resolvedOptions().timeZone })}</small>}
-                      <small>Выставлено: {fmtDate(p.date)}</small>
-                    </span>
-                    <span><small>{p.planType ? purchaseLabels[p.planType] : "Покупка"}</small><b>{p.plan}</b>{p.parts?.[0]?.promotion && <small>{p.parts[0].promotion.name} · скидка {priceRub(p.parts.reduce((sum, part) => sum + Number(part.discount || 0), 0))}</small>}
-                      <small>{new Date(`${p.month ?? p.date.slice(0, 7)}-01`).toLocaleDateString("ru-RU", { month: "long", year: "numeric" })}</small>
-                      {p.planType !== "gift" && <>
-                        <small>Зал: {p.allGyms ? "Все залы клуба" : p.gym || "Не указан"}</small>
-                        <small>Тренер: {p.coach || (p.allGyms ? "Любой тренер клуба" : "Не указан")}</small>
-                      </>}
-                    </span>
-                    <span>
-                      <b>{priceRub(p.amount)}</b>
-                      {p.parts?.some((part) => part.manualAdjustment) && <small>Сумма скорректирована клубом</small>}
-                      {p.parts?.map((part) => <small key={part.month}>{paymentPartLabel(part)} · {rub(Number(part.amount))}</small>)}
-                    </span>
-                    <span>
-                      <i className={p.status === "paid" ? "st st-came" : "st st-new"}>
-                        {p.status === "paid" ? "Оплачено" : p.reviewRequestedAt ? "Ожидает проверки" : p.overdue ? "Срок оплаты прошёл" : "Ожидает"}
-                      </i>
-                      {p.dueDate && <small>Оплатить до {fmtDueDate(p.dueDate)} включительно</small>}
-                      {p.validUntil && <small>Действует {p.startsOn && `с ${fmtDate(p.startsOn)} `}до {fmtDate(p.validUntil)} включительно</small>}
-                      {p.method && <small>{p.method}</small>}
-                      {p.status === "paid" && <small>Дата поступления: {p.paidAt ? fmtDate(p.paidAt) : "не указана"}</small>}
-                    </span>
-                    <span className="acts">
-                      {p.canAdjustAmount && <button type="button" onClick={() => {
-                        setAdjustmentError(""); setAdjustingPayment(p);
-                      }}>Скорректировать сумму</button>}
-                      {canConfirmPayments && !p.bookingId && p.planType !== "gift" && <button type="button" onClick={() => {
-                        setPaymentAssignmentError(""); setAssigningPayment(p);
-                      }}>{p.gym && p.coach ? "Изменить зал и тренера" : "Указать зал и тренера"}</button>}
-                      {canConfirmPayments && !p.membershipId && !p.bookingId && p.planType !== "gift" && <button onClick={() => {
-                        setLinkPayment(p); setNewMember(p.name); setPaymentParticipant(undefined);
-                      }}>Привязать к участнику</button>}
-                      {canConfirmPayments && p.status === "pending" && (
-                        <>
-                          <button type="button" onClick={() => { setConfirmationError(""); setConfirmingPayment(p); }}>Подтвердить оплату</button>
-                          {p.reviewRequestedAt && <button onClick={() => undoPaid(p.id)}>Перевод не найден</button>}
-                          <button type="button" className="ghost" disabled={!!deletingPayment} onClick={() => void deletePayment(p)}>
-                            {deletingPayment === p.id ? "Удаляем…" : "Удалить заявку"}
-                          </button>
-                        </>
-                      )}
-                      {canConfirmPayments && p.status === "paid" && <button className="ghost" onClick={() => undoPaid(p.id)}>Отменить отметку</button>}
-                    </span>
-                  </div>
-                ))}
+              {journal?.payments.map((p) => ADMIN_WORKSPACE ? (
+                <div className="tr sport-payment-row" key={p.id} data-selected={String(p.id) === selectedPaymentId} onClick={event => openPayment(p, event.detail > 0)}>
+                  <span><button type="button" id={`sport-payment-${p.id}`} aria-pressed={String(p.id) === selectedPaymentId}
+                    className="admin-text-button" onClick={(event) => { event.stopPropagation(); openPayment(p, event.detail > 0); }}>{p.participantName || p.name}</button>
+                    <small>{p.orderNumber || p.plan}</small>
+                  </span>
+                  <span><b>{p.plan}</b><small>{p.month || p.date.slice(0, 7)}{p.gym && ` · ${p.gym}`}</small></span>
+                  <span><b>{priceRub(p.amount)}</b>{p.method && <small>{p.method}</small>}</span>
+                  <span><i className={p.status === "paid" ? "st st-came" : "st st-new"}>{paymentStatus(p)}</i></span>
+                  <span aria-hidden="true">›</span>
+                </div>
+              ) : <div className="tr" key={p.id}>{paymentFacts(p)}{paymentActions(p)}</div>)}
               {journal?.total === 0 && <div className="empty">Нет оплат по выбранным фильтрам</div>}
             </div>
             {journal && <AdminPagination page={paymentPage} total={journal.total} onChange={setPaymentPage} />}
+              </section>
+              {ADMIN_WORKSPACE && selectedPaymentId && <aside className="sport-payment-inspector" aria-labelledby="sport-payment-inspector-title"
+                onKeyDown={event => { if (event.key === "Escape") closePayment(); }}>
+                <header>
+                  <div><small>{paymentInInspector?.orderNumber ? `Заказ ${paymentInInspector.orderNumber}` : "Счёт"}</small>
+                    <h2 id="sport-payment-inspector-title" ref={detailTitle} tabIndex={-1}>{paymentInInspector?.participantName || paymentInInspector?.name || "Карточка счёта"}</h2></div>
+                  <button type="button" className="admin-secondary" onClick={closePayment}>← К журналу</button>
+                </header>
+                {actionError && <p role="alert">{actionError}</p>}
+                {paymentInInspector ? <>
+                  <div className="sport-payment-balance">
+                    {paymentStatusBadge(paymentInInspector)}
+                    <strong>{priceRub(paymentInInspector.amount)}</strong>
+                    {paymentDue(paymentInInspector)}
+                  </div>
+                  <div className="sport-payment-facts">{paymentFacts(paymentInInspector, true)}</div>
+                  {paymentActions(paymentInInspector)}
+                </> : (detailError || journalError)
+                  ? <p role="alert">{detailError || journalError}</p>
+                  : <p role="status">{detailResolved || (openedFromList && journal) ? "Счёт не найден в журнале или недоступен." : "Загружаем счёт…"}</p>}
+              </aside>}
+            </div>
           </>
         )}
       </main>
@@ -4041,13 +5134,13 @@ function Admin({
           <button type="submit" className="btn btn-black" disabled={savingPaymentAssignment}>Сохранить</button>
         </form>
       </AdminDialog>}
-      {adjustingPayment && <Modal centered label="Скорректировать сумму" onClose={() => {
+      {adjustingPayment && <Modal centered className="payment-adjustment-modal" label="Скорректировать сумму" returnFocus={ADMIN_WORKSPACE ? detailTitle : undefined} onClose={() => {
         if (!adjustmentBusy) setAdjustingPayment(undefined);
       }}>
         <h2 className="m-title">Скорректировать сумму</h2>
         <p>{adjustingPayment.participantName || adjustingPayment.name} · {adjustingPayment.plan} · {adjustingPayment.month}</p>
         <p>Сейчас к оплате: <strong>{priceRub(adjustingPayment.amount)}</strong></p>
-        <form className="form" onSubmit={async (event) => {
+        <form className="form payment-adjustment-form" onSubmit={async (event) => {
           event.preventDefault();
           if (adjustmentBusy) return;
           const fields = new FormData(event.currentTarget);
@@ -4061,37 +5154,45 @@ function Admin({
             setAdjustingPayment(undefined);
           } catch (error) {
             setAdjustmentError(error instanceof Error ? error.message : "Не удалось изменить сумму");
+            if (ADMIN_WORKSPACE && error instanceof SportRequestError && error.status === 409) {
+              setAdjustmentConflict(true);
+              refreshPayments(value => value + 1);
+            }
           } finally { setAdjustmentBusy(false); }
         }}>
           <label>Новая сумма, ₽<input name="amount" type="number" step=".01" min=".01" max="999999999999.99"
             required defaultValue={adjustingPayment.amount} disabled={adjustmentBusy} /></label>
           <label>Причина (только для клуба)<input name="reason" maxLength={200} required disabled={adjustmentBusy}
-            placeholder="Например, перерасчёт по договорённости" /></label>
-          <p>Не указывайте данные о здоровье.</p>
-          <label>Оплатить до<input name="due_date" type="date" min={current} max={adjustingPayment.validUntil || undefined}
-            required={!!adjustingPayment.overdue} defaultValue={adjustingPayment.overdue ? current : adjustingPayment.dueDate || ""}
-            disabled={adjustmentBusy} /></label>
+            placeholder="Например, перерасчёт по договорённости" aria-describedby="payment-adjustment-reason-note" />
+            <small id="payment-adjustment-reason-note">Не указывайте данные о здоровье.</small>
+          </label>
+          <PaymentDateField label="Оплатить до" name="due_date" value={adjustmentDueDate} onChange={setAdjustmentDueDate}
+            min={current} max={adjustingPayment.validUntil || undefined} required={!!adjustingPayment.overdue} disabled={adjustmentBusy}/>
           <p>Родитель увидит новую сумму. Даты занятий и тариф не изменятся.</p>
           {adjustmentError && <p role="alert">{adjustmentError}</p>}
-          <button type="submit" className="btn btn-red wide" disabled={adjustmentBusy}>{adjustmentBusy ? "Сохраняем…" : "Сохранить сумму"}</button>
+          {adjustmentConflict && <button type="button" className="admin-secondary wide" onClick={() => setAdjustingPayment(undefined)}>Вернуться к актуальному счёту</button>}
+          <button type="submit" className="btn btn-red wide" disabled={adjustmentBusy || adjustmentConflict}>{adjustmentBusy ? "Сохраняем…" : "Сохранить сумму"}</button>
         </form>
       </Modal>}
-      {confirmingPayment && <Modal centered label="Подтвердить оплату" onClose={() => { if (!confirmationBusy) setConfirmingPayment(undefined); }}>
+      {confirmingPayment && <Modal centered className="payment-confirm-modal" label="Подтвердить оплату" returnFocus={ADMIN_WORKSPACE ? detailTitle : undefined} onClose={() => { if (!confirmationBusy) { setConfirmingPayment(undefined); setConfirmationMethod(""); } }}>
         <h2 className="m-title">Подтвердить оплату</h2>
         <p>{confirmingPayment.name} · {confirmingPayment.plan}</p>
         <p><strong>{rub(confirmingPayment.amount)}</strong>{confirmingPayment.orderNumber && ` · ${confirmingPayment.orderNumber}`}</p>
-        <form className="form" onSubmit={markPaid}>
-          <label>Дата поступления<input name="paid_on" type="date" required defaultValue={current} max={current} disabled={confirmationBusy} /></label>
-          <label>Способ оплаты<select name="method" required defaultValue="" disabled={confirmationBusy}>
+        <form className="form payment-confirm-form" onSubmit={markPaid}>
+          <PaymentDateField label="Дата поступления" name="paid_on" value={confirmationPaidOn} onChange={setConfirmationPaidOn} required max={current} disabled={confirmationBusy}/>
+          {spartaPaymentsWorkspace ? <PaymentFormSelect label="Способ оплаты" name="method" value={confirmationMethod} required disabled={confirmationBusy}
+            options={[{ value: "", label: "Выберите способ" }, ...PAYMENT_METHOD_OPTIONS.map(option => ({ value: option.label, label: option.label }))]}
+            onChange={setConfirmationMethod}/>
+            : <label>Способ оплаты<select name="method" required defaultValue="" disabled={confirmationBusy}>
             <option value="">Выберите способ</option>
             {allowedPaymentMethods.map((code) => <option key={code} value={paymentMethodLabels[code]}>{paymentMethodLabels[code]}</option>)}
-          </select></label>
+          </select></label>}
           {confirmationError && <p role="alert">{confirmationError}</p>}
           <button type="submit" className="btn btn-red wide" disabled={confirmationBusy}>{confirmationBusy ? "Подтверждаем…" : "Подтвердить поступление"}</button>
         </form>
       </Modal>}
-      {assigning && <Modal centered label="Назначить занятие" onClose={() => setAssigning(undefined)}>
-        <h2 className="m-title">Назначить занятие</h2>
+      {assigning && <Modal centered workspaceScreen={slug === "sparta" && ADMIN_WORKSPACE} screenBackLabel="← К карточке" label="Назначить занятие" onClose={() => setAssigning(undefined)}>
+        <h2 className="m-title">{slug === "sparta" && assigning.date && assigning.time && assigning.time !== "По согласованию" ? "Перенести запись" : slug === "sparta" ? "Назначить время" : "Назначить занятие"}</h2>
         <form className="form" onSubmit={async (event) => {
           event.preventDefault();
           if (!assignmentSlot || assignmentBusy) return;
@@ -4103,6 +5204,7 @@ function Admin({
               booking_date: date, training_id: trainingId,
             }));
             setAssigning(undefined);
+            if (slug === "sparta") setSelectedBookingId(assigning.id);
             setBookingRevision((value) => value + 1);
           } catch (error) {
             setAssignmentError(error instanceof Error ? error.message : "Не удалось назначить занятие");
@@ -4112,13 +5214,37 @@ function Admin({
         }}>
           <label className="full">Занятие<select required value={assignmentSlot} onChange={(event) => setAssignmentSlot(event.target.value)}>
             <option value="">Выберите занятие</option>
-            {upcomingSlots(trainings).filter((item) => exceptions[`${item.date}:${item.id}`] !== false).map((item) =>
-              <option key={`${item.date}|${item.id}`} value={`${item.date}|${item.id}`}>
-                {fmtDate(item.date)} · {item.time} · {item.discipline} · {item.gym} · {item.coach}
-              </option>)}
+            {slug === "sparta" && assigning.date && assigning.time && !assigning.sessionId && <optgroup label="Текущее время">
+              <option value="" disabled>{fmtDate(assigning.date)} · {assigning.time} · {assigning.gym} · {assigning.coach} · слот не связан с расписанием</option>
+            </optgroup>}
+            {slug === "sparta" && assigning.date && assigning.sessionId && <optgroup label="Текущее время">
+              <option value={`${assigning.date}|${assigning.sessionId}`}>{fmtDate(assigning.date)} · {assigning.time} · {assigning.gym} · {assigning.coach}</option>
+            </optgroup>}
+            {slug === "sparta" && Array.from(new Set(availableTrainingSlots(trainings, exceptions, assigning.kind).filter((item) => `${item.date}|${item.id}` !== `${assigning.date}|${assigning.sessionId}`).map((item) => item.date))).map((day) => <optgroup key={day} label={fmtDate(day)}>
+              {availableTrainingSlots(trainings, exceptions, assigning.kind).filter((item) => item.date === day && `${item.date}|${item.id}` !== `${assigning.date}|${assigning.sessionId}`).map((item) =>
+                <option key={`${item.date}|${item.id}`} value={`${item.date}|${item.id}`}>{item.time} · {item.gym} · {item.coach} · {item.discipline}</option>)}
+            </optgroup>)}
+            {slug !== "sparta" && upcomingSlots(trainings).filter((item) => exceptions[`${item.date}:${item.id}`] !== false).map((item) =>
+              <option key={`${item.date}|${item.id}`} value={`${item.date}|${item.id}`}>{fmtDate(item.date)} · {item.time} · {item.discipline} · {item.gym} · {item.coach}</option>)}
           </select></label>
           {assignmentError && <p role="alert">{assignmentError}</p>}
-          <button className="btn btn-black wide" disabled={assignmentBusy || !assignmentSlot}>Назначить</button>
+          <button className="btn btn-black wide" disabled={assignmentBusy || !assignmentSlot}>{assignmentBusy ? "Сохраняем…" : slug === "sparta" ? "Сохранить" : "Назначить"}</button>
+        </form>
+      </Modal>}
+      {cancelling && <Modal centered label="Отменить запись" onClose={() => { if (!cancellationBusy) setCancelling(undefined); }}>
+        <h2 className="m-title">Отменить запись</h2>
+        <p>{cancelling.participant === "child" ? cancelling.childName : cancelling.name} · {cancelling.discipline}</p>
+        <form className="form" onSubmit={async (event) => {
+          event.preventDefault();
+          if (cancellationBusy) return;
+          setCancellationBusy(true);
+          const saved = await setB(cancelling.id, "cancelled", cancellationReasonDraft.trim().slice(0, 255));
+          setCancellationBusy(false);
+          if (saved) setCancelling(undefined);
+        }}>
+          <label>Причина отмены (необязательно)<textarea value={cancellationReasonDraft} maxLength={255} disabled={cancellationBusy} onChange={(event) => setCancellationReasonDraft(event.target.value)} /></label>
+          {actionError && <p role="alert">{actionError}</p>}
+          <button type="submit" className="btn btn-red wide" disabled={cancellationBusy}>{cancellationBusy ? "Отменяем…" : "Подтвердить отмену"}</button>
         </form>
       </Modal>}
       {adding && (
@@ -4127,10 +5253,25 @@ function Admin({
           staff
           agreements={agreements}
           centered
+          workspaceScreen={slug === "sparta" && ADMIN_WORKSPACE}
           trainings={trainings}
           gyms={gyms}
           exceptions={exceptions}
           onClose={() => setAdding(false)}
+          onComplete={(id) => {
+            const nextView = bookingView === "archive" ? "actions" : bookingView;
+            setBookingView(nextView);
+            setSelectedBookingId(String(id));
+            const params = new URLSearchParams(location.search);
+            params.set("section", "bookings"); params.set("bookingDetail", String(id));
+            if (nextView === "all") params.set("bookingView", "all");
+            else params.delete("bookingView");
+            if (ADMIN_WORKSPACE) {
+              bookingDetailFromList.current = true;
+              history.pushState({ sportBookingFromList: true }, "", location.pathname + "?" + params);
+            }
+            setAdding(false);
+          }}
           onSubmit={async (b) => {
             const consentVersion = document.querySelector<HTMLMetaElement>('meta[name="consent-version"]')?.content ?? "";
             const result = await send<{ booking_id: number }>("/bookings", "POST", {

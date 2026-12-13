@@ -14,12 +14,13 @@ export function useStoredList(key?: string) {
   return [values, save] as const;
 }
 
-export function ColumnOptions({ options, hidden, save }: {
-  options: Record<string, string>; hidden: string[]; save: (values: string[]) => void;
+export function ColumnOptions({ options, hidden, save, workspace = false }: {
+  options: Record<string, string>; hidden: string[]; save: (values: string[]) => void; workspace?: boolean;
 }) {
-  return <details className="admin-disclosure"><summary>Колонки таблицы</summary>
-    {Object.entries(options).map(([key, label]) => <label key={key}><input type="checkbox" checked={!hidden.includes(key)}
-      onChange={event => save(event.target.checked ? hidden.filter(k => k !== key) : [...hidden, key])}/>{label}</label>)}
-    <button className="admin-secondary" type="button" onClick={() => save([])}>Сбросить колонки</button>
+  const controls = <>{Object.entries(options).map(([key, label]) => <label key={key}><input type="checkbox" checked={!hidden.includes(key)}
+    onChange={event => save(event.target.checked ? hidden.filter(k => k !== key) : [...hidden, key])}/>{label}</label>)}
+    <button className="admin-secondary" type="button" onClick={() => save([])}>Сбросить колонки</button></>;
+  return <details className={`admin-disclosure admin-column-options${workspace ? " is-workspace" : ""}`}><summary>Колонки таблицы</summary>
+    {workspace ? <div className="admin-column-options-panel">{controls}</div> : controls}
   </details>;
 }

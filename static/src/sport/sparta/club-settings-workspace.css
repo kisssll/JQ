@@ -1,0 +1,118 @@
+.club-settings-workspace {
+  --club-settings-border: color-mix(in srgb, currentColor 12%, transparent);
+  max-width: 1240px;
+}
+
+.club-settings-workspace .club-settings-heading {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 20px;
+  margin: 0 0 22px;
+}
+
+.club-settings-workspace .club-settings-eyebrow {
+  margin: 0 0 5px;
+  color: var(--muted, #777);
+  font-size: 13px;
+}
+
+.club-settings-workspace .club-settings-heading .adm-h {
+  margin: 0;
+}
+
+.club-settings-workspace .club-settings-summary {
+  margin: 0;
+  color: var(--muted, #777);
+  font-size: 14px;
+}
+
+.club-settings-workspace .club-settings-layout {
+  display: grid;
+  grid-template-columns: minmax(190px, 230px) minmax(0, 1fr);
+  align-items: start;
+  gap: 18px;
+}
+
+.club-settings-workspace .club-settings-nav {
+  display: grid;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid var(--club-settings-border);
+  border-radius: 14px;
+  background: var(--surface, #fff);
+}
+
+.club-settings-workspace .club-settings-nav .admin-secondary {
+  width: 100%;
+  min-height: 42px;
+  justify-content: flex-start;
+  padding: 9px 12px;
+  border-color: transparent;
+  text-align: left;
+}
+
+.club-settings-workspace .club-settings-nav .admin-secondary[aria-pressed="true"] {
+  border-color: var(--club-settings-border);
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  font-weight: 650;
+}
+
+.club-settings-workspace .club-settings-nav .admin-secondary:focus-visible {
+  outline: 3px solid #2778d4;
+  outline-offset: 2px;
+}
+
+.club-settings-workspace .club-settings-content {
+  min-width: 0;
+  padding: clamp(16px, 2.2vw, 26px);
+  border: 1px solid var(--club-settings-border);
+  border-radius: 16px;
+  background: var(--surface, #fff);
+}
+
+.club-settings-workspace .club-settings-section-title {
+  margin: 0 0 18px;
+  font-size: clamp(18px, 2vw, 22px);
+  line-height: 1.25;
+}
+
+.club-settings-workspace .club-settings-content > :last-child,
+.club-settings-workspace .club-settings-content .admin-editor {
+  min-width: 0;
+}
+
+@media (max-width: 760px) {
+  .club-settings-workspace .club-settings-heading {
+    align-items: start;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .club-settings-workspace .club-settings-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .club-settings-workspace .club-settings-nav {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    overscroll-behavior-inline: contain;
+    padding: 6px;
+    scrollbar-width: thin;
+  }
+
+  .club-settings-workspace .club-settings-nav .admin-secondary {
+    flex: 0 0 auto;
+    width: auto;
+    min-height: 40px;
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 380px) {
+  .club-settings-workspace .club-settings-content {
+    padding: 14px 12px;
+  }
+}

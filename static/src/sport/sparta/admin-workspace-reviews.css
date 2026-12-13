@@ -1,0 +1,44 @@
+.adm-workspace .sport-workspace-reviews {
+  width: min(100%, 980px);
+  min-width: 0;
+  margin: 0 auto;
+}
+.adm-workspace .sport-workspace-reviews__header {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+.adm-workspace .sport-workspace-reviews__header .adm-h { margin: 0; }
+.adm-workspace .sport-workspace-reviews__header .admin-hint { margin: 4px 0 0; }
+.adm-workspace .sport-workspace-reviews__count,
+.adm-workspace .sport-workspace-review__date { color: var(--sport-muted); font-size: 13px; }
+.adm-workspace .sport-workspace-reviews__list { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.adm-workspace .sport-workspace-review { min-width: 0; padding: clamp(16px, 2.5vw, 22px); border: 1px solid var(--sport-border); border-radius: 12px; background: var(--sport-surface); }
+.adm-workspace .sport-workspace-review__topline { display: flex; align-items: start; justify-content: space-between; gap: 16px; }
+.adm-workspace .sport-workspace-review__topline h2 { min-width: 0; margin: 0; color: var(--sport-heading); font-size: 17px; overflow-wrap: anywhere; }
+.adm-workspace .sport-workspace-review__rating { flex: 0 0 auto; color: var(--sport-heading); font-weight: 700; font-variant-numeric: tabular-nums; }
+.adm-workspace .sport-workspace-review__rating span { color: var(--sport-muted); font-weight: 500; }
+.adm-workspace .sport-workspace-review__date { display: block; margin-top: 5px; }
+.adm-workspace .sport-workspace-review__comment { margin: 15px 0; color: var(--sport-text); line-height: 1.55; overflow-wrap: anywhere; white-space: pre-wrap; }
+.adm-workspace .sport-workspace-review__reply { margin: 16px 0; padding: 12px 14px; border-left: 3px solid var(--sport-accent); border-radius: 0 8px 8px 0; background: var(--sport-surface-alt); }
+.adm-workspace .sport-workspace-review__reply strong { color: var(--sport-heading); font-size: 13px; }
+.adm-workspace .sport-workspace-review__reply p { margin: 5px 0 0; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
+.adm-workspace .sport-workspace-review__edit { min-height: 40px; padding: 8px 12px; border: 1px solid var(--sport-border-strong); border-radius: 8px; background: var(--sport-surface); color: var(--sport-heading); font: inherit; font-weight: 650; cursor: pointer; }
+.adm-workspace .sport-workspace-review__form { display: grid; gap: 8px; margin-top: 16px; }
+.adm-workspace .sport-workspace-review__form label { color: var(--sport-heading); font-weight: 650; }
+.adm-workspace .sport-workspace-review__form textarea { box-sizing: border-box; width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid var(--sport-border-strong); border-radius: 8px; background: var(--sport-surface); color: var(--sport-text); font: inherit; line-height: 1.5; resize: vertical; }
+.adm-workspace .sport-workspace-review__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.adm-workspace .sport-workspace-review__message { padding: 12px 14px; border-radius: 8px; background: var(--sport-surface-alt); color: var(--sport-text); overflow-wrap: anywhere; }
+.adm-workspace .sport-workspace-review__message[role="alert"] { border: 1px solid var(--sport-danger, #a52824); }
+.adm-workspace .sport-workspace-reviews__state { color: var(--sport-muted); }
+.adm-workspace .sport-workspace-reviews__empty { padding: clamp(20px, 4vw, 32px); border: 1px dashed var(--sport-border-strong); border-radius: 12px; background: var(--sport-surface); }
+.adm-workspace .sport-workspace-reviews__empty h2 { margin: 0 0 6px; color: var(--sport-heading); font-size: 18px; }
+.adm-workspace .sport-workspace-reviews__empty p { margin: 0; color: var(--sport-muted); line-height: 1.5; }
+.adm-workspace .sport-workspace-reviews :is(button, textarea):focus-visible { outline: 3px solid var(--sport-accent); outline-offset: 3px; }
+@media (max-width: 520px) {
+  .adm-workspace .sport-workspace-reviews__header { align-items: start; }
+  .adm-workspace .sport-workspace-review__topline { gap: 8px; }
+  .adm-workspace .sport-workspace-review__actions > button { flex: 1 1 100%; }
+}

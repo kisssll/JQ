@@ -1,0 +1,65 @@
+.sport-panel-settings .sport-panel-menu-list { min-width: 0; }
+.sport-panel-settings .sport-panel-menu-help { margin: 0 0 .45rem; color: var(--sport-muted); font-size: 13px; line-height: 1.5; }
+.sport-panel-settings .sport-panel-menu-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 8px 6px;
+  border-bottom: 1px solid var(--sport-border);
+  background: var(--sport-surface);
+  transition: background-color 120ms ease, opacity 120ms ease;
+}
+
+.sport-panel-settings .sport-panel-menu-row:last-of-type { border-bottom-color: transparent; }
+.sport-panel-settings .sport-panel-menu-row strong { min-width: 0; overflow-wrap: anywhere; font-weight: 550; }
+.sport-panel-settings .sport-panel-drag-handle {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--sport-border);
+  border-radius: 8px;
+  color: var(--sport-muted);
+  background: var(--sport-surface-alt);
+  font: inherit;
+  font-size: 19px;
+  line-height: 1;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.sport-panel-settings .sport-panel-drag-handle:active { cursor: grabbing; }
+.sport-panel-settings .sport-panel-drag-handle:focus-visible { outline: 3px solid var(--sport-accent-muted); outline-offset: 2px; }
+.sport-panel-settings .sport-panel-menu-row.is-dragging { z-index: 1; opacity: .46; background: var(--sport-surface-alt); }
+.sport-panel-settings .sport-panel-menu-row.drop-before::before,
+.sport-panel-settings .sport-panel-menu-row.drop-after::after {
+  position: absolute;
+  right: 4px;
+  left: 4px;
+  height: 3px;
+  border-radius: 3px;
+  background: var(--sport-accent);
+  content: "";
+  pointer-events: none;
+}
+
+.sport-panel-settings .sport-panel-menu-row.drop-before::before { top: -2px; }
+.sport-panel-settings .sport-panel-menu-row.drop-after::after { bottom: -2px; }
+.sport-panel-settings .sport-panel-menu-row label { display: flex; align-items: center; gap: 7px; min-height: 36px; white-space: nowrap; }
+.sport-panel-settings .sport-panel-drag-status { min-height: 1.25em; margin: .45rem 0 0; color: var(--sport-muted); font-size: 12px; }
+
+@media (max-width: 600px) {
+  .sport-panel-settings .sport-panel-menu-row { grid-template-columns: 36px minmax(0, 1fr); gap: 6px; }
+  .sport-panel-settings .sport-panel-menu-row label { grid-column: 2; justify-self: start; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sport-panel-settings .sport-panel-menu-row { transition: none; }
+}

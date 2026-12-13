@@ -321,6 +321,20 @@
 }
 
 .adm .adm-booking-statuses { margin-top: 1rem; }
+.adm .adm-booking-views { margin: 12px 0 4px; display: flex; flex-wrap: wrap; gap: 8px; }
+.adm .admin-booking-group-title { grid-column: 1 / -1; padding: 14px 12px 8px; color: var(--sport-ink); font-size: 15px; font-weight: 700; }
+.adm .admin-booking-group-title small { margin-left: 8px; color: var(--sport-muted); font-size: 12px; font-weight: 400; }
+.adm .admin-booking-detail-trigger { display: block; margin-top: 6px; min-height: 32px; }
+.adm .admin-booking-detail { margin: 16px 0; padding: 20px; border: 1px solid var(--sport-border); border-radius: 14px; background: var(--sport-surface); }
+.adm .adm-booking-inspector-open { padding-right: 370px; }
+.adm .adm-booking-inspector-open .admin-booking-detail { position: fixed; top: 150px; right: 24px; bottom: 24px; z-index: 12; box-sizing: border-box; width: 330px; overflow: auto; margin: 0; box-shadow: 0 12px 40px rgb(22 35 56 / 12%); }
+.adm .admin-booking-detail h2 { margin: 14px 0 8px; }
+.adm .admin-booking-detail p { margin: 8px 0; }
+.adm .adm-booking-inspector-open .admin-booking-detail > button:not(.admin-secondary) { display: block; box-sizing: border-box; width: 100%; margin: 8px 0; }
+.adm .admin-work-screen { position: fixed; inset: 0; z-index: 100; overflow: auto; box-sizing: border-box; padding: 28px 24px calc(32px + env(safe-area-inset-bottom)); background: var(--sport-background, #f7f8fb); }
+.adm .admin-work-screen-content { width: min(100%, 760px); min-height: 100%; margin: 0 auto; padding: 22px 26px 30px; box-sizing: border-box; border: 1px solid var(--sport-border); border-radius: 18px; background: var(--sport-surface); box-shadow: 0 18px 48px rgb(22 35 56 / 12%); }
+.adm .admin-work-screen-bar { margin-bottom: 20px; }
+.adm .admin-work-screen-content:focus { outline: none; }
 .adm .adm-booking-filters {
   align-items: end;
   background: var(--sport-surface);
@@ -408,10 +422,32 @@
   font: 400 13px/1.3 var(--font-body, Inter, Arial, sans-serif);
 }
 .adm .admin-client-filters > .admin-secondary { min-height: 36px; padding: 5px 10px; font-size: 13px; }
+.adm-workspace.adm-sparta .admin-client-filters > .admin-booking-select { flex: 1 1 128px; min-width: 0; }
+.adm-workspace.adm-sparta .admin-client-filters > .admin-booking-select:first-child { flex-basis: 185px; }
+.adm-workspace.adm-sparta .admin-client-followup-date { display: grid; align-content: start; gap: 0.3rem; min-width: 0; }
+.adm-workspace.adm-sparta .admin-client-followup-date > span { color: var(--sport-heading); font-size: 0.875rem; }
+.adm-workspace.adm-sparta .admin-client-followup-date > .admin-secondary { justify-self: start; }
 .adm .admin-client-profile { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: 12px; margin: 0; }
 .adm .admin-client-profile dt { color: var(--sport-muted); font-size: 12px; }
 .adm .admin-client-profile dd { margin: 2px 0 0; font-weight: 600; overflow-wrap: anywhere; }
 .adm .admin-coach-roster .admin-pagination { margin-top: 12px; }
+.adm .admin-client-workspace { grid-template-columns: minmax(0, 1fr) minmax(300px, 360px); align-items: start; }
+.adm .admin-client-detail { position: sticky; top: 16px; max-height: calc(100dvh - 32px); overflow: auto; box-sizing: border-box; padding: 18px; border: 1px solid var(--sport-border); border-radius: 14px; background: var(--sport-surface); }
+.adm .admin-client-detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.adm .admin-client-detail-head .adm-sub { margin: 0; overflow-wrap: anywhere; }
+.adm .admin-client-detail-kicker { margin: 0 0 3px; color: var(--sport-muted); font-size: 12px; }
+.adm .admin-client-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; margin: 0 0 14px; }
+.adm .admin-client-summary dt { color: var(--sport-muted); font-size: 12px; }
+.adm .admin-client-summary dd { margin: 2px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+.adm .admin-client-summary a { color: var(--sport-accent-text); text-underline-offset: .15em; }
+.adm .admin-client-invoice { margin-bottom: 14px; }
+.adm .admin-client-detail > .admin-editor { margin-block: 12px; }
+.adm .admin-client-detail > .adm-sub { margin-top: 18px; }
+.adm .admin-client-list { min-width: 0; }
+.adm-workspace.adm-sparta .admin-directory-table { min-width: 40rem; }
+.adm-workspace.adm-sparta .admin-directory-table td:first-child { width: 42%; }
+.adm-workspace.adm-sparta .admin-directory-table td:first-child .admin-text-button { max-width: 100%; overflow-wrap: anywhere; }
+.adm-workspace.adm-sparta .admin-directory-table tr:hover { background: color-mix(in srgb, var(--sport-accent-light) 35%, transparent); }
 
 .adm .admin-partner-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; padding: 12px 0; border-top: 1px solid var(--sport-border); }
 .adm .admin-partner-row:first-of-type { margin-top: 12px; }
@@ -1174,9 +1210,16 @@
 @media (max-width: 1180px) {
   .admin-schedule-week { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .admin-clients-layout { grid-template-columns: 1fr; }
+  .adm .admin-client-workspace { grid-template-columns: minmax(0, 1fr) minmax(280px, 330px); }
   .admin-calendar-pane { width: min(100%, 20rem); }
 }
 @media (max-width: 700px) {
+  .adm .admin-work-screen { padding: 0; background: var(--sport-surface); }
+  .adm .admin-work-screen-content { width: 100%; min-height: 100dvh; padding: 16px 16px calc(24px + env(safe-area-inset-bottom)); border: 0; border-radius: 0; box-shadow: none; }
+  .adm .adm-booking-inspector-open { padding-right: 0; }
+  .adm .adm-booking-views { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .adm .adm-booking-views button { min-width: 0; }
+  .adm .adm-booking-inspector-open .admin-booking-detail { position: fixed; inset: 0; z-index: 20; width: 100%; overflow: auto; margin: 0; padding: 18px 16px calc(24px + env(safe-area-inset-bottom)); border: 0; border-radius: 0; }
   .admin-staff-grid { grid-template-columns: minmax(0, 1fr); }
   .adm .adm-side { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.65rem; }
   .adm .adm-exit { grid-column: 2; grid-row: 1; padding-inline: 0.45rem; }
@@ -1185,6 +1228,14 @@
   .adm .adm-top { flex-wrap: wrap; gap: 0.65rem; }
   .admin-mini-grid button { min-height: 2rem; }
   .admin-data-table { min-width: 0; }
+  .adm-workspace.adm-sparta .admin-directory-table { min-width: 0; table-layout: fixed; }
+  .adm-workspace.adm-sparta .admin-directory-table th, .adm-workspace.adm-sparta .admin-directory-table td { width: 25%; }
+  .adm .admin-client-workspace { display: block; }
+  .adm .admin-client-workspace:has(.admin-client-detail) .admin-client-list { display: none; }
+  .adm .admin-client-detail { position: fixed; inset: 0; z-index: 40; width: 100%; max-height: 100dvh; overflow: auto; padding: 18px 16px calc(24px + env(safe-area-inset-bottom)); border: 0; border-radius: 0; }
+  .adm .admin-client-detail-head { align-items: center; }
+  .adm .admin-client-detail-head .admin-secondary { flex: 0 0 auto; }
+  .adm .admin-client-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .admin-data-table th, .admin-data-table td { padding: 0.55rem 0.4rem; overflow-wrap: anywhere; }
   .admin-directory-table a { white-space: normal; }
   .admin-visit-table :is(th, td):last-child { display: none; }
@@ -1386,3 +1437,682 @@
   gap: .4rem 1rem;
 }
 .adm .admin-plan-conditions legend { margin-bottom: .35rem; }
+
+.sport-workspace-header {
+  --color-background: var(--rumi-sport-white);
+  --color-heading: var(--sport-business-ink);
+  --color-border-strong: var(--sport-business-line);
+  --color-btn-text: var(--rumi-sport-white);
+  --color-accent: var(--sport-business-blue);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-12) var(--space-24);
+  padding: var(--space-8) var(--space-24);
+  border-bottom: 1px solid var(--sport-business-line);
+  background: var(--rumi-sport-white);
+  color: var(--sport-business-ink);
+  font: 700 var(--text-14)/1.4 var(--font-body);
+}
+.sport-workspace-brand { flex: none; }
+.sport-workspace-brand img { display: block; object-fit: contain; }
+.sport-workspace-links { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-16); }
+.sport-workspace-links a { color: var(--sport-business-blue); text-decoration: underline; text-underline-offset: .2em; }
+.sport-workspace-links span { color: var(--sport-business-muted); }
+.adm.adm-workspace {
+  --sport-background: var(--rumi-sport-panel);
+  --sport-surface: var(--rumi-sport-white);
+  --sport-surface-alt: var(--sport-business-panel);
+  --sport-text: var(--sport-business-ink);
+  --sport-heading: var(--sport-business-ink);
+  --sport-body: var(--sport-business-muted);
+  --sport-muted: var(--sport-business-muted);
+  --sport-border: var(--sport-business-line);
+  --sport-dark: var(--sport-business-ink);
+  --sport-accent: var(--sport-business-blue);
+  --sport-accent-hover: var(--sport-business-ink);
+  --sport-accent-text: var(--sport-business-blue);
+  --sport-accent-light: var(--rumi-sport-lime);
+}
+.adm-workspace .adm-side nav { display: grid; align-content: start; gap: var(--space-16); }
+.adm-workspace .sport-workspace-nav-group { display: grid; gap: var(--space-4); }
+.adm-workspace .sport-workspace-nav-group h2 { margin: 0; padding: 0 var(--space-12); color: var(--sport-business-muted); font: 700 var(--text-12)/1.4 var(--font-body); text-transform: uppercase; letter-spacing: .04em; }
+.adm-workspace .sport-workspace-nav-group button { text-align: left; }
+@media (max-width: 860px) {
+  .sport-workspace-header { gap: var(--space-8) var(--space-16); padding-inline: var(--space-16); }
+  .sport-workspace-links { flex-basis: 100%; }
+}
+
+/* Payment adjustment dialog: inputs must fit their grid tracks. */
+.form.payment-adjustment-form {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+}
+.form.payment-adjustment-form > label {
+  min-width: 0;
+  grid-column: auto;
+  align-content: start;
+}
+.form.payment-adjustment-form input {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+}
+.form.payment-adjustment-form > p {
+  grid-column: 1 / -1;
+}
+@media (max-width: 600px) {
+  .form.payment-adjustment-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.adm.adm-workspace .adm-side {
+  background: var(--sport-surface-alt);
+  color: var(--sport-text);
+  border-inline-end: 1px solid var(--sport-border);
+}
+.adm.adm-workspace .adm-side :is(small, a, .adm-site-link, .adm-menu-toggle) { color: var(--sport-accent-text); }
+.adm.adm-workspace .adm-side .adm-sparta-logout { color: var(--rumi-sport-white); }
+.adm.adm-workspace .adm-side nav button { color: var(--sport-text); justify-content: space-between; }
+.adm.adm-workspace .adm-side nav button:hover:not(.on) { background: var(--sport-background); color: var(--sport-accent-text); }
+.adm.adm-workspace .adm-side nav button.on,
+.adm.adm-workspace .sport-payment-row[data-selected="true"] { background: var(--sport-surface-alt); color: var(--sport-accent-text); }
+.adm.adm-workspace .adm-side nav button.on { background: var(--sport-surface); }
+.adm-workspace .adm-side :focus-visible,
+.adm-workspace .adm-payments :focus-visible { outline: 2px solid var(--sport-accent); outline-offset: -2px; }
+
+.adm-workspace .sport-payment-journal {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-16);
+  align-items: start;
+}
+.adm-workspace .sport-payment-journal[hidden] { display: none; }
+.adm-workspace .sport-payment-journal[data-inspector="true"] {
+  grid-template-columns: minmax(0, 1fr) clamp(17rem, 24vw, 21rem);
+}
+.adm-workspace .sport-payment-summary { grid-column: 1 / -1; }
+.adm-workspace .sport-payment-summary .kpis {
+  gap: 1px;
+  margin: 0;
+  overflow: hidden;
+  background: var(--sport-border);
+  border: 1px solid var(--sport-border);
+  border-radius: var(--space-12);
+}
+.adm-workspace .sport-payment-summary .kpi { border: 0; border-radius: 0; }
+.adm-workspace .sport-payment-summary .kpi b { margin-top: 0; }
+.adm-workspace .sport-payment-summary .adm-top { margin-bottom: var(--space-16); }
+.adm-workspace .sport-payment-list,
+.adm-workspace .sport-payment-inspector,
+.adm-workspace .payment-entry {
+  min-width: 0;
+  border: 1px solid var(--sport-border);
+  border-radius: var(--space-12);
+  background: var(--sport-surface);
+  padding: var(--space-16);
+}
+.adm-workspace .sport-payment-primary-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 19rem) minmax(0, 1fr);
+  align-items: end;
+  gap: var(--space-12);
+}
+.adm-workspace .sport-payment-primary-filters .payment-month-nav {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr) 2rem;
+  align-items: end;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.adm-workspace .sport-payment-primary-filters > label,
+.adm-workspace .sport-payment-primary-filters .payment-month-nav label,
+.adm-workspace .sport-payment-mobile-sort label {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-4);
+  color: var(--sport-muted);
+  font-size: .82rem;
+}
+.adm-workspace .sport-payment-primary-filters :is(input, button),
+.adm-workspace .sport-payment-mobile-sort select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: var(--space-4) var(--space-8);
+  border: 1px solid var(--sport-border);
+  border-radius: var(--space-8);
+  background: var(--sport-background);
+  color: var(--sport-text);
+  font: inherit;
+}
+.adm-workspace .sport-payment-primary-filters .payment-month-nav button { padding-inline: 0; }
+.adm-workspace .sport-payment-list .seg { display: flex; flex-wrap: wrap; gap: var(--space-4); margin: var(--space-8) 0 0; }
+.adm-workspace .sport-payment-list .seg button { height: auto; min-height: 32px; padding: var(--space-4) var(--space-8); }
+.adm-workspace .sport-payment-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-12);
+  margin-top: var(--space-4);
+  color: var(--sport-muted);
+  font-size: .8rem;
+}
+.adm-workspace .sport-payment-tools > .admin-secondary {
+  min-height: 32px;
+  padding: var(--space-4) 0;
+  border: 0;
+  background: transparent;
+  color: var(--sport-accent-text);
+  font-size: inherit;
+}
+.adm-workspace .sport-payment-tools > details[open] { flex-basis: 100%; }
+.adm-workspace .sport-payment-tools > details > summary { width: fit-content; padding: var(--space-8) 0; color: var(--sport-accent-text); }
+.adm-workspace .sport-payment-list .admin-records { margin-block: var(--space-8); }
+.adm-workspace .sport-payment-row { cursor: pointer; padding-block: var(--space-8); }
+.adm-workspace .sport-payment-row:hover { background: var(--sport-background); }
+.adm-workspace .sport-payment-list .admin-bookings .tr > :last-child { justify-self: end; }
+.adm-workspace .sport-payment-inspector {
+  position: sticky;
+  top: var(--space-16);
+  max-height: calc(100dvh - var(--space-32));
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.adm-workspace .sport-payment-inspector header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-8);
+  padding-bottom: var(--space-12);
+  border-bottom: 1px solid var(--sport-border);
+}
+.adm-workspace .sport-payment-inspector h2 { font-size: 1.25rem; line-height: 1.2; margin: var(--space-4) 0 0; }
+.adm-workspace .sport-payment-inspector header button { flex: none; }
+.adm-workspace .sport-payment-balance {
+  display: grid;
+  gap: var(--space-4);
+  justify-items: start;
+  margin-top: var(--space-12);
+}
+.adm-workspace .sport-payment-balance strong {
+  font-size: 1.65rem;
+  font-variant-numeric: tabular-nums;
+}
+.adm-workspace .sport-payment-balance small { color: var(--sport-muted); }
+.adm-workspace .sport-payment-facts {
+  display: grid;
+  gap: var(--space-8);
+  margin-block: var(--space-12);
+}
+.adm-workspace .sport-payment-facts > span { display: grid; gap: var(--space-4); justify-items: start; }
+.adm-workspace .sport-payment-facts > span:empty { display: none; }
+.adm-workspace .sport-payment-inspector .acts {
+  display: grid;
+  gap: var(--space-4);
+  justify-content: stretch;
+  padding-top: var(--space-8);
+  border-top: 1px solid var(--sport-border);
+}
+.adm-workspace .sport-payment-inspector .acts button {
+  width: 100%;
+  min-height: 36px;
+  justify-content: center;
+  border: 1px solid var(--sport-border);
+  background: var(--sport-surface);
+  color: var(--sport-accent-text);
+}
+.adm-workspace .sport-payment-inspector .acts button:hover { background: var(--sport-surface-alt); }
+.adm-workspace .sport-payment-inspector .acts button[data-primary="true"] {
+  background: var(--sport-accent);
+  color: var(--rumi-sport-white);
+}
+.adm-workspace .sport-payment-inspector .acts button[data-primary="true"]:hover { background: var(--sport-accent-hover); }
+.adm-workspace .sport-payment-inspector .acts button[data-primary="true"]:focus-visible { outline-color: var(--rumi-sport-white); }
+.adm-workspace .sport-payment-more { margin-top: var(--space-4); border-top: 1px solid var(--sport-border); }
+.adm-workspace .sport-payment-more summary {
+  width: fit-content;
+  padding: var(--space-8) 0;
+  color: var(--sport-accent-text);
+  cursor: pointer;
+}
+.adm-workspace .sport-payment-entry-header { margin-bottom: var(--space-16); }
+.adm-workspace .sport-payment-entry-header .adm-h { margin-top: var(--space-12); }
+.adm-workspace.adm-sparta .sport-payment-entry-header > .payment-month-picker { box-sizing: border-box; width: min(280px, 100%); min-width: 0; margin-top: var(--space-8); }
+.adm-workspace.adm-sparta .payment-entry .payment-form-select { box-sizing: border-box; display: grid; align-content: start; width: 100%; min-width: 0; gap: .3rem; }
+.adm-workspace.adm-sparta .payment-entry .payment-form-select-fieldset { box-sizing: border-box; display: block; width: 100%; min-width: 0; margin: 0; padding: 0; border: 0; }
+.adm-workspace.adm-sparta .payment-entry .payment-form-select .admin-booking-select { box-sizing: border-box; width: 100%; min-width: 0; gap: .3rem; }
+.adm-workspace.adm-sparta .payment-entry .payment-form-select .admin-booking-select-label { color: var(--sport-heading); font-size: .875rem; font-weight: 400; }
+.adm-workspace.adm-sparta .payment-entry .payment-form-select .admin-booking-select-trigger { box-sizing: border-box; width: 100%; min-width: 0; height: 40px; min-height: 40px; padding: .5rem .65rem; border-color: var(--sport-border-strong); background: var(--sport-surface-alt); font-size: .875rem; }
+.adm-workspace.adm-sparta .payment-entry .payment-form-select .admin-booking-select-trigger:focus-visible { outline: 2px solid var(--sport-accent); outline-offset: 2px; }
+@media (max-width: 1050px) {
+  .adm-workspace .sport-payment-journal[data-inspector="true"] { grid-template-columns: minmax(0, 1fr); }
+  .adm-workspace .sport-payment-journal[data-inspector="true"] > :is(.sport-payment-summary, .sport-payment-list) { display: none; }
+  .adm-workspace .sport-payment-inspector { position: static; max-height: none; }
+}
+@media (max-width: 860px) {
+  .adm.adm-workspace .adm-side:not(.adm-side-open) nav { display: none; }
+  .adm-workspace .sport-payment-summary .adm-top { gap: var(--space-12); }
+  .adm-workspace .sport-payment-list .admin-bookings .sport-payment-row > :last-child { display: none; }
+}
+.adm-workspace .sport-payment-summary .kpi.kpi-red { color: var(--sport-text); background: var(--sport-surface); }
+.adm-workspace .sport-payment-summary .kpi.kpi-red :is(b, span) { color: inherit; }
+@media (max-width: 860px) {
+  .adm-workspace[data-payment-screen="true"] > .adm-side,
+  .adm-workspace[data-payment-screen="true"] .adm-payments > .admin-context { display: none; }
+}
+.adm-workspace .sport-payment-entry-header label { display: grid; width: fit-content; gap: var(--space-4); margin-top: var(--space-8); }
+.adm-workspace .sport-payment-mobile-sort { display: none; }
+@media (max-width: 860px) {
+  .adm-workspace .sport-payment-mobile-sort { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-8); }
+}
+
+@media (max-width: 640px) {
+  .adm-workspace .sport-payment-primary-filters { grid-template-columns: minmax(0, 1fr); gap: var(--space-8); }
+  .adm-workspace .sport-payment-list .admin-filter-fields > label { min-width: 0; max-width: 100%; }
+}
+
+/* Новый календарь живёт только в кабинете клуба «Спарта». */
+.adm-workspace .sport-schedule-workspace { position: relative; min-width: 0; }
+.adm-workspace .sport-schedule-controls-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin: 0 0 14px; }
+.adm-workspace .sport-schedule-mode { display: flex; flex-wrap: wrap; gap: 4px; width: fit-content; max-width: 100%; padding: 4px; border: 1px solid var(--sport-border); border-radius: 10px; background: var(--sport-surface); }
+.adm-workspace .sport-schedule-mode button { min-height: 36px; padding: 6px 13px; border: 0; border-radius: 7px; background: transparent; color: var(--sport-text); font: inherit; font-weight: 600; cursor: pointer; }
+.adm-workspace .sport-schedule-mode button.on { background: var(--sport-dark); color: #fff; }
+.adm-workspace .sport-schedule-report { margin-left: auto; }
+.adm-workspace .sport-schedule-report .admin-secondary { min-height: 42px; white-space: normal; }
+.adm-workspace .sport-schedule-content { min-width: 0; }
+.adm-workspace .sport-schedule-workspace .admin-schedule-toolbar { display: grid; justify-content: stretch; gap: 12px; margin: 0 0 14px; }
+.adm-workspace .sport-schedule-workspace .calendar-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.adm-workspace .sport-schedule-workspace .calendar-controls > span { display: flex; align-items: center; min-height: 42px; min-width: 180px; justify-content: center; color: var(--sport-heading); font: inherit; font-size: 14px; font-weight: 650; }
+.adm-workspace .sport-schedule-workspace .calendar-controls button { box-sizing: border-box; min-height: 42px; border-radius: 8px; border: 1px solid var(--sport-border); background: var(--sport-surface); color: var(--sport-text); font: inherit; font-size: 14px; }
+.adm-workspace .sport-schedule-workspace .calendar-controls .rumi-date-picker { min-width: 180px; }
+.adm-workspace .sport-schedule-workspace .calendar-controls .rumi-date-picker-trigger { width: 100%; min-height: 42px; }
+.adm .sport-schedule-filters,.adm .sport-schedule-regular-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; }
+.adm .sport-schedule-field-select { position: relative; min-width: 0; }
+.adm .sport-schedule-form-value { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+.adm .sport-schedule-form-value:invalid { outline: none; }
+.adm .admin-booking-select { display: grid; min-width: min(190px, 100%); gap: 4px; }
+.adm .admin-booking-select-label { color: var(--sport-muted); font-size: 13px; font-weight: 600; }
+.adm .admin-booking-select-trigger { display: flex; min-width: 0; min-height: 42px; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 11px; border: 1px solid var(--sport-border); border-radius: 8px; background: var(--sport-surface); color: var(--sport-text); font: inherit; text-align: left; cursor: pointer; }
+.adm .admin-booking-select-trigger > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.adm .admin-booking-select-chevron { color: var(--sport-muted); }
+.adm .admin-booking-select-menu { position: absolute; z-index: 35; inset: calc(100% + 4px) 0 auto; max-height: min(280px, 50vh); overflow: auto; padding: 5px; border: 1px solid var(--sport-border); border-radius: 9px; background: var(--sport-surface); box-shadow: 0 12px 30px #15233b24; }
+.adm .admin-booking-select-option { display: flex; width: 100%; min-height: 38px; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--sport-text); font: inherit; text-align: left; cursor: pointer; }
+.adm .admin-booking-select-option[aria-selected="true"] { background: var(--sport-dark); color: #fff; }
+.adm .admin-booking-select-option:focus-visible { outline: 2px solid #2452d8; outline-offset: -2px; }
+.adm-workspace .sport-schedule-workspace .admin-schedule-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; margin: 0 0 10px; }
+.adm-workspace .sport-schedule-workspace .admin-schedule-days button { min-width: 0; min-height: 42px; padding: 4px; border-radius: 8px; }
+.adm-workspace .sport-schedule-workspace .admin-schedule-week.sport-schedule-week { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+.adm-workspace .sport-schedule-workspace .admin-schedule-week.sport-schedule-day { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.adm-workspace .sport-schedule-workspace:has(.sport-schedule-inspector:not(.is-mobile)) > :not(.sport-schedule-inspector) { margin-right: 410px; }
+.adm-workspace .sport-schedule-workspace .admin-schedule-week .week-day { min-width: 0; border-radius: 10px; overflow: hidden; }
+.adm-workspace .sport-schedule-workspace .admin-schedule-week.sport-schedule-day .week-day { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 255px), 1fr)); align-content: start; gap: 8px; min-height: 0; padding-bottom: 10px; }
+.adm-workspace .sport-schedule-workspace .admin-schedule-week.sport-schedule-day .week-day-head,.adm-workspace .sport-schedule-workspace .admin-schedule-week.sport-schedule-day .week-empty { grid-column: 1 / -1; }
+.adm-workspace .sport-schedule-workspace .week-day-head { min-height: 44px; padding: 8px 6px; gap: 3px; justify-content: center; text-align: center; }
+.adm-workspace .sport-schedule-workspace .week-day-head strong { font-size: 12px; }
+.adm-workspace .sport-schedule-workspace .week-day-head span { width: 100%; margin: 0; }
+.adm-workspace .sport-schedule-workspace .week-class { min-width: 0; margin: 4px; padding: 7px; border-left: 3px solid var(--sport-accent); border-radius: 7px; overflow-wrap: anywhere; }
+.adm-workspace .sport-schedule-workspace .week-class > :is(b, strong, span, small) { min-width: 0; }
+.adm-workspace .sport-schedule-workspace .week-class button { max-width: 100%; text-align: left; overflow-wrap: anywhere; }
+.adm-workspace .sport-schedule-workspace .week-class .sport-schedule-class-name { order: 0; font-size: 16px; line-height: 1.25; }
+.adm-workspace .sport-schedule-workspace .week-class .sport-schedule-class-status { order: 1; width: fit-content; padding: 3px 7px; border-radius: 99px; background: #fff9; color: var(--sport-text); font-weight: 650; }
+.adm-workspace .sport-schedule-workspace .week-class .sport-schedule-class-time { order: 2; color: var(--sport-heading); font-size: 21px; line-height: 1.15; }
+.adm-workspace .sport-schedule-workspace .week-class .sport-schedule-class-date { order: 3; color: var(--sport-text); font-size: 14px; }
+.adm-workspace .sport-schedule-workspace .week-class .sport-schedule-class-coach { order: 4; color: var(--sport-text); font-size: 13px; }
+.adm-workspace .sport-schedule-workspace .week-class .sport-schedule-class-gym { order: 5; color: var(--sport-text); font-size: 13px; }
+.adm-workspace .sport-schedule-workspace .week-class small:not(.sport-schedule-class-status) { order: 6; padding-top: 5px; border-top: 1px solid #0002; color: var(--sport-text); font-size: 13px; }
+.adm-workspace .sport-schedule-workspace .week-class > button { order: 7; }
+.adm-workspace .sport-schedule-workspace .week-class > form { order: 8; display: grid; min-width: 0; gap: 8px; }
+.adm-workspace .sport-schedule-workspace .week-class > form label { display: grid; gap: 4px; }
+.adm-workspace .sport-schedule-workspace .week-class > form input { box-sizing: border-box; min-height: 40px; max-width: 100%; padding: 8px; border: 1px solid var(--sport-border); border-radius: 7px; background: var(--sport-surface); color: var(--sport-text); font: inherit; }
+.adm-workspace .sport-schedule-workspace .week-class-off { opacity: .62; border-left-color: var(--sport-border-strong); }
+.adm-workspace .sport-schedule-workspace .week-empty { padding: 8px 4px; text-align: center; color: var(--sport-muted); font-size: 11px; }
+.adm-workspace .sport-schedule-regular > header { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 12px; margin: 0 0 14px; }
+.adm-workspace .sport-schedule-regular > header .admin-hint { margin: 6px 0 0; }
+.adm-workspace .sport-schedule-inspector:not(.is-mobile) { position: fixed; z-index: 20; top: 126px; right: 24px; box-sizing: border-box; width: min(390px, calc(100vw - 280px)); max-height: calc(100dvh - 150px); overflow: auto; overscroll-behavior: contain; border: 1px solid var(--sport-border); border-radius: 14px; background: var(--sport-surface); box-shadow: 0 16px 48px #13223b24; }
+.adm-workspace .sport-schedule-inspector > header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 16px; border-bottom: 1px solid var(--sport-border); }
+.adm-workspace .sport-schedule-inspector > header h2 { margin: 0; color: var(--sport-heading); font-size: 18px; }
+.adm-workspace .sport-schedule-inspector-body { padding: 16px; }
+.adm-workspace .sport-schedule-inspector-body > p { margin: 0 0 10px; }
+.adm-workspace .sport-schedule-detail-heading { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 8px; }
+.adm-workspace .sport-schedule-detail-heading h3 { margin: 0; color: var(--sport-heading); font-size: 20px; }
+.adm-workspace .sport-schedule-detail-heading > span { padding: 4px 8px; border-radius: 99px; background: var(--sport-background); font-size: 12px; font-weight: 650; }
+.adm-workspace .sport-schedule-detail-time { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; color: var(--sport-heading); font-size: 22px; font-weight: 700; }
+.adm-workspace .sport-schedule-detail-time span { color: var(--sport-muted); font-size: 14px; font-weight: 500; }
+.adm-workspace .sport-schedule-detail-meta { display: grid; gap: 8px; margin: 0 0 16px; }
+.adm-workspace .sport-schedule-detail-meta > div { display: grid; grid-template-columns: 90px minmax(0,1fr); gap: 10px; }
+.adm-workspace .sport-schedule-detail-meta dt { color: var(--sport-muted); font-size: 13px; }
+.adm-workspace .sport-schedule-detail-meta dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.adm-workspace .sport-schedule-inspector .admin-schedule-detail-list { padding: 0; list-style: none; }
+.adm-workspace .sport-schedule-inspector .admin-schedule-detail-list > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px; padding: 12px 0; border-top: 1px solid var(--sport-border); }
+.adm-workspace .sport-schedule-inspector .admin-schedule-detail-list .admin-form-actions { grid-column: 1 / -1; }
+.adm-workspace .sport-schedule-workspace :is(button, a, select):focus-visible { outline: 3px solid #2452d8; outline-offset: 2px; }
+@media (max-width: 1050px) {
+  .adm-workspace .sport-schedule-workspace .admin-schedule-week.sport-schedule-week { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .adm-workspace .sport-schedule-inspector:not(.is-mobile) { right: 16px; width: min(380px, calc(100vw - 260px)); }
+}
+@media (max-width: 600px) {
+  .adm-workspace .sport-schedule-controls-row { align-items: stretch; }
+  .adm-workspace .sport-schedule-mode { width: 100%; justify-content: stretch; }
+  .adm-workspace .sport-schedule-mode button { flex: 1 1 auto; padding-inline: 8px; }
+  .adm-workspace .sport-schedule-report { margin-left: 0; }
+  .adm-workspace .sport-schedule-report .admin-secondary { width: 100%; }
+  .adm-workspace .sport-schedule-workspace .calendar-controls { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); align-items: stretch; gap: 6px; }
+  .adm-workspace .sport-schedule-workspace .calendar-controls .rumi-date-picker { grid-column: 1 / -1; grid-row: 1; min-width: 0; width: 100%; }
+  .adm-workspace .sport-schedule-workspace .calendar-controls > button[aria-label^="Предыдущий"] { grid-column: 1; grid-row: 2; }
+  .adm-workspace .sport-schedule-workspace .calendar-controls > button[aria-label^="Следующий"] { grid-column: 2; grid-row: 2; }
+  .adm-workspace .sport-schedule-workspace .calendar-controls > .sport-schedule-today { grid-column: 3 / 5; grid-row: 2; }
+  .adm-workspace .sport-schedule-filters { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .adm-workspace .sport-schedule-field-select,.adm-workspace .admin-booking-select { min-width: 0; width: 100%; }
+  .adm-workspace .sport-schedule-workspace .admin-schedule-week.sport-schedule-day .week-day { grid-template-columns: minmax(0,1fr); }
+}
+@media (min-width: 1051px) and (max-width: 1250px) {
+  .adm-workspace .sport-schedule-workspace:has(.sport-schedule-inspector:not(.is-mobile)) > :not(.sport-schedule-inspector) { margin-right: 350px; }
+  .adm-workspace .sport-schedule-inspector:not(.is-mobile) { right: 16px; width: min(330px, calc(100vw - 280px)); }
+}
+@media (max-width: 1050px) {
+  .adm-workspace .sport-schedule-workspace .admin-schedule-week.sport-schedule-week { grid-template-columns: minmax(0, 1fr); }
+  .adm-workspace .sport-schedule-workspace .admin-schedule-week.sport-schedule-day .week-day:not(.admin-schedule-selected) { display: none; }
+  .adm-workspace .sport-schedule-workspace .admin-schedule-days { display: none; }
+  .adm-workspace .sport-schedule-inspector.is-mobile { position: fixed; z-index: 50; inset: 0; display: flex; flex-direction: column; width: 100%; max-height: 100dvh; overflow: auto; border: 0; border-radius: 0; background: var(--sport-background); }
+  .adm-workspace .sport-schedule-inspector.is-mobile > header { position: sticky; top: 0; z-index: 1; background: var(--sport-surface); }
+  .adm-workspace .sport-schedule-inspector.is-mobile .sport-schedule-inspector-body { flex: 1; }
+}
+
+/* The visits journal stays scoped to the Sparta business workspace. */
+.adm-workspace .sport-visits-workspace { min-width: 0; max-width: 1180px; }
+.adm-workspace .sport-visits-heading { display: flex; align-items: start; justify-content: space-between; gap: var(--space-16); margin-bottom: var(--space-16); }
+.adm-workspace .sport-visits-heading .adm-h { margin: 0; }
+.adm-workspace .sport-visits-heading .admin-hint { margin: var(--space-4) 0 0; }
+.adm-workspace .sport-visits-periods { display: flex; flex-wrap: wrap; gap: var(--space-4); width: fit-content; max-width: 100%; margin-bottom: var(--space-16); padding: var(--space-4); border: 1px solid var(--sport-border); border-radius: 10px; background: var(--sport-surface); }
+.adm-workspace .sport-visits-periods button { min-height: 38px; padding: var(--space-8) var(--space-12); border: 0; border-radius: 7px; background: transparent; color: var(--sport-text); font: inherit; font-weight: 600; cursor: pointer; }
+.adm-workspace .sport-visits-periods button.on { background: var(--sport-dark); color: var(--rumi-sport-white); }
+.adm-workspace .sport-visits-filters { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-8) var(--space-16); margin-bottom: var(--space-24); }
+.adm-workspace .sport-visits-filters label { display: grid; min-width: 0; gap: var(--space-4); color: var(--sport-muted); font-weight: 600; }
+.adm-workspace .sport-visits-filters input,
+.adm-workspace .sport-visits-filters select { box-sizing: border-box; min-height: 40px; max-width: 100%; padding: var(--space-8); border: 1px solid var(--sport-border); border-radius: 8px; background: var(--sport-surface); color: var(--sport-text); font: inherit; }
+.adm-workspace .sport-visits-filters input[type="search"] { width: 190px; }
+.adm-workspace .sport-visits-filters select { min-width: 150px; }
+.adm-workspace .sport-visits-workspace :is(button, input, select):focus-visible { outline: 3px solid var(--sport-accent); outline-offset: 2px; }
+.adm-workspace .sport-visits-groups { display: grid; gap: var(--space-24); }
+.adm-workspace .sport-visits-day { min-width: 0; }
+.adm-workspace .sport-visits-day h2 { margin: 0; padding: 0 0 var(--space-8); border-bottom: 1px solid var(--sport-border); color: var(--sport-heading); font-size: var(--text-16); text-transform: capitalize; }
+.adm-workspace .sport-visits-list { display: grid; }
+.adm-workspace .sport-visit-row { display: grid; grid-template-columns: minmax(150px, 1.4fr) minmax(100px, .55fr) minmax(140px, 1fr) minmax(140px, 1fr); align-items: center; gap: var(--space-8) var(--space-16); min-width: 0; padding: var(--space-12) var(--space-8); border-bottom: 1px solid var(--sport-border); }
+.adm-workspace .sport-visit-row > * { min-width: 0; overflow-wrap: anywhere; }
+.adm-workspace .sport-visit-row strong { color: var(--sport-heading); font-weight: 650; }
+.adm-workspace .sport-visit-row time { color: var(--sport-muted); font-variant-numeric: tabular-nums; }
+.adm-workspace .sport-visits-pagination { justify-content: flex-start; gap: var(--space-12); }
+@media (max-width: 860px) {
+  .adm-workspace .sport-visits-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .adm-workspace .sport-visits-filters label { min-width: 0; }
+  .adm-workspace .sport-visits-filters input,
+  .adm-workspace .sport-visits-filters select,
+  .adm-workspace .sport-visits-filters input[type="search"] { width: 100%; min-width: 0; }
+}
+@media (max-width: 650px) {
+  .adm-workspace .sport-visit-row { grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-4) var(--space-8); padding-inline: 0; }
+  .adm-workspace .sport-visit-row strong { grid-column: 1; }
+  .adm-workspace .sport-visit-row time { grid-column: 2; grid-row: 1; text-align: right; }
+  .adm-workspace .sport-visit-row > span { grid-column: 1 / -1; }
+}
+@media (max-width: 480px) {
+  .adm-workspace .sport-visits-periods { display: grid; grid-template-columns: 1fr; width: 100%; }
+  .adm-workspace .sport-visits-periods button { text-align: left; }
+  .adm-workspace .sport-visits-filters { grid-template-columns: minmax(0, 1fr); }
+  .adm-workspace .sport-visits-pagination { justify-content: space-between; gap: var(--space-4); }
+}
+
+/* Booking workspace refinements are intentionally scoped to the Sparta workspace. */
+.adm-workspace.adm-sparta .admin-booking-queue-hint { box-sizing: border-box; margin: 10px 0 8px; padding: 9px 12px; border: 1px solid var(--sport-border); border-radius: 9px; background: var(--sport-surface); font-size: 13px; }
+.adm-workspace.adm-sparta .admin-column-options.is-workspace { margin: 10px 0; }
+.adm-workspace.adm-sparta .admin-column-options.is-workspace[open] { position: relative; z-index: 4; }
+.adm-workspace.adm-sparta .admin-column-options.is-workspace > summary { width: fit-content; padding: 7px 10px; border: 1px solid var(--sport-border); border-radius: 8px; background: var(--sport-surface); color: var(--sport-accent-text); font-size: 13px; font-weight: 600; }
+.adm-workspace.adm-sparta .admin-column-options-panel { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; width: fit-content; max-width: 100%; margin-top: 6px; padding: 12px; border: 1px solid var(--sport-border); border-radius: 10px; background: var(--sport-surface); box-shadow: 0 8px 24px rgb(22 35 56 / 10%); }
+.adm-workspace.adm-sparta .admin-column-options-panel label { display: inline-flex; align-items: center; gap: 7px; color: var(--sport-text); font-size: 13px; }
+.adm-workspace.adm-sparta .admin-column-options-panel input[type="checkbox"] { accent-color: var(--sport-accent); }
+.adm-workspace.adm-sparta .admin-column-options-panel button { min-height: 34px; padding: 5px 9px; }
+.adm-workspace.adm-sparta .admin-bookings { --booking-grid: minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 1.12fr) minmax(0, .9fr) minmax(190px, 1.35fr); }
+.adm-workspace.adm-sparta .admin-bookings > .tr { grid-template-columns: var(--booking-grid); align-items: start; }
+.adm-workspace.adm-sparta .admin-bookings > .tr.th { align-items: center; }
+.adm-workspace.adm-sparta .admin-bookings > .admin-booking-group-title { grid-column: 1 / -1; padding-inline: 12px; }
+.adm-workspace.adm-sparta .admin-bookings[data-hide-second="true"] { --booking-grid: minmax(0, 1.2fr) minmax(0, 1.05fr) minmax(0, .9fr) minmax(190px, 1.3fr); }
+.adm-workspace.adm-sparta .admin-bookings[data-hide-third="true"] { --booking-grid: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, .9fr) minmax(190px, 1.3fr); }
+.adm-workspace.adm-sparta .admin-bookings[data-hide-second="true"][data-hide-third="true"] { --booking-grid: minmax(0, 1.25fr) minmax(0, .9fr) minmax(190px, 1.35fr); }
+.adm-workspace.adm-sparta .adm-booking-filters { display: grid; grid-template-columns: minmax(220px, 1.5fr) minmax(145px, 1fr) minmax(145px, 1fr) auto; align-items: end; gap: 10px; }
+.adm-workspace.adm-sparta .adm-booking-filters > label,
+.adm-workspace.adm-sparta .adm-booking-filters > .admin-booking-select { min-width: 0; }
+.adm-workspace.adm-sparta .adm-booking-filters > .admin-extra-filters,
+.adm-workspace.adm-sparta .adm-booking-filters > .admin-extra-filters[open] { grid-column: 1 / -1; width: 100%; }
+.adm-workspace.adm-sparta .admin-filter-fields { display: grid; grid-template-columns: repeat(4, minmax(140px, 1fr)); align-items: end; gap: 10px; padding: 10px 0 2px; }
+.adm-workspace.adm-sparta .admin-filter-fields > label { min-width: 0; gap: 4px; color: var(--sport-muted); font-size: 12px; font-weight: 600; }
+.adm-workspace.adm-sparta .admin-filter-fields > label > input:not([type="checkbox"]) { box-sizing: border-box; width: 100%; height: 38px; min-height: 38px; margin: 0; }
+.adm-workspace.adm-sparta .admin-filter-fields > .admin-booking-date-filter .rumi-date-picker-trigger { box-sizing: border-box; width: 100%; height: 38px; min-height: 38px; justify-content: space-between; padding-block: 6px; }
+.adm-workspace.adm-sparta .admin-filter-fields .admin-booking-select-trigger { height: 38px; min-height: 38px; }
+.adm-workspace.adm-sparta .admin-filter-fields > label:has(> input[type="checkbox"]) { grid-column: 1 / -1; justify-self: start; min-height: 36px; }
+.adm-workspace.adm-sparta .admin-filter-fields > label > input[type="checkbox"] { accent-color: var(--sport-accent); }
+.adm-workspace.adm-sparta .admin-booking-select { position: relative; display: grid; min-width: 0; gap: 3px; color: var(--sport-muted); font-size: 12px; font-weight: 600; }
+.adm-workspace.adm-sparta .admin-booking-select-trigger { display: flex; align-items: center; justify-content: space-between; gap: 10px; box-sizing: border-box; width: 100%; min-width: 0; height: 36px; padding: 0 10px; border: 1px solid var(--sport-border); border-radius: 8px; background: var(--sport-surface); color: var(--sport-text); font: 400 13px/1.2 var(--font-body); text-align: left; cursor: pointer; }
+.adm-workspace.adm-sparta .admin-booking-select-trigger:focus-visible,
+.adm-workspace.adm-sparta .admin-booking-select-option:focus-visible { outline: 2px solid var(--sport-accent); outline-offset: 2px; }
+.adm-workspace.adm-sparta .admin-booking-select-trigger:hover { border-color: var(--sport-border-strong); }
+.adm-workspace.adm-sparta .admin-booking-select-trigger > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.adm-workspace.adm-sparta .admin-booking-select-chevron { color: var(--sport-muted); font-size: 16px; }
+.adm-workspace.adm-sparta .admin-booking-select-menu { position: absolute; top: calc(100% + 5px); right: 0; left: 0; z-index: 30; max-height: min(280px, 45vh); overflow: auto; padding: 4px; border: 1px solid var(--sport-border); border-radius: 9px; background: var(--sport-surface); box-shadow: 0 12px 30px rgb(22 35 56 / 16%); }
+.adm-workspace.adm-sparta .admin-booking-select-option { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 36px; padding: 7px 9px; border: 0; border-radius: 6px; background: transparent; color: var(--sport-text); font: 400 13px/1.25 var(--font-body); text-align: left; cursor: pointer; }
+.adm-workspace.adm-sparta .admin-booking-select-option:hover,
+.adm-workspace.adm-sparta .admin-booking-select-option[aria-selected="true"] { background: var(--sport-background); color: var(--sport-accent-text); }
+.adm-workspace.adm-sparta .admin-booking-detail { display: grid; gap: 10px; }
+.adm-workspace.adm-sparta .admin-booking-detail-section { padding: 11px 12px; border: 1px solid var(--sport-border); border-radius: 9px; background: var(--sport-background); }
+.adm-workspace.adm-sparta .admin-booking-detail-section h3 { margin: 0 0 6px; color: var(--sport-muted); font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.adm-workspace.adm-sparta .admin-booking-detail-section p { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
+.adm-workspace.adm-sparta .admin-booking-detail-section p + p { margin-top: 4px; }
+.adm-workspace.adm-sparta .admin-booking-detail-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
+.adm-workspace.adm-sparta .admin-booking-detail-actions > button,
+.adm-workspace.adm-sparta .admin-booking-secondary-actions > button,
+.adm-workspace.adm-sparta .admin-booking-danger-actions > button { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 8px 12px; font-size: 13px; line-height: 1.25; white-space: normal; }
+.adm-workspace.adm-sparta .admin-booking-secondary-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.adm-workspace.adm-sparta .admin-booking-danger-actions { display: flex; flex: 1 0 100%; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 0; padding: 9px 0 0; border: 0; border-top: 1px solid var(--sport-border); border-radius: 0; background: transparent; }
+.adm-workspace.adm-sparta .admin-booking-danger-actions > strong { color: var(--sport-muted); font-size: 12px; font-weight: 600; }
+.adm-workspace.adm-sparta .admin-booking-detail .booking-action-primary { min-height: 40px; padding: 8px 12px; }
+.adm-workspace.adm-sparta .admin-booking-cancellation-note { margin: 0; padding: 10px 12px; border-left: 3px solid var(--sport-border-strong); background: var(--sport-background); }
+
+@media (min-width: 701px) and (max-width: 1100px) {
+  .adm-workspace.adm-sparta .admin-bookings > .tr:not(.th) { grid-template-columns: var(--booking-grid); gap: 8px; padding: 10px; }
+  .adm-workspace.adm-sparta .admin-bookings > .tr.th { display: grid; grid-template-columns: var(--booking-grid); gap: 8px; padding-inline: 10px; }
+  .adm-workspace.adm-sparta .admin-bookings .acts { grid-column: auto; justify-content: flex-start; }
+  .adm-workspace.adm-sparta .adm-booking-filters { grid-template-columns: minmax(180px, 1.4fr) minmax(135px, 1fr) minmax(135px, 1fr) auto; }
+}
+@media (max-width: 700px) {
+  .adm-workspace.adm-sparta .adm-booking-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .adm-workspace.adm-sparta .adm-booking-filters > label:first-child { grid-column: 1 / -1; }
+  .adm-workspace.adm-sparta .adm-booking-filters > .admin-secondary { grid-column: 1 / -1; justify-self: start; }
+  .adm-workspace.adm-sparta .admin-filter-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .adm-workspace.adm-sparta .admin-column-options-panel { width: auto; }
+  .adm-workspace.adm-sparta .admin-booking-detail-actions { align-items: center; }
+  .adm-workspace.adm-sparta .admin-booking-detail-actions > button,
+  .adm-workspace.adm-sparta .admin-booking-secondary-actions > button { flex: 0 1 auto; max-width: 100%; }
+  .adm-workspace.adm-sparta .admin-booking-danger-actions { width: 100%; margin-left: 0; }
+}
+@media (max-width: 420px) {
+  .adm-workspace.adm-sparta .adm-booking-filters { grid-template-columns: minmax(0, 1fr); }
+  .adm-workspace.adm-sparta .adm-booking-filters > label:first-child,
+  .adm-workspace.adm-sparta .adm-booking-filters > .admin-secondary { grid-column: auto; }
+  .adm-workspace.adm-sparta .admin-filter-fields { grid-template-columns: minmax(0, 1fr); }
+  .adm-workspace.adm-sparta .admin-filter-fields > label:has(> input[type="checkbox"]) { grid-column: auto; }
+}
+
+/* Фильтры, список залов и карточка посещения принадлежат журналу. */
+.adm-workspace .sport-visits-filters > label,
+.adm-workspace .sport-visits-gym-field { align-content: start; gap: var(--space-4); color: var(--sport-muted); font-weight: 600; }
+.adm-workspace .sport-visits-filters input[type="search"],
+.adm-workspace .sport-visits-gym-trigger { box-sizing: border-box; height: 42px; min-height: 42px; border: 1px solid var(--sport-border); border-radius: 8px; background: var(--sport-surface); color: var(--sport-text); font: inherit; }
+.adm-workspace .sport-visits-gym-field { display: grid; min-width: 0; }
+.adm-workspace .sport-visits-date-field { display: grid; width: 158px; min-width: 0; align-content: start; gap: var(--space-4); color: var(--sport-muted); font-weight: 600; }
+.adm-workspace .sport-visits-date-field .rumi-date-picker,
+.adm-workspace .sport-visits-date-field .rumi-date-picker-trigger { width: 100%; min-width: 0; }
+.adm-workspace .sport-visits-date-field .rumi-date-picker-trigger { justify-content: space-between; text-align: left; }
+.adm-workspace .sport-visits-filters > .admin-secondary { box-sizing: border-box; height: 42px; min-height: 42px; align-self: end; justify-self: start; }
+.adm-workspace .sport-visits-gym-picker { position: relative; min-width: 0; }
+.adm-workspace .sport-visits-gym-trigger { display: flex; width: 190px; max-width: 100%; align-items: center; justify-content: space-between; gap: var(--space-8); padding: 0 var(--space-8); text-align: left; cursor: pointer; }
+.adm-workspace .sport-visits-gym-trigger > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.adm-workspace .sport-visits-gym-chevron { flex: none; color: var(--sport-muted); font-size: 18px; line-height: 1; }
+.adm-workspace .sport-visits-gym-list { position: absolute; z-index: 40; top: calc(100% + var(--space-4)); left: 0; width: max(100%, 220px); max-width: min(320px, calc(100vw - 32px)); max-height: min(320px, 55vh); overflow: auto; overscroll-behavior: contain; padding: var(--space-4); border: 1px solid var(--sport-border); border-radius: 10px; background: var(--sport-surface); box-shadow: 0 12px 32px #13223b24; }
+.adm-workspace .sport-visits-gym-list[hidden] { display: none; }
+.adm-workspace .sport-visits-gym-option { display: flex; min-height: 44px; align-items: center; justify-content: space-between; gap: var(--space-12); padding: var(--space-8) var(--space-12); border-radius: 7px; color: var(--sport-text); font-weight: 500; cursor: pointer; }
+.adm-workspace .sport-visits-gym-option[data-active="true"],
+.adm-workspace .sport-visits-gym-option:hover { background: var(--sport-surface-alt); color: var(--sport-accent-text); }
+.adm-workspace .sport-visits-gym-option[aria-selected="true"] { font-weight: 700; }
+.adm-workspace .sport-visits-gym-trigger:focus-visible,
+.adm-workspace .sport-visits-gym-option:focus-visible { outline: 3px solid var(--sport-accent); outline-offset: 2px; }
+.adm-workspace .sport-visits-body { min-width: 0; }
+.adm-workspace .sport-visits-body.has-inspector { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 360px); align-items: start; gap: var(--space-24); }
+.adm-workspace .sport-visits-results { min-width: 0; }
+.adm-workspace .sport-visit-row { box-sizing: border-box; width: 100%; border: 0; border-bottom: 1px solid var(--sport-border); background: transparent; color: var(--sport-text); font: inherit; text-align: left; cursor: pointer; }
+.adm-workspace .sport-visit-row:hover { background: var(--sport-surface); }
+.adm-workspace .sport-visit-row:focus-visible { position: relative; z-index: 1; outline: 3px solid var(--sport-accent); outline-offset: -3px; }
+.adm-workspace .sport-visits-inspector { position: sticky; top: var(--space-16); min-width: 0; overflow: hidden; border: 1px solid var(--sport-border); border-radius: 12px; background: var(--sport-surface); box-shadow: 0 8px 24px #13223b14; }
+.adm-workspace .sport-visits-inspector > header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-8); padding: var(--space-12) var(--space-16); border-bottom: 1px solid var(--sport-border); }
+.adm-workspace .sport-visits-inspector-body { padding: var(--space-16); }
+.adm-workspace .sport-visits-inspector-body h2 { margin: 0 0 var(--space-16); color: var(--sport-heading); font-size: var(--text-20); }
+.adm-workspace .sport-visits-inspector-body h2:focus { outline: none; }
+.adm-workspace .sport-visits-inspector-body dl { display: grid; gap: var(--space-12); margin: 0; }
+.adm-workspace .sport-visits-inspector-body dl > div { min-width: 0; padding-bottom: var(--space-12); border-bottom: 1px solid var(--sport-border); }
+.adm-workspace .sport-visits-inspector-body dt { margin-bottom: var(--space-4); color: var(--sport-muted); font-size: var(--text-12); font-weight: 600; }
+.adm-workspace .sport-visits-inspector-body dd { margin: 0; color: var(--sport-text); overflow-wrap: anywhere; }
+.adm-workspace .sport-visits-inspector-body .admin-hint { margin: var(--space-16) 0 0; }
+@media (max-width: 1200px) {
+  .adm-workspace .sport-visits-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .adm-workspace .sport-visits-filters > label { min-width: 0; }
+  .adm-workspace .sport-visits-filters input[type="search"],
+  .adm-workspace .sport-visits-date-field,
+  .adm-workspace .sport-visits-gym-trigger { width: 100%; min-width: 0; }
+  .adm-workspace .sport-visits-gym-list { width: 100%; }
+}
+@media (max-width: 600px) {
+  .adm-workspace .sport-visits-body.has-inspector { display: block; }
+  .adm-workspace .sport-visits-inspector.is-mobile { position: fixed; z-index: 80; inset: 0; display: flex; flex-direction: column; width: 100%; max-height: 100dvh; overflow: auto; overscroll-behavior: contain; padding-bottom: env(safe-area-inset-bottom); border: 0; border-radius: 0; background: var(--sport-background); box-shadow: none; }
+  .adm-workspace .sport-visits-inspector.is-mobile > header { position: sticky; top: 0; z-index: 1; justify-content: flex-start; min-height: 56px; padding-top: max(var(--space-8), env(safe-area-inset-top)); background: var(--sport-surface); }
+  .adm-workspace .sport-visits-inspector.is-mobile .sport-visits-inspector-body { flex: 1; padding: var(--space-24) var(--space-16); }
+  .adm-workspace .sport-visits-inspector.is-mobile .sport-visits-inspector-body h2 { font-size: var(--text-24); }
+}
+/* Payments journal refinements are scoped to the Sparta workspace. */
+.adm-workspace.adm-sparta .sport-payment-list .admin-extra-filters[open] { width: 100%; }
+.adm-workspace.adm-sparta .sport-payment-list .admin-extra-filters > summary,
+.adm-workspace.adm-sparta .sport-payment-tools > details > summary {
+  min-height: 38px;
+  padding: 8px 10px;
+  border: 1px solid var(--sport-border);
+  border-radius: 8px;
+  background: var(--sport-surface);
+  color: var(--sport-accent-text);
+  font-size: 13px;
+  font-weight: 650;
+}
+.adm-workspace.adm-sparta .sport-payment-list .admin-filter-fields {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--space-12);
+  padding: var(--space-12) 0 var(--space-4);
+}
+.adm-workspace.adm-sparta .sport-payment-list .admin-filter-fields > label,
+.adm-workspace.adm-sparta .sport-payment-list .admin-filter-fields > .admin-booking-select {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  gap: var(--space-4);
+  color: var(--sport-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.adm-workspace.adm-sparta .sport-payment-list .admin-filter-fields > label > input,
+.adm-workspace.adm-sparta .sport-payment-list .admin-filter-fields .admin-booking-select-trigger {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  min-height: 40px;
+  margin: 0;
+  border: 1px solid var(--sport-border);
+  border-radius: 8px;
+  background: var(--sport-surface);
+  color: var(--sport-text);
+  font: 400 14px/1.2 var(--font-body);
+}
+.adm-workspace.adm-sparta .sport-payment-tools { gap: var(--space-8) var(--space-12); font-size: 13px; }
+.adm-workspace.adm-sparta .admin-column-options.is-workspace > summary { min-height: 38px; }
+.adm-workspace.adm-sparta .admin-column-options-panel { align-items: stretch; gap: 8px; padding: 12px; }
+.adm-workspace.adm-sparta .admin-column-options-panel label { min-height: 38px; padding: 7px 10px; border: 1px solid var(--sport-border); border-radius: 8px; background: var(--sport-background); font-size: 14px; cursor: pointer; }
+.adm-workspace.adm-sparta .admin-column-options-panel input[type="checkbox"] { width: 17px; height: 17px; margin: 0; }
+.adm-workspace.adm-sparta .admin-column-options-panel button { min-height: 38px; padding-inline: 12px; }
+.adm-workspace.adm-sparta .sport-payment-status-filters { margin: var(--space-12) 0; }
+.adm-workspace.adm-sparta .sport-payment-list .seg { gap: 7px; margin-top: 0; }
+.adm-workspace.adm-sparta .sport-payment-list .seg button {
+  min-height: 42px;
+  padding: 8px 12px;
+  border: 1px solid var(--sport-border);
+  border-radius: 9px;
+  background: var(--sport-surface);
+  color: var(--sport-text);
+  font: 600 14px/1.25 var(--font-body);
+}
+.adm-workspace.adm-sparta .sport-payment-list .seg button[aria-pressed="true"] {
+  border-color: var(--sport-dark);
+  background: var(--sport-dark);
+  color: var(--rumi-sport-white);
+}
+.adm-workspace.adm-sparta .sport-payment-list .seg button:focus-visible { outline: 2px solid var(--sport-accent); outline-offset: 2px; }
+.adm-workspace.adm-sparta .payment-month-picker { position: relative; display: grid; min-width: 0; gap: var(--space-4); color: var(--sport-muted); font-size: 12px; font-weight: 600; }
+.adm-workspace.adm-sparta .payment-month-picker-controls { display: grid; grid-template-columns: 40px minmax(0, 1fr) 40px; gap: var(--space-4); }
+.adm-workspace.adm-sparta .payment-month-picker-controls > button { box-sizing: border-box; min-width: 0; min-height: 40px; border: 1px solid var(--sport-border); border-radius: 8px; background: var(--sport-surface); color: var(--sport-text); font: inherit; cursor: pointer; }
+.adm-workspace.adm-sparta .payment-month-picker-trigger { display: flex; align-items: center; justify-content: space-between; gap: var(--space-8); padding-inline: 10px; font-weight: 650 !important; }
+.adm-workspace.adm-sparta .payment-month-picker-popover { position: absolute; z-index: 36; top: calc(100% + 6px); left: 44px; width: min(320px, calc(100vw - 72px)); padding: 12px; border: 1px solid var(--sport-border); border-radius: 12px; background: var(--sport-surface); box-shadow: 0 14px 36px rgb(22 35 56 / 18%); color: var(--sport-text); }
+.adm-workspace.adm-sparta .payment-month-picker-year { display: grid; grid-template-columns: 40px 1fr 40px; align-items: center; gap: 8px; margin-bottom: 10px; text-align: center; }
+.adm-workspace.adm-sparta .payment-month-picker-year button { min-height: 38px; border: 1px solid var(--sport-border); border-radius: 8px; background: var(--sport-background); color: var(--sport-text); font: inherit; cursor: pointer; }
+.adm-workspace.adm-sparta .payment-month-picker-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.adm-workspace.adm-sparta .payment-month-picker-grid button { box-sizing: border-box; min-width: 0; min-height: 40px; padding: 6px 4px; border: 1px solid transparent; border-radius: 8px; background: var(--sport-background); color: var(--sport-text); font: 500 13px/1.2 var(--font-body); cursor: pointer; }
+.adm-workspace.adm-sparta .payment-month-picker-grid button.is-selected { border-color: var(--sport-accent); background: var(--sport-dark); color: var(--rumi-sport-white); font-weight: 700; }
+.adm-workspace.adm-sparta :is(.payment-month-picker, .payment-month-picker-popover) :focus-visible { outline: 2px solid var(--sport-accent); outline-offset: 2px; }
+.adm-workspace.adm-sparta .sport-payment-facts { gap: var(--space-12); }
+.adm-workspace.adm-sparta .sport-payment-facts > span { min-width: 0; gap: 6px; }
+.adm-workspace.adm-sparta .sport-payment-facts > span > small { color: var(--sport-text); font-size: 14px; line-height: 1.4; }
+.adm-workspace.adm-sparta .sport-payment-facts > span:nth-child(2) > b { font-size: 16px; line-height: 1.35; }
+.adm-workspace.adm-sparta .sport-payment-inspector .sport-payment-facts > span > small { overflow-wrap: anywhere; }
+.adm-workspace.adm-sparta :is(.payment-confirm-modal, .payment-adjustment-modal) .modal-box { box-sizing: border-box; width: min(560px, calc(100vw - 24px)); min-width: 0; }
+.adm-workspace.adm-sparta :is(.payment-confirm-modal, .payment-adjustment-modal) .m-title { font-size: clamp(26px, 8vw, 48px); line-height: 1.05; overflow-wrap: anywhere; }
+.adm-workspace.adm-sparta .payment-confirm-form,
+.adm-workspace.adm-sparta .payment-adjustment-form { box-sizing: border-box; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; min-width: 0; }
+.adm-workspace.adm-sparta :is(.payment-confirm-form, .payment-adjustment-form) > label { box-sizing: border-box; display: grid; align-content: start; min-width: 0; gap: 6px; }
+.adm-workspace.adm-sparta :is(.payment-confirm-form, .payment-adjustment-form) :is(input, select) { box-sizing: border-box; display: block; width: 100%; max-width: 100%; min-width: 0; min-height: 42px; margin: 0; padding: 8px 10px; border: 1px solid var(--sport-border); border-radius: 8px; background: var(--sport-surface); color: var(--sport-text); font: inherit; }
+.adm-workspace.adm-sparta .payment-confirm-form > :is([role="alert"], button),
+.adm-workspace.adm-sparta .payment-adjustment-form > :is(p, [role="alert"], button) { grid-column: 1 / -1; min-width: 0; }
+.adm-workspace.adm-sparta .payment-confirm-method-field { box-sizing: border-box; min-width: 0; }
+.adm-workspace.adm-sparta .payment-confirm-method-fieldset { box-sizing: border-box; width: 100%; min-width: 0; margin: 0; padding: 0; border: 0; }
+.adm-workspace.adm-sparta .payment-confirm-method-fieldset .admin-booking-select { box-sizing: border-box; width: 100%; min-width: 0; }
+.adm-workspace.adm-sparta .payment-confirm-form .payment-form-select { box-sizing: border-box; min-width: 0; }
+.adm-workspace.adm-sparta .payment-confirm-form .payment-form-select-fieldset { box-sizing: border-box; display: block; width: 100%; min-width: 0; margin: 0; padding: 0; border: 0; }
+.adm-workspace.adm-sparta .payment-confirm-form .payment-form-select .admin-booking-select { box-sizing: border-box; width: 100%; min-width: 0; }
+.adm-workspace.adm-sparta .payment-confirm-form select { appearance: auto; }
+.adm-workspace.adm-sparta :is(.payment-confirm-form, .payment-adjustment-form) :is(input, select):focus-visible { outline: 2px solid var(--sport-accent); outline-offset: 2px; }
+.adm-workspace.adm-sparta .payment-date-field { position: relative; display: grid; align-content: start; gap: 6px; min-width: 0; }
+.adm-workspace.adm-sparta .payment-date-label { color: var(--sport-heading); font-size: .875rem; line-height: 1.3; }
+.adm-workspace.adm-sparta .payment-date-native { position: absolute !important; width: 1px !important; height: 1px !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; overflow: hidden; clip: rect(0, 0, 0, 0); opacity: 0; }
+.adm-workspace.adm-sparta .payment-date-field .rumi-date-picker { box-sizing: border-box; width: 100%; min-width: 0; }
+.adm-workspace.adm-sparta .payment-date-field .rumi-date-picker-trigger { box-sizing: border-box; width: 100%; max-width: 100%; min-height: 42px; justify-content: space-between; text-align: left; }
+.adm-workspace.adm-sparta .payment-date-field .rumi-date-picker-trigger:focus-visible { outline: 2px solid var(--sport-accent); outline-offset: 2px; }
+.adm-workspace.adm-sparta .payment-date-error { color: var(--sport-danger, #a32626); font-size: 12px; }
+@media (max-width: 700px) {
+  .adm-workspace.adm-sparta .sport-payment-list .admin-filter-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 600px) {
+  .adm-workspace.adm-sparta .sport-payment-list .admin-filter-fields { grid-template-columns: minmax(0, 1fr); }
+  .adm-workspace.adm-sparta :is(.payment-confirm-form, .payment-adjustment-form) { grid-template-columns: minmax(0, 1fr); }
+  .adm-workspace.adm-sparta .payment-confirm-form > :is([role="alert"], button),
+  .adm-workspace.adm-sparta .payment-adjustment-form > :is(p, [role="alert"], button) { grid-column: 1; }
+}

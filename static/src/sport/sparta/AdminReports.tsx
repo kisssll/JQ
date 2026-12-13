@@ -3,6 +3,9 @@ import AdminPagination from "./AdminPagination";
 import type { Coach, Discipline, Gym } from "./App";
 import type { SportClientSelection } from "./AdminClients";
 import { sportRequest } from "./admin-api";
+import BookingFilterSelect from "./BookingFilterSelect";
+import RumiDatePicker from "./RumiDatePicker";
+import "./admin-reports.css";
 
 type PaymentReport = {
   total: number;
@@ -42,9 +45,10 @@ const money = (value: number) => `${value.toLocaleString("ru-RU", { minimumFract
 const percentage = (part: number, total: number) => total ? `${Math.round(100 * part / total)}%` : "—";
 const shiftDay = (day: string, delta: number) => new Date(Date.parse(day) + delta * 86_400_000).toISOString().slice(0, 10);
 
-export default function AdminReports({ slug, gyms, coaches, disciplines, current, finances, attendance, initialKind, onClient }: {
+export default function AdminReports({ slug, gyms, coaches, disciplines, current, finances, attendance, initialKind, workspace = false, onClient }: {
   slug: string; gyms: Gym[]; coaches: Coach[]; disciplines: Discipline[]; current: string;
   finances: boolean; attendance: boolean; initialKind?: "payments" | "attendance" | "trials" | "memberships" | "trial-followups";
+  workspace?: boolean;
   onClient?: (client: SportClientSelection) => void;
 }) {
   const [kind, setKind] = useState<NonNullable<typeof initialKind> | "membership_sales">(initialKind ?? (finances ? "payments" : "attendance"));
@@ -52,10 +56,30 @@ export default function AdminReports({ slug, gyms, coaches, disciplines, current
     start: initialKind === "trial-followups" ? shiftDay(current, -29) : `${current.slice(0, 7)}-01`,
     end: current, gym: "", discipline: "", coach_id: "",
   });
+  const [periodDraft, setPeriodDraft] = useState(() => ({ start: period.start, end: period.end }));
+  const [filterDraft, setFilterDraft] = useState({ gym: "", discipline: "", coach_id: "" });
   const [page, setPage] = useState(1);
   const [data, setData] = useState<Report>();
   const [membershipStatus, setMembershipStatus] = useState<MembershipStatus>(initialKind === "memberships" ? "soon" : "active");
   const [error, setError] = useState("");
+  const [periodError, setPeriodError] = useState("");
+  const [reload, setReload] = useState(0);
+  const isWorkspace = workspace && slug === "sparta";
+  const catalog: { kind: typeof kind; label: string; group: "Финансы" | "Занятия" }[] = [
+    ...(finances ? [{ kind: "payments" as const, label: "Оплаты", group: "Финансы" as const }] : []),
+    ...(attendance ? [{ kind: "attendance" as const, label: "Посещаемость", group: "Занятия" as const }] : []),
+    ...(attendance && finances ? [
+      { kind: "trials" as const, label: "Пробные тренировки", group: "Занятия" as const },
+      { kind: "trial-followups" as const, label: "Пробные без покупки", group: "Занятия" as const },
+    ] : []),
+    ...(finances ? [
+      { kind: "memberships" as const, label: "Абонементы", group: "Финансы" as const },
+      { kind: "membership_sales" as const, label: "Продажи абонементов", group: "Финансы" as const },
+    ] : []),
+  ];
+  const gymOptions = [{ value: "", label: "Все залы" }, ...gyms.map((gym) => ({ value: gym.address, label: gym.name }))];
+  const coachOptions = [{ value: "", label: "Все тренеры" }, ...coaches.map((coach) => ({ value: String(coach.id), label: coach.name }))];
+  const disciplineOptions = [{ value: "", label: "Все направления" }, ...disciplines.map((discipline) => ({ value: discipline.name, label: discipline.name }))];
   const params = new URLSearchParams({ start: period.start, end: period.end, gym: period.gym });
   if (kind === "attendance") {
     if (period.discipline) params.set("discipline", period.discipline);
@@ -70,50 +94,109 @@ export default function AdminReports({ slug, gyms, coaches, disciplines, current
     setError("");
     sportRequest<Report>(slug, `${path}&page=${page}`, { signal: controller.signal })
       .then((result) => { if (!controller.signal.aborted) setData(result); })
-      .catch((reason) => { if (!controller.signal.aborted) setError(reason.message); });
+      .catch((reason) => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Не удалось загрузить отчёт"); });
     return () => controller.abort();
-  }, [page, path, slug]);
+  }, [page, path, reload, slug]);
 
-  return <section className="admin-reports">
-    <header className="adm-top">
+  return <section className={`admin-reports${isWorkspace ? " admin-reports-workspace" : ""}`}>
+    <header className={`adm-top${isWorkspace ? " admin-reports-heading" : ""}`}>
       <div><h1 className="adm-h">Аналитика</h1><p className="admin-hint">Данные по доходам, занятиям и клиентам.</p></div>
       {data && "payments" in data && (kind === "membership_sales"
-        ? <a className="admin-secondary" href={`/api/v1/sport/organizations/${encodeURIComponent(slug)}${path}&format=xlsx`}>Скачать Excel</a>
-        : <a className="admin-secondary" href={`/api/v1/sport/organizations/${encodeURIComponent(slug)}${path}&format=csv`}>Скачать CSV</a>)}
+        ? <a className="admin-secondary" href={`/api/v1/sport/organizations/${encodeURIComponent(slug)}${path}&format=xlsx`}>Скачать Excel (XLSX)</a>
+        : <a className="admin-secondary" href={`/api/v1/sport/organizations/${encodeURIComponent(slug)}${path}&format=csv`}>Скачать оплаты (CSV)</a>)}
     </header>
+    {isWorkspace && <nav className="report-catalog" aria-label="Каталог отчётов">
+      {(["Финансы", "Занятия"] as const).map((group) => {
+        const reports = catalog.filter((item) => item.group === group);
+        return reports.length > 0 && <section key={group} aria-labelledby={`report-group-${group}`}>
+          <h2 id={`report-group-${group}`}>{group}</h2>
+          {reports.map((item) => <button key={item.kind} type="button" aria-pressed={kind === item.kind}
+            onClick={() => { setPage(1); setKind(item.kind); }}>
+            {item.label}{item.kind === "memberships" ? <small>6 категорий</small> : null}
+          </button>)}
+        </section>;
+      })}
+    </nav>}
+    <div className={isWorkspace ? "report-main" : "report-main-legacy"}>
+    {isWorkspace && <header className="report-active-heading"><h2>{catalog.find((item) => item.kind === kind)?.label}</h2></header>}
     <form className="admin-editor admin-editor-grid admin-report-filters" onSubmit={(event) => {
       event.preventDefault();
-      const fields = new FormData(event.currentTarget);
-      setPage(1);
-      setPeriod({
-        start: String(fields.get("start")), end: String(fields.get("end")), gym: String(fields.get("gym")),
+      const form = event.currentTarget;
+      const fields = new FormData(form);
+      const start = fields.get("start");
+      const end = fields.get("end");
+      if (typeof start !== "string" || !start || typeof end !== "string" || !end) {
+        setPeriodError("Укажите обе даты периода.");
+        form.querySelector<HTMLButtonElement>(`[aria-label^="${!start ? "С" : "По"}:"]`)?.focus();
+        return;
+      }
+      setPeriodError("");
+      const filters = {
+        start, end, gym: String(fields.get("gym") ?? ""),
         discipline: String(fields.get("discipline") ?? ""), coach_id: String(fields.get("coach_id") ?? ""),
-      });
+      };
+      setPage(1);
+      setPeriod(filters);
+      setPeriodDraft({ start: filters.start, end: filters.end });
+      setFilterDraft({ gym: filters.gym, discipline: filters.discipline, coach_id: filters.coach_id });
     }}>
-      <label>Отчёт<select value={kind} onChange={(event) => { setPage(1); setKind(event.target.value as typeof kind); }}>
+      {!isWorkspace && <label>Отчёт<select value={kind} onChange={(event) => { setPage(1); setKind(event.target.value as typeof kind); }}>
         {finances && <option value="payments">Оплаты</option>}
         {attendance && <option value="attendance">Посещаемость</option>}
         {attendance && finances && <option value="trials">Пробные тренировки</option>}
         {attendance && finances && <option value="trial-followups">Пробные без покупки</option>}
         {finances && <option value="memberships">Абонементы</option>}
         {finances && <option value="membership_sales">Продажи абонементов</option>}
-      </select></label>
-      <label>С <input type="date" name="start" defaultValue={period.start} required /></label>
-      <label>По <input type="date" name="end" defaultValue={period.end} required /></label>
-      <label>Зал<select name="gym" defaultValue={period.gym}><option value="">Все залы</option>
-        {gyms.map((gym) => <option key={gym.id} value={gym.address}>{gym.name}</option>)}
-      </select></label>
-      {kind === "attendance" && <>
-        <label>Тренер<select name="coach_id" defaultValue={period.coach_id}><option value="">Все тренеры</option>
-          {coaches.map((coach) => <option key={coach.id} value={coach.id}>{coach.name}</option>)}
-        </select></label>
-        <label>Направление<select name="discipline" defaultValue={period.discipline}><option value="">Все направления</option>
-          {disciplines.map((discipline) => <option key={discipline.key}>{discipline.name}</option>)}
-        </select></label>
+      </select></label>}
+      {isWorkspace ? <>
+        <div className="report-filter-field report-filter-date" role="group" aria-label="Дата начала, обязательное поле">
+          <span className="report-filter-label">С</span>
+          <RumiDatePicker label="С" value={periodDraft.start}
+            onChange={(start) => setPeriodDraft((value) => ({ ...value, start }))} />
+          <input type="hidden" name="start" value={periodDraft.start} />
+        </div>
+        <div className="report-filter-field report-filter-date" role="group" aria-label="Дата окончания, обязательное поле">
+          <span className="report-filter-label">По</span>
+          <RumiDatePicker label="По" value={periodDraft.end}
+            onChange={(end) => setPeriodDraft((value) => ({ ...value, end }))} />
+          <input type="hidden" name="end" value={periodDraft.end} />
+        </div>
+      </> : <>
+        <label>С <input type="date" name="start" defaultValue={period.start} required /></label>
+        <label>По <input type="date" name="end" defaultValue={period.end} required /></label>
       </>}
-      <button className="admin-secondary">Применить</button>
+      {isWorkspace ? <div className="report-filter-field report-filter-gym">
+        <BookingFilterSelect label="Зал" value={filterDraft.gym} options={gymOptions}
+          onChange={(gym) => setFilterDraft((value) => ({ ...value, gym }))} />
+        <input type="hidden" name="gym" value={filterDraft.gym} />
+      </div> : <label className="report-filter-field report-filter-gym">Зал<select name="gym" defaultValue={period.gym}><option value="">Все залы</option>
+        {gyms.map((gym) => <option key={gym.id} value={gym.address}>{gym.name}</option>)}
+      </select></label>}
+      {kind === "attendance" && <>
+        {isWorkspace ? <>
+          <div className="report-filter-field report-filter-conditional">
+            <BookingFilterSelect label="Тренер" value={filterDraft.coach_id} options={coachOptions}
+              onChange={(coach_id) => setFilterDraft((value) => ({ ...value, coach_id }))} />
+            <input type="hidden" name="coach_id" value={filterDraft.coach_id} />
+          </div>
+          <div className="report-filter-field report-filter-conditional">
+            <BookingFilterSelect label="Направление" value={filterDraft.discipline} options={disciplineOptions}
+              onChange={(discipline) => setFilterDraft((value) => ({ ...value, discipline }))} />
+            <input type="hidden" name="discipline" value={filterDraft.discipline} />
+          </div>
+        </> : <>
+          <label className="report-filter-field">Тренер<select name="coach_id" defaultValue={period.coach_id}><option value="">Все тренеры</option>
+            {coaches.map((coach) => <option key={coach.id} value={coach.id}>{coach.name}</option>)}
+          </select></label>
+          <label className="report-filter-field">Направление<select name="discipline" defaultValue={period.discipline}><option value="">Все направления</option>
+            {disciplines.map((discipline) => <option key={discipline.key}>{discipline.name}</option>)}
+          </select></label>
+        </>}
+      </>}
+      <button className="admin-secondary report-filter-apply" type="submit">Применить</button>
     </form>
-    {error && <p role="alert">{error}</p>}
+    {periodError && <div className="report-error" role="alert"><p>{periodError}</p></div>}
+    {error && <div className="report-error" role="alert"><p>{error}</p><button className="admin-secondary" type="button" onClick={() => setReload((value) => value + 1)}>Повторить</button></div>}
     {!data && !error && <p role="status">Загружаем отчёт…</p>}
     {data && "payments" in data && <>
       {kind === "membership_sales" ? <>
@@ -143,7 +226,7 @@ export default function AdminReports({ slug, gyms, coaches, disciplines, current
       </ul>}
     </>}
     {data && "visits" in data && <>
-      <dl>
+      <dl className="admin-report-metrics">
         <div><dt>Записи</dt><dd>{data.total}</dd></div>
         <div><dt>Посещения</dt><dd>{data.summary.came}</dd></div>
         <div><dt>Неявки</dt><dd>{data.summary.no_show}</dd></div>
@@ -161,14 +244,16 @@ export default function AdminReports({ slug, gyms, coaches, disciplines, current
     {data && "signed" in data && <>
       <p>Заявки с {data.start} по {data.end}. Покупка учитывается в течение {data.conversionDays} дней после визита.</p>
       {data.provisional && <p>Конверсия предварительная: у части участников ещё идёт период после визита.</p>}
-      <dl>
+      <dl className="admin-report-metrics">
         <div><dt>Записался</dt><dd>{data.signed}</dd></div>
         <div><dt>Пришёл</dt><dd>{data.visited} · {percentage(data.visited, data.signed)} записавшихся</dd></div>
         <div><dt>Купил абонемент</dt><dd>{data.converted} · {percentage(data.converted, data.visited)} пришедших</dd></div>
       </dl>
     </>}
     {data && "followups" in data && <>
-      <p>Посетили пробное в выбранный период и пока не купили абонемент: {data.total}</p>
+      <dl className="admin-report-metrics admin-report-metrics-single">
+        <div><dt>Посетили пробное в выбранный период и пока не купили абонемент</dt><dd>{data.total}</dd></div>
+      </dl>
       <ul className="admin-report-list">{data.followups.map((item) => <li key={item.id}>
         {onClient ? <button className="admin-text-button" onClick={() => onClient({ id: item.id, participantId: item.id, name: item.name })}>{item.name}</button> : <strong>{item.name}</strong>}
         <span>Пробное {item.visited_on}
@@ -200,5 +285,6 @@ export default function AdminReports({ slug, gyms, coaches, disciplines, current
     </>}
     {data && "total" in data && data.total === 0 && <p>За этот период записей нет.</p>}
     {data && "total" in data && <AdminPagination page={page} total={data.total} onChange={setPage} />}
+    </div>
   </section>;
 }

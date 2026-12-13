@@ -100,6 +100,7 @@ class SportOrganization(Base):
 
 SPORT_PERMISSION_KEYS = (
     "edit_site",          # публичный сайт клуба
+    "manage_panel_preferences",  # порядок и видимость меню панели
     "manage_owners",      # передача владения, назначение совладельцев
     "manage_managers",    # назначение управляющих
     "manage_admins",      # назначение администраторов
@@ -120,6 +121,7 @@ SPORT_MANAGER_PERMISSIONS: dict[str, bool] = {
     "manage_promotions": False,
     "manage_owners": False,
     "edit_site": False,
+    "manage_panel_preferences": False,
 }
 SPORT_ADMIN_PERMISSIONS: dict[str, bool] = {
     **SPORT_OWNER_PERMISSIONS,
@@ -131,6 +133,7 @@ SPORT_ADMIN_PERMISSIONS: dict[str, bool] = {
     "confirm_payments": False,
     "view_finances": False,
     "manage_payroll": False,
+    "manage_panel_preferences": True,
 }
 
 

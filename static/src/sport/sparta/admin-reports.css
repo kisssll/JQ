@@ -1,0 +1,239 @@
+.admin-reports-workspace {
+  display: grid;
+  grid-template-columns: minmax(12rem, 15rem) minmax(0, 1fr);
+  align-items: start;
+  gap: 1.25rem;
+  max-width: 90rem;
+}
+
+.admin-reports-workspace > .admin-reports-heading {
+  grid-column: 1 / -1;
+  margin-bottom: 0;
+}
+
+.admin-reports-workspace .report-catalog {
+  min-width: 0;
+  padding: 1rem;
+  border: 1px solid var(--sport-border);
+  border-radius: 1rem;
+  background: var(--sport-surface);
+}
+
+.admin-reports-workspace .report-catalog section + section { margin-top: 1.25rem; }
+.admin-reports-workspace .report-catalog h2 {
+  margin: 0 0 0.5rem;
+  color: var(--sport-muted);
+  font-size: 0.75rem;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.admin-reports-workspace .report-catalog button {
+  display: flex;
+  width: 100%;
+  min-height: 2.75rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.65rem 0.75rem;
+  border: 0;
+  border-radius: 0.65rem;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+
+.admin-reports-workspace .report-catalog button[aria-pressed="true"] {
+  background: var(--sport-surface-alt);
+  color: var(--sport-ink);
+  font-weight: 650;
+}
+
+.admin-reports-workspace .report-catalog button small {
+  flex: 0 0 auto;
+  color: var(--sport-muted);
+  font-size: 0.72rem;
+  font-weight: 500;
+}
+
+.admin-reports-workspace :is(button, a, input, select):focus-visible {
+  outline: 3px solid var(--sport-accent, #3267d6);
+  outline-offset: 3px;
+}
+
+.admin-reports-workspace .report-main {
+  min-width: 0;
+  padding: 1rem;
+  border: 1px solid var(--sport-border);
+  border-radius: 1rem;
+  background: var(--sport-surface);
+}
+
+.admin-reports-workspace .report-active-heading h2 {
+  margin: 0 0 0.9rem;
+  font-size: 1.1rem;
+  line-height: 1.3;
+}
+
+.admin-reports-workspace .admin-report-filters {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: end;
+  gap: 0.7rem;
+  margin: 0 0 1.25rem;
+  padding: 0 0 1.1rem;
+  border: 0;
+  border-bottom: 1px solid var(--sport-border);
+  border-radius: 0;
+  background: transparent;
+}
+
+.admin-reports-workspace .report-filter-field {
+  display: grid;
+  min-width: 0;
+  align-content: start;
+  gap: 0.35rem;
+  color: var(--sport-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.admin-reports-workspace .report-filter-label,
+.admin-reports-workspace .report-filter-field .admin-booking-select-label {
+  display: block;
+  min-height: 1.2em;
+}
+
+.admin-reports-workspace .report-filter-date,
+.admin-reports-workspace .report-filter-gym { grid-column: span 2; }
+.admin-reports-workspace .report-filter-field > select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 42px;
+  min-height: 42px;
+  padding: 0 0.65rem;
+  border: 1px solid var(--sport-border);
+  border-radius: 0.55rem;
+  background: var(--sport-surface);
+  color: var(--sport-text);
+  font: inherit;
+}
+
+.admin-reports-workspace .report-filter-date .rumi-date-picker,
+.admin-reports-workspace .report-filter-date .rumi-date-picker-trigger {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.admin-reports-workspace .report-filter-date .rumi-date-picker-trigger {
+  justify-content: space-between;
+  min-height: 42px;
+  border-color: var(--sport-border);
+  border-radius: 0.55rem;
+  background: var(--sport-surface);
+  color: var(--sport-text);
+  font: inherit;
+}
+
+.admin-reports-workspace .report-filter-date .rumi-date-picker-trigger:focus-visible {
+  outline: 3px solid var(--sport-accent);
+  outline-offset: 2px;
+}
+
+.admin-reports-workspace .report-filter-field .admin-booking-select {
+  width: 100%;
+  min-width: 0;
+  gap: 0.35rem;
+}
+
+.admin-reports-workspace .report-filter-field .admin-booking-select-label {
+  color: var(--sport-muted);
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.admin-reports-workspace .report-filter-field .admin-booking-select-trigger {
+  box-sizing: border-box;
+  width: 100%;
+  height: 42px;
+  min-height: 42px;
+  border-color: var(--sport-border);
+  border-radius: 0.55rem;
+  background: var(--sport-surface);
+  color: var(--sport-text);
+  font: inherit;
+}
+
+.admin-reports-workspace .report-filter-field .admin-booking-select-menu { color: var(--sport-text); }
+.admin-reports-workspace .report-filter-apply { align-self: end; justify-self: start; min-height: 42px; }
+.admin-reports-workspace .admin-report-filters :is(label, .report-filter-field) { min-width: 0; }
+.admin-reports-workspace .report-error { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+.admin-reports-workspace .report-error p { margin: 0; overflow-wrap: anywhere; }
+.admin-reports-workspace .admin-report-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
+  gap: 0.6rem;
+  margin-block: 0.85rem;
+}
+
+.admin-reports-workspace .admin-report-metrics > div {
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 0.45rem;
+  min-width: 0;
+  min-height: 5.2rem;
+  padding: 0.8rem;
+  border: 1px solid var(--sport-border);
+  border-radius: 0.75rem;
+  background: var(--sport-surface-alt);
+}
+
+.admin-reports-workspace .admin-report-metrics dt { color: var(--sport-muted); line-height: 1.35; }
+.admin-reports-workspace .admin-report-metrics dd {
+  align-self: end;
+  font-size: clamp(1.25rem, 2vw, 1.65rem);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+.admin-reports-workspace .admin-report-metrics-single { grid-template-columns: minmax(0, 1fr); }
+.admin-reports-workspace .admin-report-metrics-single > div { max-width: 24rem; }
+.admin-reports-workspace .admin-report-list { min-width: 0; }
+.admin-reports-workspace .admin-report-list li { min-width: 0; gap: 0.8rem; }
+.admin-reports-workspace .admin-report-list li > :first-child { min-width: 0; overflow-wrap: anywhere; }
+.admin-reports-workspace .admin-report-list li > :last-child { min-width: 0; overflow-wrap: anywhere; text-align: right; }
+.admin-reports-workspace .admin-report-table { max-width: 100%; }
+
+@media (max-width: 760px) {
+  .admin-reports-workspace { grid-template-columns: minmax(0, 1fr); gap: 0.75rem; }
+  .admin-reports-workspace > .admin-reports-heading { grid-column: 1; }
+  .admin-reports-workspace .report-catalog { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.8rem; padding: 0.8rem; }
+  .admin-reports-workspace .report-catalog section + section { margin-top: 0; }
+  .admin-reports-workspace .report-catalog button { min-height: 2.5rem; padding-inline: 0.55rem; }
+  .admin-reports-workspace .report-main { padding: 0.85rem; }
+  .admin-reports-workspace .admin-report-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .admin-reports-workspace .report-filter-date { grid-column: span 1; }
+  .admin-reports-workspace .report-filter-gym,
+  .admin-reports-workspace .report-filter-apply { grid-column: 1 / -1; }
+}
+
+@media (max-width: 420px) {
+  .admin-reports-workspace .report-catalog { grid-template-columns: minmax(0, 1fr); }
+  .admin-reports-workspace .admin-report-filters { grid-template-columns: minmax(0, 1fr); }
+  .admin-reports-workspace .report-filter-date,
+  .admin-reports-workspace .report-filter-gym,
+  .admin-reports-workspace .report-filter-conditional,
+  .admin-reports-workspace .report-filter-apply { grid-column: 1; }
+  .admin-reports-workspace .admin-report-filters button { width: 100%; }
+  .admin-reports-workspace .admin-report-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .admin-reports-workspace .admin-report-list li { align-items: flex-start; flex-direction: column; }
+  .admin-reports-workspace .admin-report-list li > :last-child { text-align: left; }
+  .admin-reports-workspace .adm-top { align-items: flex-start; flex-direction: column; }
+}

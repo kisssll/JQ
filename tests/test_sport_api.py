@@ -1199,6 +1199,156 @@ async def test_non_sparta_club_can_save_panel_tab_order_and_visibility(client, d
     assert invalid.status_code == 422
 
 
+async def test_panel_menu_permission_is_separate_and_server_scoped(client, db_session):
+    base, organization_id = await _sport_owner_panel(client, db_session, slug="sparta")
+    async with db_session() as db:
+        organization = await db.get(SportOrganization, organization_id)
+        owner_id = organization.creator_id
+        organization.panel_settings = {
+            "order": ["schedule", "overview", "panel", "payments", "visits", "legacy_owner_tab"],
+            "hidden": ["reviews", "payments", "visits", "legacy_visibility"],
+            "trials": "all", "payments": "paid", "legacy_filter": "keep",
+        }
+        admin = User(phone="+79990001821", full_name="Администратор", hashed_password="unused", role=UserRole.CLIENT)
+        manager = User(phone="+79990001822", full_name="Управляющий", hashed_password="unused", role=UserRole.CLIENT)
+        trainer = User(phone="+79990001823", full_name="Тренер", hashed_password="unused", role=UserRole.CLIENT)
+        other_admin = User(phone="+79990001824", full_name="Администратор другого клуба", hashed_password="unused", role=UserRole.CLIENT)
+        db.add_all([admin, manager, trainer, other_admin])
+        await db.flush()
+        other = SportOrganization(slug="panel-menu-other", name="Другой клуб", city="Томск")
+        db.add(other)
+        await db.flush()
+        db.add_all([
+            SportGymMember(organization_id=organization_id, user_id=admin.id, role="admin", permissions={}),
+            SportGymMember(organization_id=organization_id, user_id=manager.id, role="manager", permissions={}),
+            SportGymMember(organization_id=other.id, user_id=other_admin.id, role="admin", permissions={}),
+            SportCoach(organization_id=organization_id, user_id=trainer.id, name=trainer.full_name),
+        ])
+        await db.commit()
+        admin_id, manager_id, trainer_id, other_id, other_admin_id = admin.id, manager.id, trainer.id, other.id, other_admin.id
+
+    def sign_in(user_id: int):
+        client.cookies.set("access_token", create_access_token(user_id))
+
+    sign_in(admin_id)
+    management = await client.get(f"{base}/manage")
+    assert management.status_code == 200
+    assert management.json()["permissions"]["manage_panel_preferences"] is True
+    assert management.json()["permissions"]["edit_site"] is False
+    menu = {"order": ["panel", "schedule", "overview", "payments", "visits", "legacy_owner_tab"],
+            "hidden": ["reviews", "payments", "visits", "legacy_visibility"]}
+    saved = await client.post(f"{base}/manage/panel-menu", json=menu)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["menu"] == menu
+
+    mixed_profile = await client.post(f"{base}/manage/profile", json={
+        "name": "Подмена", "track_attendance": False,
+        "panel_settings": {
+            "order": ["panel", "schedule", "overview"], "hidden": ["reviews"],
+            "trials": "new", "payments": "review", "clients": "active",
+        },
+    })
+    assert mixed_profile.status_code == 403
+    invalid_payload = await client.post(f"{base}/manage/panel-menu", json={**menu, "name": "Подмена"})
+    assert invalid_payload.status_code == 422
+    fixed_section = await client.post(f"{base}/manage/panel-menu", json={"order": menu["order"], "hidden": ["panel"]})
+    assert fixed_section.status_code == 422
+    assert (await client.get(f"/api/v1/sport/organizations/panel-menu-other/manage")).status_code == 403
+    assert (await client.post("/api/v1/sport/organizations/panel-menu-other/manage/panel-menu", json=menu)).status_code == 403
+
+    async with db_session() as db:
+        saved_org = await db.get(SportOrganization, organization_id)
+        untouched_org = await db.get(SportOrganization, other_id)
+        assert saved_org.name == "Тестовый клуб"
+        assert saved_org.track_attendance is True
+        assert saved_org.panel_settings == {
+            **menu, "trials": "all", "payments": "paid", "legacy_filter": "keep",
+        }
+        assert untouched_org.panel_settings is None
+        manager_member = (await db.execute(select(SportGymMember).where(
+            SportGymMember.organization_id == organization_id, SportGymMember.user_id == manager_id,
+        ))).scalar_one()
+        assert manager_member.permissions == {}
+
+    sign_in(manager_id)
+    manager_state = await client.get(f"{base}/manage")
+    assert manager_state.status_code == 200
+    assert manager_state.json()["permissions"]["manage_panel_preferences"] is False
+    assert manager_state.json()["permissions"]["edit_site"] is False
+    assert (await client.post(f"{base}/manage/panel-menu", json=menu)).status_code == 403
+    async with db_session() as db:
+        manager_member = (await db.execute(select(SportGymMember).where(
+            SportGymMember.organization_id == organization_id, SportGymMember.user_id == manager_id,
+        ))).scalar_one()
+        manager_member.permissions = {"manage_panel_preferences": True}
+        await db.commit()
+    granted_state = await client.get(f"{base}/manage")
+    assert granted_state.json()["permissions"]["manage_panel_preferences"] is True
+    manager_menu = {"order": ["schedule", "panel"], "hidden": ["reviews"]}
+    granted_save = await client.post(f"{base}/manage/panel-menu", json=manager_menu)
+    assert granted_save.status_code == 200, granted_save.text
+    assert granted_save.json()["menu"] == manager_menu
+
+    sign_in(trainer_id)
+    trainer_state = await client.get(f"{base}/manage")
+    assert trainer_state.status_code == 200
+    assert trainer_state.json()["permissions"]["manage_panel_preferences"] is False
+    assert (await client.post(f"{base}/manage/panel-menu", json=menu)).status_code == 403
+
+    sign_in(other_admin_id)
+    other_management = await client.get("/api/v1/sport/organizations/panel-menu-other/manage")
+    assert other_management.status_code == 200
+    assert other_management.json()["permissions"]["manage_panel_preferences"] is True
+    assert other_management.json()["permissions"]["edit_site"] is False
+    other_menu = {"order": ["overview", "panel"], "hidden": ["reviews"]}
+    other_saved = await client.post("/api/v1/sport/organizations/panel-menu-other/manage/panel-menu", json=other_menu)
+    assert other_saved.status_code == 200, other_saved.text
+    assert other_saved.json()["menu"] == other_menu
+    async with db_session() as db:
+        other_org = await db.get(SportOrganization, other_id)
+        assert other_org.panel_settings == other_menu  # NULL stays free of synthesized defaults.
+        other_org.panel_settings = {}
+        await db.commit()
+    empty_saved = await client.post("/api/v1/sport/organizations/panel-menu-other/manage/panel-menu", json=other_menu)
+    assert empty_saved.status_code == 200, empty_saved.text
+    async with db_session() as db:
+        other_org = await db.get(SportOrganization, other_id)
+        assert other_org.panel_settings == other_menu  # {} also gains only the two menu fields.
+        other_org.panel_settings = {
+            "trials": "unscheduled", "payments": "all", "clients": "active", "legacy_extra": "preserve",
+        }
+        await db.commit()
+    preserved_menu = {"order": ["schedule", "overview", "panel"], "hidden": ["reviews"]}
+    active_saved = await client.post("/api/v1/sport/organizations/panel-menu-other/manage/panel-menu", json=preserved_menu)
+    assert active_saved.status_code == 200, active_saved.text
+    async with db_session() as db:
+        other_org = await db.get(SportOrganization, other_id)
+        assert other_org.panel_settings == {
+            **preserved_menu, "trials": "unscheduled", "payments": "all", "clients": "active",
+            "legacy_extra": "preserve",
+        }
+
+    sign_in(owner_id)
+    owner_save = await client.post(f"{base}/manage/profile", json={
+        "track_attendance": False,
+        "panel_settings": {
+            "order": ["panel", "schedule", "overview"], "hidden": ["reviews"],
+            "trials": "new", "payments": "review", "clients": "active",
+        },
+    })
+    assert owner_save.status_code == 200, owner_save.text
+    assert owner_save.json()["organization"]["track_attendance"] is False
+    assert owner_save.json()["organization"]["panel_settings"]["payments"] == "review"
+    async with db_session() as db:
+        primary = await db.get(SportOrganization, organization_id)
+        secondary = await db.get(SportOrganization, other_id)
+        assert primary.panel_settings["payments"] == "review"
+        assert secondary.panel_settings == {
+            **preserved_menu, "trials": "unscheduled", "payments": "all", "clients": "active",
+            "legacy_extra": "preserve",
+        }
+
+
 async def test_sport_booking_search_and_assignment_include_early_pending_requests(client, db_session):
     base, organization_id = await _sport_owner_panel(client, db_session)
     async with db_session() as db:
@@ -2658,8 +2808,7 @@ async def test_sparta_admin_adjusts_only_unpaid_monthly_invoice(client, db_sessi
     qr_url = "/static/test-sparta-requisites.png"
     async with db_session() as db:
         club = await db.get(SportOrganization, club_id)
-        club.payment_settings = {**(club.payment_settings or {}), "method": "qr",
-                                 "methods": ["qr"], "qr_url": qr_url}
+        club.payment_settings = {"method": "qr", "methods": ["qr"], "qr_url": qr_url}
         parent = User(phone="+79990001805", full_name="Родитель", hashed_password="unused", role=UserRole.CLIENT)
         admin = User(phone="+79990001806", full_name="Администратор", hashed_password="unused", role=UserRole.CLIENT)
         plan = SportMembershipPlan(organization_id=club_id, code="adjustment-test", name="Абонемент",

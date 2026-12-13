@@ -1,0 +1,181 @@
+.adm .rumi-date-picker {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.adm .rumi-date-picker-trigger {
+  box-sizing: border-box;
+  display: inline-flex;
+  min-width: 0;
+  min-height: 42px;
+  max-width: 100%;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--sport-border, #d8e2f0);
+  border-radius: 8px;
+  background: var(--sport-surface, #fff);
+  color: var(--sport-heading, #13223b);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.35;
+  text-align: center;
+  cursor: pointer;
+}
+
+.adm .rumi-date-picker-trigger:hover {
+  background: var(--sport-surface-alt, #f0f4fa);
+}
+
+.adm .rumi-date-picker-trigger:focus-visible,
+.adm .rumi-date-picker-month-button:focus-visible,
+.adm .rumi-date-picker-day:focus-visible {
+  outline: 3px solid var(--sport-accent, #2452d8);
+  outline-offset: 2px;
+}
+
+.adm .rumi-date-picker-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.adm .rumi-date-picker-icon {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.6;
+}
+
+.adm .rumi-date-picker-popover {
+  position: fixed;
+  z-index: 1200;
+  box-sizing: border-box;
+  width: min(336px, calc(100vw - 16px));
+  max-height: min(460px, calc(100dvh - 16px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 12px;
+  border: 1px solid var(--sport-border, #d8e2f0);
+  border-radius: 12px;
+  background: var(--sport-surface, #fff);
+  color: var(--sport-text, #13223b);
+  box-shadow: 0 14px 36px rgb(19 34 59 / 18%);
+  visibility: hidden;
+}
+
+.adm .rumi-date-picker-popover.is-positioned {
+  visibility: visible;
+}
+
+.adm .rumi-date-picker-header {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) 40px;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.adm .rumi-date-picker-header h2 {
+  margin: 0;
+  color: var(--sport-heading, #13223b);
+  font-size: 15px;
+  font-weight: 700;
+  text-align: center;
+  text-transform: capitalize;
+}
+
+.adm .rumi-date-picker-month-button {
+  display: grid;
+  width: 40px;
+  min-height: 40px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--sport-text, #13223b);
+  font: inherit;
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.adm .rumi-date-picker-month-button:hover {
+  border-color: var(--sport-border, #d8e2f0);
+  background: var(--sport-surface-alt, #f0f4fa);
+}
+
+.adm .rumi-date-picker-grid {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 2px;
+}
+
+.adm .rumi-date-picker-grid th {
+  height: 30px;
+  color: var(--sport-muted, #61718a);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.adm .rumi-date-picker-grid td {
+  height: 40px;
+  padding: 0;
+  text-align: center;
+}
+
+.adm .rumi-date-picker-day {
+  display: grid;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 32px;
+  min-height: 40px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--sport-text, #13223b);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.adm .rumi-date-picker-day:hover {
+  border-color: var(--sport-border, #d8e2f0);
+  background: var(--sport-surface-alt, #f0f4fa);
+}
+
+.adm .rumi-date-picker-day.is-outside-month {
+  color: var(--sport-muted, #61718a);
+}
+
+.adm .rumi-date-picker-day.is-today {
+  border-color: var(--sport-accent, #2452d8);
+  font-weight: 700;
+}
+
+.adm .rumi-date-picker-day.is-selected,
+.adm .rumi-date-picker-day.is-selected:hover {
+  border-color: var(--sport-dark, #111f38);
+  background: var(--sport-dark, #111f38);
+  color: #fff;
+  font-weight: 700;
+}
+
+@media (max-width: 600px) {
+  .adm .rumi-date-picker-trigger {
+    width: 100%;
+    justify-content: space-between;
+    text-align: left;
+  }
+}

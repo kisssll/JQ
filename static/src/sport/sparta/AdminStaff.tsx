@@ -7,6 +7,7 @@ import { CoachRoster, type SportClientSelection } from "./AdminClients";
 const ROLE_LABELS = { owner: "Совладелец", manager: "Управляющий", admin: "Администратор", trainer: "Тренер" };
 const PERMISSION_LABELS = {
   edit_site: "Редактирование сайта клуба",
+  manage_panel_preferences: "Порядок и видимость меню панели",
   manage_managers: "Управляющие",
   manage_admins: "Администраторы",
   manage_coaches: "Тренеры и услуги",

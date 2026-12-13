@@ -3,7 +3,7 @@ from typing import Literal, Optional
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, EmailStr, Field, HttpUrl, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, HttpUrl, field_validator, model_validator
 from app.core.config import settings
 from app.web.pages.legal import LEGAL_VERSION
 
@@ -28,6 +28,29 @@ class SportPanelSettings(BaseModel):
     @field_validator("hidden")
     @classmethod
     def keep_core_sections_visible(cls, value: list[MenuSection]) -> list[MenuSection]:
+        if {"overview", "bookings", "schedule", "settings", "panel"}.intersection(value):
+            raise ValueError("Основные разделы панели нельзя скрыть")
+        return value
+
+
+class SportPanelMenuUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    order: list[str] = Field(max_length=100)
+    hidden: list[str] = Field(max_length=100)
+
+    @field_validator("order", "hidden")
+    @classmethod
+    def unique_menu_values(cls, value: list[str]) -> list[str]:
+        if any(not item or item.strip() != item or len(item) > 64 for item in value):
+            raise ValueError("Некорректный пункт меню")
+        if len(set(value)) != len(value):
+            raise ValueError("Разделы не должны повторяться")
+        return value
+
+    @field_validator("hidden")
+    @classmethod
+    def keep_core_sections_visible(cls, value: list[str]) -> list[str]:
         if {"overview", "bookings", "schedule", "settings", "panel"}.intersection(value):
             raise ValueError("Основные разделы панели нельзя скрыть")
         return value
